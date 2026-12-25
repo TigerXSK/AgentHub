@@ -19,6 +19,10 @@ const recent = () => JSON.parse(localStorage.recentDirs || "[]");
 
 export function newView() {
   const page = h("div", { class: "start" });
+  if (S.me.readonly) {
+    fill(page, empty("你目前是唯讀", "左邊的任務都可以點開看進度、對話和檔案。要開任務或下指令，請 " + S.team_name + " 在「夥伴」頁幫你打開。你還是可以提供自己的 agent 給團隊。", button("前往夥伴頁", () => go("#/people"), { class: "primary" })));
+    return { el: page, title: "團隊", on: (e) => { if (e.t === "boot" && !S.me.readonly) go("#/new"); } };
+  }
   if (!active().length) {
     fill(page, S.me.host ? empty("先加入第一位成員", "任務需要至少一位 agent。到「成員」頁加入 Claude、Codex 或其他模型。", button("前往成員頁", () => go("#/team"), { class: "primary" }))
       : empty("還沒有可以工作的 agent", "團隊裡還沒有人提供 agent。你可以提供自己電腦上的，大家就能一起使用。", button("提供我的 agent", () => go("#/people"), { class: "primary" })));
@@ -34,7 +38,7 @@ export function newView() {
   const lead = () => all().find((a) => a.id === st.leader), crewList = () => all().filter((a) => st.members.has(a.id));
   const others = () => crewList().some((a) => (a.owner || "") !== S.me.id);
 
-  const who = h("span", { style: { display: "flex", "min-width": 0 } }), brain = h("span", { style: { display: "flex", "min-width": 0 } }), pills = h("div", { class: "pills" }), notes = h("div", { class: "stack tight" });
+  const who = h("span", { style: { display: "flex", "min-width": 0 } }), brain = h("span", { style: { display: "flex", "min-width": 0 } }), roster = h("div", { class: "roster" }), pills = h("div", { class: "pills" }), notes = h("div", { class: "stack tight" });
   const send = h("button", { type: "button", class: "btn primary send", "aria-label": "開始", title: "開始（Enter）", onclick: () => start() }, icon("send"));
   const box = composer({ key: "newDraft", label: "想完成的事", drop: page, placeholder: "想完成什麼？例如：讀 data 資料夾裡的量測結果，一位整理成表格，另一位檢查有沒有算錯，最後給我一頁結論。",
     bar: [who, h("span", { class: "grow" }), brain, send], submit: () => start(), input: () => { if (box) send.style.opacity = box.empty ? ".45" : "1"; } });
@@ -100,14 +104,24 @@ export function newView() {
       help(["這一排是這次任務的設定，不改也能直接開始。", "資料夾：成員在哪裡工作。最多多少：這個任務的花費上限，用完會停下來問你。", "輸入框左下角選誰參加、誰當 leader；右下角選 leader 用的模型。"], "任務設定"));
     fill(notes, crewList().filter(ready).length ? h("p", { class: "note warn" }, icon("alert"), h("span", {}, crewList().filter(ready).map((a) => a.name + "：" + ready(a)).join("；") + "。", S.me.host && crewList().some((a) => !a.owner && ready(a)) && h("a", { href: "#/team" }, "前往處理"))) : null);
   }
+  /** 這次會用到的每一位：誰的 agent、什麼模型、思考強度。 */
+  function drawRoster() {
+    const l = lead(), list = [l, ...crewList().filter((a) => a !== l)].filter(Boolean);
+    refill(roster, list.slice(0, 6).map((a) => {
+      const p = modelsOf(a), over = a === l && st.over.model, model = over ? st.over.model : a.model, effort = over ? st.over.effort : a.effort, plain = ["demo", "custom"].includes(a.provider);
+      return h("button", { type: "button", class: "who", title: "換成員或 leader", "aria-haspopup": "dialog", onclick: (e) => crewPop(e.currentTarget) }, avatar(a, "s"), h("b", {}, a.name), a === l && list.length > 1 && h("span", { class: "tag lead" }, "leader"),
+        h("span", { class: "muted" }, [shared() && !a.name.startsWith(ownerName(a.owner)) && ownerName(a.owner) + "的", !plain && modelName(p, model), !plain && (effort ? "思考強度" + effortName(effort) : "思考強度用預設")].filter(Boolean).join("・")));
+    }), list.length > 6 && h("small", {}, "還有 " + (list.length - 6) + " 位"));
+  }
   function drawAll() {
     const l = lead(), rest = crewList().filter((a) => a !== l);
     refill(who, h("button", { type: "button", class: "bare", "aria-haspopup": "dialog", title: "選擇成員與 leader", onclick: (e) => crewPop(e.currentTarget) },
       l ? [h("span", { class: "stackup" }, [l, ...rest].slice(0, 5).map((a) => avatar(a, "s"))), h("span", { class: "clip" }, l.name + (rest.length ? " 帶領 " + (rest.length === 1 ? rest[0].name : rest.length + " 位") : " 自己做"))] : "選擇成員", icon("down", 14)));
     const p = l && modelsOf(l), cur = { model: st.over.model || l?.model, effort: st.over.model ? st.over.effort : l?.effort };
-    refill(brain, l && !["demo", "custom"].includes(l.provider) && h("button", { type: "button", class: "bare", "aria-haspopup": "dialog", title: "leader 這次用的模型", onclick: (e) => modelPop(e.currentTarget, p, cur, (v) => { st.over = v; Object.assign(cur, v); fill(e0, label()); }, { title: "leader 這次用的模型", right: true, note: "其他成員用各自的預設，開始後也能隨時更換。" }) }, null));
+    refill(brain, l && !["demo", "custom"].includes(l.provider) && h("button", { type: "button", class: "bare", "aria-haspopup": "dialog", title: "leader 這次用的模型", onclick: (e) => modelPop(e.currentTarget, p, cur, (v) => { st.over = v; Object.assign(cur, v); fill(e0, label()); drawRoster(); }, { title: "leader 這次用的模型", right: true, note: "其他成員用各自的預設，開始後也能隨時更換。" }) }, null));
     const e0 = brain.firstChild, label = () => [h("span", { class: "clip" }, modelName(p, cur.model)), cur.effort && h("span", { class: "muted word" }, effortName(cur.effort)), icon("down", 14)];
     if (e0) fill(e0, label());
+    drawRoster();
     drawPills();
   }
 
@@ -129,7 +143,7 @@ export function newView() {
 
   drawAll(); send.style.opacity = box.empty ? ".45" : "1";
   const hour = new Date().getHours(), hi = hour < 5 ? "夜深了" : hour < 11 ? "早安" : hour < 18 ? "午安" : "晚安";
-  fill(page, h("h1", {}, hi + "，想完成什麼？"), h("p", { class: "muted sub" }, "用平常說話的方式寫就好。leader 會把工作分給隊友，收齊後再回覆你。"), box.el, pills, notes);
+  fill(page, h("h1", {}, hi + "，想完成什麼？"), h("p", { class: "muted sub" }, "用平常說話的方式寫就好。leader 會把工作分給隊友，收齊後再回覆你。"), box.el, roster, pills, notes);
   if (!touch) setTimeout(() => box.area.focus({ preventScroll: true }));
-  return { el: page, title: "新任務", on: (e) => { if (e.t === "boot") { for (const i of st.members) if (!all().some((a) => a.id === i)) st.members.delete(i); if (!st.members.has(st.leader)) { st.leader = [...st.members][0] || null; st.over = {}; } if (!document.querySelector(".menu")) drawAll(); } } };
+  return { el: page, title: "新任務", on: (e) => { if (e.t === "boot") { if (S.me.readonly) return go("#/new"); for (const i of st.members) if (!all().some((a) => a.id === i)) st.members.delete(i); if (!st.members.has(st.leader)) { st.leader = [...st.members][0] || null; st.over = {}; } if (!document.querySelector(".menu")) drawAll(); } } };
 }

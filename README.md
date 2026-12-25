@@ -6,13 +6,14 @@
 
 ## 有人邀請你加入
 
-把他傳給你的那段話，貼給你自己的 agent（Claude Code 或 Codex）就好。它會抓這個 repository，先問你要提供哪些 agent、每天最多用多少，再幫你加入，最後給你一個網頁連結。
+把他傳給你的那段話，貼給你自己的 agent（Claude Code 或 Codex）就好。它會抓這個 repository，先問你要提供哪些 agent、允許他們做到哪裡、每天最多用多少，再幫你加入，最後給你一個網頁連結。
 
 - 你的 agent 只在你自己的電腦上執行，用你自己的登入和額度，登入資訊不會傳出去。
+- 允許範圍由你自己勾選：看檔案、改檔案、執行指令。團隊的每個人都看得到，只有你能改。
 - 用到你設的每天上限就停，隨時可以改或退出。
 - 伺服器沒有瀏覽器也沒關係：在手機或別台電腦打開那個連結，就能看團隊的任務、進度和用量。
 
-只想看、不提供 agent 的話，點他給你的網頁連結、填名字就能進去，什麼都不用裝。
+不帶自己的 agent 也能加入：點他給你的網頁連結、填名字就進去了，什麼都不用裝。可以看進度、開任務、下指令，用的是團隊裡其他人提供的 agent。開團隊的人也可以把某個人設成唯讀，只看進度。
 
 ### 給 agent
 
@@ -41,10 +42,10 @@ mkdir -p ~/.agents/skills && ln -s ~/.agenthub/app/skills/agenthub ~/.agents/ski
 git clone --depth 1 https://github.com/TigerXSK/AgentHub-plugin ~/.agenthub/app
 ```
 
-Windows 點兩下 `start.bat`，Mac 用 `start.command`，Linux 用 `./start.sh`。只需要 Python 3.8 以上。瀏覽器會自動打開，到「夥伴」就能邀請別人。
+Windows 點兩下 `start.bat`，Mac 用 `start.command`，Linux 用 `./start.sh`。只需要 Python 3.8 以上。瀏覽器會自動打開，到「夥伴」就能邀請別人。程式在背景執行，不用留著視窗。
 
 完整說明在 [MANUAL.md](MANUAL.md)。
 
 ## 執行之前
 
-AgentHub 會在你的電腦上執行 AI agent，讓你的隊友可以請它們做事。只加入你信任的人的團隊；權限保持預設的「可以改檔案」，並設一個每天上限。
+AgentHub 會在你的電腦上執行 AI agent，讓你的隊友可以請它們做事。只加入你信任的人的團隊；允許範圍不確定時先選到「改檔案」就好，並設一個每天上限。

@@ -43,6 +43,24 @@ def hashed(secret):
     return hashlib.sha256(secret.encode()).hexdigest()
 
 
+PERMISSIONS = ("read", "edit", "auto", "full")
+
+
+def allowed(permission, allow):
+    """團隊用這個 agent 時能做到哪裡：主人勾選的允許範圍，和 agent 自己的權限，取比較嚴的。舊資料沒有允許範圍，就照自己的權限。"""
+    return min(permission, allow, key=PERMISSIONS.index) if allow in PERMISSIONS else permission
+
+
+def new_range(permission, old, allow):
+    """要存下來的允許範圍。沒有指定時沿用原本的；第一次提供最多只到「可以改檔案」。"""
+    if allow is None:
+        old = old or {}
+        return old["allow"] if old.get("allow") else None if old.get("on") else allowed(permission, "edit")
+    if allow not in PERMISSIONS[:3]:
+        raise link.LinkError("不認得的允許範圍")
+    return allow
+
+
 class Gone(Exception):
     """這一回合在這裡已經結束了，夥伴的電腦應該停手。"""
 
@@ -85,7 +103,7 @@ class People:
         self.looking = {}        # 夥伴 -> 目前開著幾個畫面
         self.away = {}           # (任務, 成員) -> [開始等的時間, 通知過了沒]
         self.told = set()        # 目前顯示為上線的人，用來偵測上線與離線
-        self.server, self.error, self.serve = None, "", None
+        self.server, self.error, self.serve, self.closer = None, "", None, None
         self.public = Public(lambda: hub.notify("people"))
 
     # ---- 設定與開關 ----
@@ -148,10 +166,16 @@ class People:
         s, self.server = self.server, None
         self.public.stop()
         if s:
-            threading.Thread(target=lambda: (s.shutdown(), s.server_close()), daemon=True).start()
+            self.closer = threading.Thread(target=lambda: (s.shutdown(), s.server_close()), daemon=True)
+            self.closer.start()
         with self.cond:
             self.states.clear()
             self.cond.notify_all()
+
+    def closed(self, timeout):
+        """等入口的埠真的放掉。"""
+        if self.closer:
+            self.closer.join(timeout)
 
     def cert(self):
         return link.ensure_cert(self.hub.data)
@@ -184,10 +208,10 @@ class People:
             raise link.LinkError("團隊裡已經有人叫「%s」，請換一個名字" % name)
         return name
 
-    def invite(self, uses=1, days=7):
+    def invite(self, uses=1, days=7, readonly=False):
         if not self.server:
             raise link.LinkError("請先開放夥伴加入")
-        return self._ticket(max(1, min(50, int(uses))), max(1, min(30, int(days))))
+        return self._ticket(max(1, min(50, int(uses))), max(1, min(30, int(days))), readonly=readonly)
 
     def again(self, pid, days=7):
         """給已經在團隊裡的人：換裝置登入，或把自己電腦上的 agent 帶進來。用一次就失效，進來還是同一個人。"""
@@ -201,14 +225,14 @@ class People:
             self.db.run("DELETE FROM invites WHERE id=(SELECT id FROM invites WHERE person=? ORDER BY created LIMIT 1)", pid)
         return dict(self._ticket(1, days, p), name=p["name"])
 
-    def _ticket(self, uses, days, person=None):
+    def _ticket(self, uses, days, person=None, readonly=False):
         secret, end = link.new_passcode(), now() + days * 86400
-        self.db.insert("invites", id=new_id(), secret=hashed(link.plain(secret)), created=now(), expires=end, uses=uses, left=uses, person=person["id"] if person else "")
+        self.db.insert("invites", id=new_id(), secret=hashed(link.plain(secret)), created=now(), expires=end, uses=uses, left=uses, person=person["id"] if person else "", readonly=int(bool(readonly)))
         self.hub.notify("people")
         addrs = self.addrs()
         urls = [link.show_address(a) if a[0].startswith("https://") else "https://%s:%d" % a for a in addrs][:4]
         # 通行碼放在 # 後面：瀏覽器不會把這一段送出去，所以不會留在任何連線紀錄裡，通訊軟體預覽連結時也看不到內容
-        return {"code": link.encode_invite(self.my_name(), addrs, self.cert()[2], secret, person["name"] if person else ""), "expires": end, "uses": uses, "passcode": secret,
+        return {"code": link.encode_invite(self.my_name(), addrs, self.cert()[2], secret, person["name"] if person else ""), "expires": end, "uses": uses, "passcode": secret, "readonly": bool(readonly),
                 "urls": urls, "link": urls[0] + "/#join=" + secret if urls else "", "anywhere": bool(addrs) and addrs[0][0].startswith("https://")}
 
     def join(self, d):
@@ -235,10 +259,18 @@ class People:
             if not str(name or "").strip():
                 raise NeedName()
             code, pid = link.new_passcode(), new_id()
-            self.db.insert("people", id=pid, name=self._free_name(name, "new"), token="", joined=now(), seen=now(), info="{}", **{"pass": hashed(link.plain(code))})
+            self.db.insert("people", id=pid, name=self._free_name(name, "new"), token="", joined=now(), seen=now(), info="{}", readonly=row["readonly"], **{"pass": hashed(link.plain(code))})
             self.db.update("invites", {"id": row["id"]}, left=row["left"] - 1)
         self.hub.notify("people")
         return self.person(pid), code
+
+    def set_readonly(self, pid, on):
+        """開團隊的人決定誰可以下指令。馬上生效；他提供的 agent 不受影響。"""
+        p = self.person(pid)
+        if not p or p["removed"]:
+            raise link.LinkError("找不到這個人")
+        self.db.update("people", {"id": pid}, readonly=int(bool(on)))
+        self.hub.notify("people")
 
     # ---- 用瀏覽器進來的人 ----
     def web_login(self, d):
@@ -642,7 +674,7 @@ class People:
             i = json.loads(p["info"] or "{}")
             s = self.states.get(p["id"])
             out.append({"id": p["id"], "name": p["name"], "host": False, "online": self.online(p["id"]), "looking": bool(self.looking.get(p["id"])), "joined": p["joined"],
-                        "seen": max(p["seen"], s.seen if s else 0), "os": i.get("os", ""), "version": i.get("version", ""), "agents": bool(i)})
+                        "seen": max(p["seen"], s.seen if s else 0), "os": i.get("os", ""), "version": i.get("version", ""), "agents": bool(i), "readonly": bool(p["readonly"])})
         return out
 
     def limits(self):
@@ -657,7 +689,7 @@ class People:
         c = self.conf()
         return {"on": bool(self.server), "wanted": c["on"], "error": self.error, "name": self.my_name(), "port": c["port"], "extra": c["extra"], "public": dict(self.public.view(), wanted=c["public"]),
                 "addrs": [link.show_address(a) for a in self.addrs()] if self.server else [], "people": self.listing(), "limits": self.limits(),
-                "invites": self.db.all("SELECT id, created, expires, uses, left FROM invites WHERE person='' AND left>0 AND expires>? ORDER BY created", now())}
+                "invites": self.db.all("SELECT id, created, expires, uses, left, readonly FROM invites WHERE person='' AND left>0 AND expires>? ORDER BY created", now())}
 
     # ---- 夥伴能看、能做的事 ----
     def visible(self, mid):
@@ -686,10 +718,25 @@ class People:
         if any(k in d for k in ("cap_usd", "model", "effort", "reset_session", "compact")) and not (own or boss):
             raise Denied("只有 %s、開任務的人或主持人可以改" % self.name(mem["owner"]))
 
+    def readonly_note(self):
+        return "你目前是唯讀，可以看進度，不能下指令。需要的話，請 %s 幫你打開。" % self.my_name()
+
+    def _own_only(self, pid, key, parts):
+        """唯讀的人仍然能做的事：管自己提供的 agent，和換自己的登入裝置。列在這裡以外的，一律不行。"""
+        if key == ("POST", "people", 2):
+            return parts[1] == "again"
+        if key == ("PATCH", "members", 3):
+            return self.db.val("SELECT owner FROM agents WHERE id=?", parts[2]) == pid
+        if key == ("POST", "approvals", 2):         # 會動到他電腦的事，只有他能同意；agent 的一般提問等於下指令，不算
+            return self.db.val("SELECT a.owner FROM approvals p JOIN agents a ON a.id=p.agent_id WHERE p.id=? AND p.kind='approval'", int(parts[1])) == pid
+        return False
+
     def guest(self, app, person, method, parts, q, body):
         """夥伴透過自己的 AgentHub 看到的畫面。只開放列在這裡的功能，其他一律拒絕。"""
         h, pid = self.hub, person["id"]
         key, sub = (method, parts[0] if parts else "", len(parts)), parts[2] if len(parts) > 2 else ""
+        if person["readonly"] and method != "GET" and not self._own_only(pid, key, parts):
+            raise Denied(self.readonly_note())
         if key == ("GET", "bootstrap", 1):
             return self._bootstrap(app, person)
         if key == ("GET", "missions", 1):
@@ -768,12 +815,12 @@ class People:
             shared = not a["archived"] and (a["owner"] or (a.get("share") or {}).get("on"))
             if shared or a["id"] in seen:
                 a["config"] = {"account": a["config"].get("account", "") if a["owner"] else ""}
-                agents.append(dict(a, archived=int(not shared)))
+                agents.append(dict(a, archived=int(not shared), permission=a["share"]["permission"] if a["share"] else a["permission"]))
         keep = ("id", "label", "company", "efforts", "mcp", "verified", "models", "api")
         return {"agents": agents, "missions": self.guest(app, person, "GET", ["missions"], {}, {}), "limits": self.limits(),
                 "providers": [dict({k: p.get(k) for k in keep}, installed=True, login=True) for p in h.providers()], "accounts": [],
                 "settings": {"limit_warn": h.setting("limit_warn"), "limit_stop": h.setting("limit_stop"), "rules": app.rules(), "welcomed": True},
-                "host_status": {}, "version": app.version, "repo": REPO, "windows": False, "me": {"id": person["id"], "name": person["name"], "host": False},
+                "host_status": {}, "version": app.version, "repo": REPO, "windows": False, "me": {"id": person["id"], "name": person["name"], "host": False, "readonly": bool(person["readonly"])},
                 "people": self.listing(), "team_name": self.my_name()}
 
 

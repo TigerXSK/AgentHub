@@ -1,6 +1,7 @@
 // 其他電腦的用量：統計範圍、自動找出有紀錄的電腦。用量頁和設定頁共用。
 import { h, fill, api, act, button, dialog, icon, ago, help, toast, upload, url } from "./ui.js";
 import { S } from "./app.js";
+import { mustRestart } from "./power.js";
 
 const RANGE = ["AgentHub 讀的是 Claude Code 和 Codex 留在電腦裡的紀錄，所以在別台電腦或伺服器上用的，要先把那台加進來才會算到。",
   "claude.ai 和 ChatGPT 的網頁、手機版不會留下紀錄，沒辦法統計。",
@@ -30,7 +31,7 @@ export function scopeLine(scope, changed, files = {}) {
 
 /** 問每一台 SSH 電腦有沒有紀錄，按一下就加入。有加入任何一台就回傳 true。 */
 export async function findHosts() {
-  if (S.stale) { toast("AgentHub 已更新，關閉再打開後就能用這個功能"); return false; }
+  if (mustRestart()) return false;
   let any = false, timer;
   await dialog("加入其他電腦的用量", (close) => {
     const mine = h("div", { class: "stack" }), box = h("div", { class: "stack" }), foot = h("footer", {}, button("手動填寫", () => { close(); location.hash = "#/settings"; }), button("完成", () => close(), { class: "primary" }));

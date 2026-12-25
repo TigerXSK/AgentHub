@@ -14,6 +14,7 @@ import secrets
 import shutil
 import socket
 import ssl
+import subprocess
 import threading
 import time
 import traceback
@@ -22,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import REPO, __version__, link, mcp, pricing, usage_file
+from . import REPO, __version__, autostart, link, mcp, pricing, usage_file
 from .db import now
 from .files import FileError, is_secret, sha256
 from .hub import DEFAULT_RULES, DEFAULTS, HubError
@@ -88,7 +89,8 @@ class App:
         shutil.rmtree(self.uploads, ignore_errors=True)
         self.uploads.mkdir(parents=True)
         self.cookie = instance_id(key)
-        self.on_shutdown = lambda: None
+        self.on_shutdown = self.on_restart = lambda: None
+        self.run = secrets.token_hex(4)          # 每次啟動都不同：網頁靠它知道新的那個已經接手
         self.version = __version__
         self.previews = {}           # 網址裡的亂數代號 -> 資料夾
         hub.people.serve = lambda bind, port: serve_team(self, bind, port)
@@ -107,7 +109,7 @@ class App:
                 "providers": self.hub.providers(), "settings": s, "limits": self.usage.limits(), "has_archived": bool(self.db.val("SELECT 1 FROM missions WHERE archived=1")), "quota": self.hub.quotas(),
                 "accounts": self.hub.accounts.list(), "host_status": self.usage.remote_status, "windows": WINDOWS,
                 "me": {"id": "", "name": pl.my_name(), "host": True}, "people": pl.listing(), "team_on": bool(pl.server),
-                "teams": self.hub.teams.listing(), "stale": built() != self.built}
+                "teams": self.hub.teams.listing(), "stale": built() != self.built, "restarts": True}
 
     def people(self, method, rest, q, body):
         """夥伴頁：開放加入、邀請、自己提供的 agent、團隊用量。"""
@@ -117,14 +119,16 @@ class App:
         if key == ("PATCH", "", 0):
             pl.configure(body)
         elif key == ("POST", "invite", 1):
-            return pl.invite(body.get("uses") or 1, body.get("days") or 7)
+            return pl.invite(body.get("uses") or 1, body.get("days") or 7, body.get("readonly"))
         elif key == ("POST", "again", 2):
             return pl.again(rest[1])
         elif key == ("DELETE", "invite", 2):
             self.db.run("DELETE FROM invites WHERE id=?", rest[1])
             self.events.publish("people")
         elif key == ("PATCH", "share", 1):
-            self.hub.share(str(body.get("agent")), body.get("on"), body.get("cap"))
+            self.hub.share(str(body.get("agent")), body.get("on"), body.get("cap"), body.get("allow"))
+        elif method == "PATCH" and len(rest) == 1:
+            pl.set_readonly(rest[0], body["readonly"])
         elif key == ("GET", "usage", 1):
             return pl.report(int(q.get("days", 7)))
         elif method == "DELETE" and len(rest) == 1:
@@ -430,6 +434,10 @@ class App:
             return {"ok": True}
         if key == ("GET", "usage", 1):
             return self.usage.report(int(q.get("days", 7)), q.get("source") or None)
+        if key == ("POST", "usage", 2) and parts[1] == "quota":
+            if now() - h.quota_ts > 15:
+                h.read_quota()
+            return {"ok": True}
         if key == ("POST", "usage", 2) and parts[1] == "scan":
             ask = threading.Thread(target=h.read_quota, daemon=True)
             ask.start()
@@ -468,6 +476,14 @@ class App:
         if key == ("POST", "shutdown", 1):
             threading.Timer(0.3, self.on_shutdown).start()
             return {"ok": True}
+        if key == ("POST", "restart", 1):
+            threading.Timer(0.3, self.on_restart).start()
+            return {"run": self.run}
+        if key[1:] == ("autostart", 1) and method in ("GET", "POST"):
+            try:
+                return {"on": autostart.turn(bool(body.get("on"))) if method == "POST" else autostart.enabled(), "when": autostart.WHEN}
+            except (OSError, subprocess.SubprocessError) as e:
+                raise HubError(str(e))
         raise LookupError
 
 
@@ -575,7 +591,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/mcp":
             return self._mcp()
         if path == "/api/ping":
-            return self._json({"app": "agenthub", "id": self.app.cookie})
+            return self._json({"app": "agenthub", "id": self.app.cookie, "run": self.app.run})
         if path == "/api/login" and self.command == "POST":
             if hmac.compare_digest(str(self._body().get("key", "")).encode(), self.app.key.encode()):
                 return self._json({"ok": True}, extra=[("Set-Cookie", "%s=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"
@@ -876,6 +892,8 @@ class GuestHandler(Handler):
             finally:
                 pl.look(pid, -1)
         if path == "/api/upload" and self.command == "PUT":
+            if who["readonly"]:
+                raise Denied(pl.readonly_note())
             return self._upload(q)
         m = re.fullmatch(r"/api/(files|turns)/(\d+)(/file)?", path)
         if m and self.command == "GET" and (m.group(1) == "files") != bool(m.group(3)):

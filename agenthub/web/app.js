@@ -6,7 +6,8 @@ import { usageView } from "./usage.js";
 import { teamView, welcomeView } from "./team.js";
 import { peopleView, joinDialog } from "./people.js";
 import { settingsView } from "./settings.js";
-import { quotaBox } from "./quota.js";
+import { mustRestart, restart, shutdown } from "./power.js";
+import { quotaBox, readNow, stale } from "./quota.js";
 
 export const S = { agents: [], missions: [], providers: [], settings: {}, limits: [], accounts: [], host_status: {}, people: [], teams: [], me: { id: "", name: "", host: true } };
 export const agentOf = (id) => S.agents.find((a) => a.id === id);
@@ -95,7 +96,7 @@ export async function archiveMission(m) {
 }
 /** 永久刪除已封存的任務。資料夾要另外勾選才會刪。 */
 export async function deleteMission(m) {
-  if (S.stale) return toast("AgentHub 已更新，請先關閉再打開，才能永久刪除", "bad");
+  if (mustRestart()) return;
   const f = await act(null, () => api("GET", "missions/" + m.id + "/folder"));
   if (!f) return;
   const r = await dialog("永久刪除「" + m.title + "」？", (close) => {
@@ -114,7 +115,32 @@ export async function deleteMission(m) {
   await reloadMissions();
   toast(done.left ? "任務已刪除。有些檔案刪不掉，留在：" + done.left : "已永久刪除", done.left ? "bad" : "");
 }
-export const canManage = (m) => S.me.host || (m.creator || "") === S.me.id;
+/** 側欄右邊的邊緣：拖曳調整寬度，按兩下恢復。寬度記在這個瀏覽器裡。 */
+function sideGrip() {
+  const set = (w) => {
+    w = w && Math.round(Math.max(200, Math.min(w, 480, innerWidth * 0.45)));
+    if (w) document.body.style.setProperty("--side-w", w + "px"); else document.body.style.removeProperty("--side-w");
+    grip.setAttribute("aria-valuenow", w || 268);
+    return w;
+  };
+  const save = (w) => { if (w) localStorage.sideW = w; else localStorage.removeItem("sideW"); };
+  const grip = h("div", { class: "side-grip", role: "separator", tabindex: 0, "aria-orientation": "vertical", "aria-valuemin": 200, "aria-valuemax": 480, "aria-label": "調整側欄寬度", title: "拖曳調整寬度，按兩下恢復",
+    ondblclick: () => save(set(0)),
+    onkeydown: (e) => { const d = { ArrowLeft: -16, ArrowRight: 16 }[e.key]; if (d) { e.preventDefault(); save(set(side.offsetWidth + d)); } },
+    onpointerdown: (e) => {
+      if (e.button) return;
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId); grip.classList.add("on");
+      let w = 0;
+      const off = side.offsetWidth - e.clientX, move = (x) => { w = set(x.clientX + off); };
+      const done = () => { grip.classList.remove("on"); grip.removeEventListener("pointermove", move); if (w) save(w); };
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("lostpointercapture", done, { once: true });
+    } });
+  set(Number(localStorage.sideW) || 0);
+  document.body.append(grip);
+}
+export const canManage = (m) => S.me.host || !S.me.readonly && (m.creator || "") === S.me.id;
 
 export function drawSide() {
   const here = location.hash || "#/", folded = document.body.classList.contains("folded");
@@ -129,18 +155,18 @@ export function drawSide() {
     h("div", { class: "brand" }, h("img", { src: "/icon.svg", alt: "" }), h("span", { class: "grow" }, "AgentHub"),
       h("button", { class: "bare", type: "button", "aria-label": "搜尋", title: "搜尋（Ctrl+K）", onclick: search }, icon("search")),
       h("button", { class: "bare", type: "button", "aria-label": "收起側欄", title: "收起側欄（Ctrl+B）", onclick: fold }, icon("side"))),
-    h("nav", { "aria-label": "主要" }, h("a", { href: "#/new", class: "new", "aria-current": at("#/new"), title: "新任務（Ctrl+Shift+O）" }, h("i", {}, icon("plus", 16)), "新任務"),
+    h("nav", { "aria-label": "主要" }, !S.me.readonly && h("a", { href: "#/new", class: "new", "aria-current": at("#/new"), title: "新任務（Ctrl+Shift+O）" }, h("i", {}, icon("plus", 16)), "新任務"),
       NAV().map(([href, label, ic, title]) => h("a", { href, title, "aria-current": at(href) }, icon(ic), label))),
     h("div", { class: "missions" },
       h("h2", {}, "最近"), S.missions.length ? S.missions.map(item) : h("small", {}, S.me.host ? "開始後的任務會列在這裡" : "團隊的任務會列在這裡"),
       archived ? [withHelp(h("h2", {}, "已封存"), ["封存只是把任務收起來。對話和檔案都還在，按標題就能看。", "按右邊的「⋯」可以取消封存，或永久刪除。"]), archived.length ? archived.map(item) : h("small", {}, "沒有封存的任務"),
         h("button", { type: "button", class: "link", onclick: () => { archived = null; drawSide(); } }, "收起已封存")]
         : (S.missions.length > 0 || S.has_archived) && h("button", { type: "button", class: "link", onclick: async () => { archived = await api("GET", "missions?archived=1").catch(() => []); drawSide(); } }, "顯示已封存")),
-    S.stale && S.me.host && h("p", { class: "note stale" }, icon("refresh", 16), "AgentHub 已更新，關閉再打開就會換成新版。"),
+    S.stale && S.me.host && h("div", { class: "note stale" }, icon("refresh", 16), h("span", { class: "grow" }, "AgentHub 已更新"), button("重新啟動", () => restart(), { class: "tiny" })),
     quotaBox(),
     h("button", { type: "button", class: "me", "aria-haspopup": "menu", onclick: (e) => account(e.currentTarget) },
       h("span", { class: "face", "aria-hidden": "true" }, [...(S.me.name || "我")][0].toUpperCase()),
-      h("span", { class: "grow" }, h("b", { class: "clip" }, S.me.name || "我"), h("small", { class: "clip" }, S.me.host ? (S.team_on ? "我開的團隊" : "這台電腦") : S.team_name + " 的團隊")), icon("updown", 16)));
+      h("span", { class: "grow" }, h("b", { class: "clip" }, S.me.name || "我"), h("small", { class: "clip" }, S.me.host ? (S.team_on ? "我開的團隊" : "這台電腦") : S.team_name + " 的團隊" + (S.me.readonly ? "・唯讀" : ""))), icon("updown", 16)));
   side.querySelector(".missions").scrollTop = scroll;
   side.inert = folded && !side.classList.contains("open");
 }
@@ -149,7 +175,8 @@ function drawQuota() {
   const old = side.querySelector(".quota"), box = old && !old.contains(document.activeElement) && quotaBox();
   if (box) { const y = old.scrollTop; old.replaceWith(box); box.scrollTop = y; }
 }
-setInterval(() => { if (!document.hidden) drawQuota(); }, 60000);
+setInterval(() => { if (!document.hidden) drawQuota(); }, 30000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && S.me && stale()) readNow().catch(() => {}); });
 
 function setTheme(v) {
   if (v) { localStorage.theme = v; document.documentElement.dataset.theme = v; } else { localStorage.removeItem("theme"); delete document.documentElement.dataset.theme; }
@@ -168,6 +195,7 @@ function account(btn) {
     null,
     S.me.host ? { label: "設定", icon: "gear", onclick: () => go("#/settings") } : SPACE ? { label: "設定", note: "回到我的 AgentHub", icon: "gear", onclick: () => { location.href = "/#/settings"; } }
       : { label: "登出", icon: "out", onclick: async () => { await api("POST", "logout", {}).catch(() => {}); location.reload(); } },
+    S.me.host && { label: "關閉 AgentHub", icon: "out", onclick: shutdown },
   ]);
 }
 
@@ -205,7 +233,7 @@ function search() {
     const draw = () => {
       const q = input.value.trim().toLowerCase(), hit = (t) => t.toLowerCase().includes(q);
       const rows = [...S.missions, ...old].filter((m) => hit(m.title)).slice(0, 30).map((m) => ["chat", m.title, m.archived ? "已封存" : "", "#/m/" + m.id]);
-      rows.push(...[["plus", "新任務", "", "#/new"], ...NAV().map(([a, b, c]) => [c, b, "", a]), S.me.host && ["gear", "設定", "", "#/settings"]].filter(Boolean).filter((x) => hit(x[1])));
+      rows.push(...[!S.me.readonly && ["plus", "新任務", "", "#/new"], ...NAV().map(([a, b, c]) => [c, b, "", a]), S.me.host && ["gear", "設定", "", "#/settings"]].filter(Boolean).filter((x) => hit(x[1])));
       fill(list, rows.map(([ic, t, note, to], i) => h("button", { type: "button", role: "option", "aria-selected": String(i === pos), onclick: () => { close(); go(to); } }, icon(ic), h("span", { class: "grow clip" }, t), note && h("small", {}, note))),
         !rows.length && h("p", { class: "muted" }, "找不到「" + input.value + "」"));
       list.children[pos]?.scrollIntoView?.({ block: "nearest" });
@@ -266,10 +294,11 @@ function listen() {
     if (!live) { live = true; document.querySelector(".offline")?.remove(); toast("已重新連線"); refresh().then(() => view?.on?.({ t: "reconnect" })).catch(() => {}); }
   };
   es.onerror = () => {
+    if (S.leaving) return es.close();
     if (live) {
       live = false;
       document.body.append(h("div", { class: "offline toast bad", role: "alert" },
-        icon("alert"), S.me.host ? "和 AgentHub 的連線中斷，正在重試。程式關掉了的話，請重新啟動。" : "和「" + S.team_name + "」的團隊連線中斷，正在重試。"));
+        icon("alert"), S.me.host ? "和 AgentHub 的連線中斷，正在重試。程式關掉了的話，再打開一次就會連回來。" : "和「" + S.team_name + "」的團隊連線中斷，正在重試。"));
     }
     if (es.readyState === 2) { es.close(); setTimeout(listen, 4000); }      // 伺服器回了錯誤時，瀏覽器不會自己重連
   };
@@ -289,7 +318,7 @@ function needLogin() {
   document.body.classList.add("solo");
   if (guest) return passcode();
   fill(main, h("div", { class: "page narrow" }, h("div", { class: "card stack" }, h("h1", {}, "請用專屬連結開啟"),
-    h("p", {}, "為了不讓其他程式或網站操作你的 agent，這裡需要登入。請回到啟動 AgentHub 的視窗，點那裡顯示的連結；或重新執行一次啟動檔，它會自動開啟。"))));
+    h("p", {}, "為了不讓其他程式或網站操作你的 agent，這裡需要登入。再打開一次 AgentHub（Windows 點兩下 start.bat，Mac 點兩下 start.command），它會自動開啟專屬連結，不會影響正在進行的工作。"))));
 }
 /** 夥伴直接用瀏覽器進來。點邀請連結的人只要填名字；沒有連結就輸入通行碼，第一次再填名字。 */
 async function passcode() {
@@ -314,16 +343,15 @@ async function passcode() {
     } catch (x) { err.textContent = x.message; } finally { btn.disabled = false; }
   } }, h("img", { src: "/icon.svg", alt: "", width: 44, height: 44 }), h("h1", {}, ticket ? team + " 邀請你加入團隊" : "加入團隊"), h("p", { class: "muted" }, ticket ? "填個名字就能進去，不用安裝，也不用註冊。" : "輸入開團隊的人給你的通行碼，就能看到任務、傳訊息和檔案。"),
   h("label", { class: "field", hidden: !!ticket }, h("b", {}, "通行碼"), code), who, err, h("button", { class: "btn primary big" }, ticket ? "加入" : "進入"),
-  h("small", {}, "進去之後可以看任務、一起討論。想讓自己電腦上的 agent 也一起工作，到「夥伴」頁照步驟做就可以。"));
+  h("small", {}, "進去之後可以看進度、開任務、下指令，用團隊提供的 agent。想讓自己電腦上的 agent 也一起工作，到「夥伴」頁照步驟做就可以。"));
   fill(main, h("div", { class: "center" }, form));
   (ticket ? name : code).focus();
 }
 
 /** 程式檔案已經換成新版，但執行中的還是舊版。 */
 function outdated() {
-  const box = h("div", { class: "card stack" }, h("h1", {}, "請重新啟動 AgentHub"), h("p", {}, "程式已經更新，但現在執行的還是舊版。關閉後再打開一次，就會換成新版。設定、任務和登入都會保留；正在工作的 agent 會先停下來，重新打開後按「繼續」就能接著做。"),
-    h("div", { class: "row" }, button("關閉舊版", async (e) => { if (await act(e.currentTarget, () => api("POST", "shutdown"))) fill(box, h("h1", {}, "已經關閉"), h("p", {}, "現在用平常的方式打開 AgentHub 就可以了（Windows 是 start.bat）。")); }, { class: "primary" })));
-  fill(main, h("div", { class: "center" }, box));
+  fill(main, h("div", { class: "center" }, h("div", { class: "card stack" }, h("h1", {}, "請重新啟動 AgentHub"), h("p", {}, "程式已經更新，但現在執行的還是舊版。設定、任務和登入都會保留；正在工作的 agent 會先停下來，之後按「繼續」就能接著做。"),
+    h("div", { class: "row" }, button("重新啟動", () => restart(), { class: "primary" })))));
 }
 
 async function boot() {
@@ -336,6 +364,7 @@ async function boot() {
   if (join) { ticket = join[1]; history.replaceState(null, "", "/"); }        // 通行碼不留在網址和瀏覽紀錄裡
   guest = !SPACE && !!(await api("GET", "ping").catch(() => ({}))).guest;
   if (localStorage.folded) document.body.classList.add("folded");
+  sideGrip();
   try { await refresh(); } catch (e) {
     if (e.status === 401) return needLogin();
     if (e.old) return outdated();

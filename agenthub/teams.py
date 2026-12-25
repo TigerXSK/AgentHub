@@ -24,7 +24,7 @@ from . import __version__, files as filelib, link, tools
 from .adapters.base import Result, Turn
 from .db import now
 from .paths import WINDOWS, default_workspace, safe_filename, slug, write_private
-from .people import GIVE_UP, POLL, clean, day_start, fill_paths
+from .people import GIVE_UP, POLL, allowed, clean, day_start, fill_paths, new_range
 
 log = logging.getLogger("agenthub")
 BROKEN = (OSError, http.client.HTTPException, ValueError)
@@ -98,7 +98,7 @@ class Team:
         self.addr, self.works, self.stop = None, {}, threading.Event()
         self.sent, self.sent_at, self.ids = "", 0, {}
         self.offering = threading.Lock()           # 依序送出，舊的內容才不會蓋掉新的
-        self.limit_ok = set()            # 本人按過「仍要繼續」的 (任務, 自己的 agent)
+        self.limit_ok = {}               # 本人按過「仍要繼續」的 (任務, 自己的 agent) -> 到什麼時候
         self.client = Client(self)
 
     def start(self):
@@ -183,7 +183,7 @@ class Team:
             ad, acc = h.adapters[a["provider"]], a["config"].get("account", "")
             accs.add((ad.usage_source, acc))
             out.append({"id": a["id"], "name": a["name"], "provider": a["provider"], "model": a["model"], "effort": a["effort"], "role": a["role"],
-                        "permission": a["permission"], "account": acc, "account_name": h.accounts.name(acc), "cap": s.get("cap"),
+                        "permission": allowed(a["permission"], s.get("allow")), "account": acc, "account_name": h.accounts.name(acc), "cap": s.get("cap"),
                         "used": round(self.used_today(a["id"]), 6), "why": self._why(a), "efforts": list(ad.efforts),
                         "models": [{"id": m["id"], "name": m.get("name") or m["id"]} for m in (h.detected.get(a["provider"]) or {}).get("models") or []]})
         limits = [{k: r[k] for k in ("source", "account", "win", "used", "resets", "ts")} for r in h.usage.limits() if (r["source"], r["account"]) in accs]
@@ -423,7 +423,19 @@ class Work:
     def _check_cap(self):
         cap = (self.team.row["shares"].get(self.agent["id"]) or {}).get("cap")
         if cap is not None and self.team.used_today(self.agent["id"]) >= cap and not self.cancel.is_set():
-            self.over = True
+            self.over = "share"
+            self.cancel.set()
+
+    def _limit_ok(self):
+        ok, key = self.team.limit_ok, (self.job["mission"]["id"], self.agent["id"])
+        return key in ok and (ok[key] is None or now() < ok[key])
+
+    def guard_limit(self):
+        """和自己任務裡的規則一樣：過了停止線可以收尾，再多就先停下來。"""
+        src, line = self.hub.adapters[self.agent["provider"]].usage_source, self.hub.setting("limit_stop")
+        used = self.hub.usage.limit_used(src, self.agent["config"].get("account", "")) if src else None
+        if used is not None and used >= (line + 100) / 2 and not self.cancel.is_set() and not self._limit_ok():
+            self.over = "limit"
             self.cancel.set()
 
     # ---- 執行 ----
@@ -439,7 +451,7 @@ class Work:
             log.error("team turn %s: %s", self.turn, traceback.format_exc())
             r = Result(False, error="AgentHub 內部錯誤：%s" % e, kind="error")
         if self.over:
-            r = Result(False, error="%s今天給團隊的額度用完了。" % (self.team.row["me"] + " "), kind="share")
+            r = Result(False, error="%s%s" % (self.team.row["me"] + " ", "今天給團隊的額度用完了。" if self.over == "share" else "的訂閱額度快用完了，先停下來保留給他自己用。"), kind=self.over)
         elif self.cancel.is_set() and not r.ok:
             r.kind = "cancelled"
         self.hub.tokens.pop(self.token, None)
@@ -467,7 +479,7 @@ class Work:
         if self.over:
             return Result(False), "", []
         used = h.usage.limit_used(ad.usage_source, a["config"].get("account", "")) if ad.usage_source else None
-        if used is not None and used >= h.setting("limit_stop") and (j["mission"]["id"], a["id"]) not in team.limit_ok:
+        if used is not None and used >= h.setting("limit_stop") and not self._limit_ok():
             return Result(False, error="%s 的 %s 訂閱額度已用 %.0f%%，超過他設定的保護線。" % (me, ad.label, used), kind="limit"), "", []
         self.dir = team.folder(j["mission"], a)
         self.cwd = team.row["folders"].get(j["mission"]["id"]) or self.dir
@@ -491,7 +503,7 @@ class Work:
             agent=dict(a, is_leader=self.is_leader, hub_tools=tools.visible(self.is_leader), teammates=[str(x) for x in j.get("teammates") or []],
                        leader_name=str(j.get("leader_name") or "")),
             prompt=fill_paths(str(j["prompt"]), self.cwd, self.dir), cwd=self.cwd, model=self.model, effort=effort if effort in ad.efforts else a["effort"],
-            permission=a["permission"], session_id=self.sid, home=h.accounts.home(a["config"].get("account", "")),
+            permission=allowed(a["permission"], (team.row["shares"].get(a["id"]) or {"allow": "read"}).get("allow")), session_id=self.sid, home=h.accounts.home(a["config"].get("account", "")),
             extra_dirs=[self.dir] if self.cwd != self.dir else [], mcp_url=h.base_url + "/mcp" if ad.mcp else "", mcp_token=self.token,
             scratch=str(scratch), call_tool=lambda n, x: self.call_tool(n, x)[0], cancel=self.cancel, emit=lambda kind, /, **kw: self._emit(kind, kw)))
         if job:
@@ -621,7 +633,7 @@ class Teams:
                 cap = None if s.get("cap") in (None, "") else float(s["cap"])
                 if cap is not None and not 0 <= cap < 1e6:
                     raise link.LinkError("金額不正確")
-                t.row["shares"][a["id"]] = {"cap": cap}
+                t.row["shares"][a["id"]] = {"cap": cap, "allow": new_range(a["permission"], dict(t.row["shares"][a["id"]], on=True) if a["id"] in t.row["shares"] else None, s.get("allow"))}
             else:
                 t.row["shares"].pop(a["id"], None)
                 for w in list(t.works.values()):
@@ -652,15 +664,22 @@ class Teams:
     def describe(self, t):
         r = t.row
         return {"id": t.id, "team": r["team"], "me": r["me"], "online": t.online, "error": t.error, "out": t.out, "folders": r["folders"], "manual": r["manual"], "passcode": r.get("pass", ""),
-                "shares": {a: dict(s, used=t.used_today(a)) for a, s in r["shares"].items()}, "working": len(t.works),
+                "shares": {a: dict(s, used=t.used_today(a), permission=allowed((self.hub.agent(a) or {}).get("permission") or "read", s.get("allow"))) for a, s in r["shares"].items()}, "working": len(t.works),
                 "ids": {v: k for k, v in t.ids.items()}}
 
     def listing(self):
         return [self.describe(t) for t in list(self.teams.values())]
+
+    def guard_limits(self):
+        for t in list(self.teams.values()):
+            for w in list(t.works.values()):
+                if w.agent:
+                    w.guard_limit()
 
     def allow_limit(self, tid, mission, hub_agent):
         """本人在畫面上按了「仍要繼續」。"""
         t = self.get(tid)
         rid = next((k for k, v in t.ids.items() if v == hub_agent), None)
         if rid:
-            t.limit_ok.add((mission, rid))
+            a, u = self.hub.agent(rid), self.hub.usage
+            t.limit_ok[(mission, rid)] = u.limit_until(self.hub.adapters[a["provider"]].usage_source, a["config"].get("account", ""), self.hub.setting("limit_stop"))

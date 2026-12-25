@@ -69,8 +69,8 @@ CREATE TABLE IF NOT EXISTS shared_turns(
 # 舊版資料庫缺少的欄位
 ADDED = [("usage", "account", "TEXT DEFAULT ''"), ("agents", "owner", "TEXT DEFAULT ''"), ("agents", "remote", "TEXT"),
          ("missions", "team", "INTEGER DEFAULT 0"), ("missions", "creator", "TEXT DEFAULT ''"),
-         ("members", "ctx", "INTEGER"), ("members", "ctx_max", "INTEGER"),
-         ("invites", "person", "TEXT DEFAULT ''"), ("messages", "person", "TEXT DEFAULT ''"), ("approvals", "person", "TEXT DEFAULT ''")]
+         ("members", "until", "REAL"), ("members", "ctx", "INTEGER"), ("members", "ctx_max", "INTEGER"),
+         ("invites", "person", "TEXT DEFAULT ''"), ("invites", "readonly", "INTEGER DEFAULT 0"), ("people", "readonly", "INTEGER DEFAULT 0"), ("messages", "person", "TEXT DEFAULT ''"), ("approvals", "person", "TEXT DEFAULT ''")]
 
 
 def new_id():

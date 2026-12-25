@@ -24,9 +24,10 @@ from .adapters import build
 from .adapters.base import Result, Turn, short
 from .db import new_id, now
 from .paths import WINDOWS, default_workspace, slug, write_private
-from .people import CWD, HOME, Denied, People
+from .people import CWD, HOME, PERMISSIONS, Denied, People, allowed, new_range
 from .teams import Teams
 from .terminal import Terminals
+from .usage import clock
 
 log = logging.getLogger("agenthub")
 
@@ -40,7 +41,6 @@ DEFAULTS = {"max_parallel": 4, "stall_minutes": 10, "idle_kill_minutes": 60, "li
             "scan_seconds": 60, "remote_minutes": 30, "auto_compact": 0}
 # 對話到這個程度就提醒壓縮：佔上限的幾成，或每次回應都要重讀這麼多 token
 CTX_PART, CTX_LONG = 0.7, 200_000
-PERMISSIONS = ("read", "edit", "auto", "full")
 TASK_OPEN = ("todo", "doing", "blocked")
 TASK_NAMES = {"todo": "待開始", "doing": "進行中", "blocked": "卡住", "review": "待驗收", "done": "完成",
               "cancelled": "取消"}
@@ -59,7 +59,7 @@ class Ctx:
         self.is_leader = mission["leader_id"] == agent["id"]
         self.token = secrets.token_urlsafe(24)
         self.cancel = threading.Event()
-        self.stop_reason = ""        # user / paused / budget / idle / shutdown
+        self.stop_reason = ""        # user / paused / budget / limit / idle / shutdown
         self.turn_id = 0
         self.started = self.last_event = now()
         self.live = ""
@@ -106,7 +106,7 @@ class Hub:
         self.ended = set()           # 剛有回合結束、要檢查是否停在半路的任務
         self.nudged = {}             # mission -> 上次提醒 leader 時的狀況，同樣的狀況只提醒一次
         self.tried = set()           # 上次壓縮之後還沒再工作過的 (mission, agent)，不用又壓縮一次
-        self.limit_ok = set()        # 使用者同意「超過訂閱保護線仍繼續」的 (mission, agent)
+        self.limit_ok = {}           # 使用者同意「超過訂閱保護線仍繼續」的 (mission, agent) -> 到什麼時候。額度重置後要重新同意
         self.lock = threading.RLock()
         self.wake = threading.Event()
         self.closing = False
@@ -188,7 +188,7 @@ class Hub:
         self.notify("providers")
         return self.providers()
 
-    def read_quota(self, only=None):
+    def read_quota(self, only=None, keys=None):
         """問每個登入的帳號用掉多少訂閱額度。不花額度，也不用等成員跑過。"""
         def one(pid, acc):
             ad, d = self.adapters[pid], self.detected[pid]
@@ -198,14 +198,15 @@ class Hub:
                 log.warning("quota %s: %s", pid, e)
                 r = None
             old = self.quota.get((pid, acc), {})
-            self.quota[(pid, acc)] = {"ts": now(), "ok": bool(r and r["windows"]), "who": (r or {}).get("who") or old.get("who", "")}
+            self.quota[(pid, acc)] = {"ts": now(), "ok": bool(r and r["windows"]), "who": (r or {}).get("who") or old.get("who", ""),
+                                      "miss": 0 if r and r["windows"] else min(9, old.get("miss", 0) + 1)}
             if r and r["windows"]:
                 self.usage.set_limits(ad.usage_source, r["windows"], now(), r.get("plan"), acc)
         if not self.asking.acquire(blocking=False):
             return
         try:
             ts = [threading.Thread(target=one, args=(q["source"], q["account"]), daemon=True) for q in self.quotas()
-                  if q["login"] is not False and only in (None, q["source"])]
+                  if q["login"] is not False and only in (None, q["source"]) and (keys is None or (q["source"], q["account"]) in keys)]
             for t in ts:
                 t.start()
             for t in ts:
@@ -214,7 +215,30 @@ class Hub:
         finally:
             self.asking.release()
         if ts:
+            self._guard_limits()
             self.notify("usage")
+
+    def busy(self):
+        return bool(self.running or any(t.works for t in self.teams.teams.values()))
+
+    def quota_due(self):
+        """現在該再問哪些帳號的額度。問一次約一秒，不花 token：有人在工作時每 30 秒，只是開著畫面時每分鐘；問不到就越隔越久。"""
+        if not self.quota_ts or self.asking.locked():
+            return []
+        base, out, rows = 30 if self.busy() else 60, [], None
+        for q in self.quotas():
+            key = q["source"], q["account"]
+            d = self.quota.get(key)
+            if q["login"] is False or not d:
+                continue
+            past = now() - d["ts"]
+            if past > min(600, base * 2 ** d["miss"]) or d.get("soon"):
+                out.append(key)
+            elif past > 15 and not d["miss"]:            # 剛重置，馬上讀新的
+                rows = self.usage.limits() if rows is None else rows
+                if any((r["source"], r["account"]) == key and r["expired"] and r["ts"] < r["resets"] and now() - r["resets"] < 300 for r in rows):
+                    out.append(key)
+        return out
 
     def quotas(self):
         """這台電腦上有訂閱額度的帳號：誰的、讀到了沒。數字在 usage.limits()。"""
@@ -246,12 +270,12 @@ class Hub:
     def agents(self, archived=False):
         return [_agent(a) for a in self.db.all("SELECT * FROM agents WHERE archived=0 OR ? ORDER BY ord, created", int(archived))]
 
-    def share(self, aid, on, cap=None):
-        """要不要讓團隊使用自己的這個 agent，以及一天最多用多少。"""
+    def share(self, aid, on, cap=None, allow=None):
+        """要不要讓團隊使用自己的這個 agent、一天最多用多少、可以做到哪裡。"""
         a = self.agent(aid)
         if not a or a["owner"]:
             raise HubError("找不到這個成員")
-        a["config"]["share"] = {"on": bool(on), "cap": _money(cap)}
+        a["config"]["share"] = {"on": bool(on), "cap": _money(cap), "allow": new_range(a["permission"], a["share"], allow)}
         self.db.update("agents", {"id": aid}, config=json.dumps(a["config"], ensure_ascii=False))
         self.notify("agents")
         self._unblock_all()
@@ -301,7 +325,7 @@ class Hub:
             self.db.update("agents", {"id": aid}, **kw)
             if moved:       # 對話存在原帳號的資料夾，換帳號後接不上，只能重新開始
                 self.db.run("UPDATE members SET session_id=NULL, rules_ack=0, brief=NULL, ctx=NULL WHERE agent_id=?", aid)
-                self.limit_ok = {k for k in self.limit_ok if k[1] != aid}
+                self.limit_ok = {k: v for k, v in self.limit_ok.items() if k[1] != aid}
                 self.wake.set()     # 因為原帳號額度停下來的，用新帳號重新評估
         else:
             aid = new_id()
@@ -366,12 +390,14 @@ class Hub:
 
     def members(self, mid):
         rows = self.db.all("""SELECT m.*, a.name, a.color, a.provider, a.role, a.permission, a.archived, a.config,
-            a.owner, a.remote, coalesce(nullif(m.model,''),a.model) use_model, coalesce(nullif(m.effort,''),a.effort) use_effort
+            a.owner, a.remote, s.team, coalesce(nullif(m.model,''),a.model) use_model, coalesce(nullif(m.effort,''),a.effort) use_effort
             FROM members m JOIN agents a ON a.id=m.agent_id JOIN missions s ON s.id=m.mission_id
             WHERE m.mission_id=? ORDER BY m.agent_id<>s.leader_id, a.ord, a.created""", mid)
         for m in rows:
             cfg = json.loads(m.pop("config") or "{}")
             m["account"], m["share"], m["remote"] = cfg.get("account", ""), cfg.get("share"), json.loads(m["remote"] or "null")
+            if m.pop("team") and not m["owner"] and (m["share"] or {}).get("on"):       # 團隊的任務：別人也能請他做事
+                m["permission"] = allowed(m["permission"], m["share"].get("allow"))
         return rows
 
     def member(self, mid, aid):
@@ -559,7 +585,7 @@ class Hub:
         elif act == "resume":
             cur = self.member(mid, aid)
             if cur["reason"] == "limit":
-                self.limit_ok.add((mid, aid))
+                self.limit_ok[(mid, aid)] = self._limit_until(cur)
             self._set_state(mid, aid, "idle", "")
             self._requeue(mid, [aid], [aid] if cur["state"] == "error" else [])
         self._changed(mid)
@@ -681,6 +707,7 @@ class Hub:
             self.checked = now()
             self.people.check()
             self._unblock_all()
+            self._check_limits()
         for mid in list(self.ended):
             if not any(k[0] == mid for k in self.running):
                 self.ended.discard(mid)
@@ -743,6 +770,9 @@ class Hub:
         why = self._limit_why(mem)
         if why:
             self._block(mission, mem, "limit", why)
+            return
+        if mem["state"] == "blocked" and mem["reason"] == "limit":
+            self._unlimit(mid, mem)
             return
         by_user = any(m["sender"] == USER for m in msgs)
         if not by_user:
@@ -808,15 +838,62 @@ class Hub:
             return "%s 已用完%s %s。" % (mem["name"], who, _usd(cap))
         return ""
 
+    def _limit_line(self, mem):
+        return (mem["remote"] or {}).get("limit_stop") or self.setting("limit_stop")     # 夥伴的額度用他自己設的保護線
+
+    def _limit_until(self, mem):
+        src = self.adapters[mem["provider"]].usage_source
+        return self.usage.limit_until(src, mem["account"], self._limit_line(mem)) if src else None
+
     def _limit_why(self, mem):
         """訂閱額度超過保護線時的說明；還能用就回傳空字串。"""
         src = self.adapters[mem["provider"]].usage_source
-        used = self.usage.limit_used(src, mem["account"]) if src else None
-        line = (mem["remote"] or {}).get("limit_stop") or self.setting("limit_stop")     # 夥伴的額度用他自己設的保護線
-        if used is None or used < line or (mem["mission_id"], mem["agent_id"]) in self.limit_ok:
+        used, line = self.usage.limit_used(src, mem["account"]) if src else None, self._limit_line(mem)
+        if used is None or used < line or still(self.limit_ok, (mem["mission_id"], mem["agent_id"])):
             return ""
         who = self.adapters[mem["provider"]].label + ("（%s）" % self.account_name(mem["account"]) if mem["account"] else "")
         return "%s 訂閱額度已用 %.0f%%，超過%s設定的保護線 %g%%。" % (who, used, self.people.name(mem["owner"]) if mem["owner"] else "你", line)
+
+    def _guard_limits(self):
+        """正在做的回合可以收尾，但過了停止線和 100% 的中間點就先停，免得把主人的額度用光。重置後會從停下的地方接著做。"""
+        for c in list(self.running.values()):
+            if c.agent["owner"] or c.cancel.is_set() or still(self.limit_ok, c.key):
+                continue
+            src, line = self.adapters[c.agent["provider"]].usage_source, self.setting("limit_stop")
+            used = self.usage.limit_used(src, c.account) if src else None
+            if used is not None and used >= (line + 100) / 2:
+                c.stop_reason = c.stop_reason or "limit"
+                c.cancel.set()
+        self.teams.guard_limits()
+
+    def _unlimit(self, mid, mem):
+        """訂閱額度恢復了：接著做停下來的事。"""
+        aid = mem["agent_id"]
+        self._set_state(mid, aid, "idle")
+        self.db.run("UPDATE tasks SET status='doing', updated=? WHERE mission_id=? AND assignee=? AND status='blocked'", now(), mid, aid)
+        self._requeue(mid, [aid], [aid] if mem["state"] == "error" else [])
+        # 等待期間已經結案或改派給別人的，不要再做一次
+        self.db.run("""UPDATE messages SET status='stopped' WHERE mission_id=? AND recipient=? AND status='queued' AND kind='task'
+            AND task_id IN (SELECT id FROM tasks WHERE status IN ('done','cancelled') OR assignee<>?)""", mid, aid, aid)
+        self._system(mid, "訂閱額度恢復了，%s 自動接著做。" % mem["name"])
+
+    def _check_limits(self):
+        for r in self.db.all("""SELECT b.mission_id, b.agent_id FROM members b JOIN missions m ON m.id=b.mission_id
+                WHERE b.reason='limit' AND b.state IN ('blocked','error') AND m.archived=0 AND m.status='active'"""):
+            mem = self.member(r["mission_id"], r["agent_id"])
+            at = mem["until"]
+            if mem["state"] == "error":
+                # 供應商說用完了：等到那個時段重置再試。拒絕之後才讀到的數字比較準，先更新時間
+                if not at or at > now() + 60:
+                    new = self._limit_until(mem)
+                    if new and new != at:
+                        self.db.update("members", {"mission_id": r["mission_id"], "agent_id": r["agent_id"]}, until=new)
+                        self._changed(r["mission_id"])
+                    continue
+                if now() < at + 20:
+                    continue
+            if not self._limit_why(mem):
+                self._unlimit(r["mission_id"], mem)
 
     def _stop_reason(self, mission, mem):
         """額度不夠的 (原因, 說明)；還能繼續就回傳 ("", "")。"""
@@ -834,11 +911,13 @@ class Hub:
         if mem["state"] == "blocked" and mem["reason"] == reason:
             return
         mid, aid = mission["id"], mem["agent_id"]
-        self._set_state(mid, aid, "blocked", reason)
+        at = self._limit_until(mem) if reason == "limit" else None
+        self._set_state(mid, aid, "blocked", reason, at)
+        back = "%s 重置後會自動繼續。" % clock(at) if at else ""
         self._system(mid, text + {"budget": "可以提高額度，或改派其他人。", "share": "明天會自動恢復，也可以請他調高，或改派其他人。"}.get(
-            reason, "可以等額度重置，或按「仍要繼續」。"), "warn")
+            reason, (back or "可以等額度重置。") + "要現在就用，請按「仍要繼續」。"), "warn")
         if aid != mission["leader_id"]:
-            self._tell_leader(mission, mem, text)
+            self._tell_leader(mission, mem, text + back)
 
     def _tell_leader(self, mission, mem, text):
         """成員做不下去時讓 leader 知道，好改派或調配額；沒有未完成任務就不打擾。"""
@@ -866,8 +945,8 @@ class Hub:
                 WHERE b.state='blocked' AND b.reason='share' AND m.archived=0"""):
             self._unblock_budget(r["id"])
 
-    def _set_state(self, mid, aid, state, reason=""):
-        self.db.update("members", {"mission_id": mid, "agent_id": aid}, state=state, reason=reason)
+    def _set_state(self, mid, aid, state, reason="", until=None):
+        self.db.update("members", {"mission_id": mid, "agent_id": aid}, state=state, reason=reason, until=until)
         self._changed(mid)
 
     # ---- 一回合 ----
@@ -956,7 +1035,7 @@ class Hub:
             prompt, brief = (c.focus, None) if c.job else self._prompt(c, ad)
             t = None if away else Turn(
                      agent=agent, prompt=prompt, cwd=cwd, model=c.member["use_model"], effort=c.member["use_effort"],
-                     permission=c.agent["permission"], session_id=c.member["session_id"] or "", home=self.accounts.home(c.account),
+                     permission=c.member["permission"], session_id=c.member["session_id"] or "", home=self.accounts.home(c.account),
                      extra_dirs=[c.member["dir"]] if c.mission["project_dir"] else [],
                      mcp_url=self.base_url + "/mcp" if ad.mcp else "", mcp_token=c.token, scratch=str(scratch),
                      call_tool=lambda n, a: self.call_tool(c, n, a)[0], cancel=c.cancel,
@@ -1005,7 +1084,7 @@ class Hub:
             return
         if r.kind == "cancelled" and c.stop_reason == "shutdown":
             return              # 訊息保持「處理中」，下次啟動時由 _recover 暫停任務並請使用者按繼續
-        held = r.kind == "cancelled" and c.stop_reason in ("paused", "budget") or r.kind == "share"
+        held = r.kind == "cancelled" and c.stop_reason in ("paused", "budget", "limit") or r.kind == "share"
         self.db.run("UPDATE messages SET status=?, done_ts=? WHERE turn_id=? AND status IN ('delivered','read')",
                     "held" if held else status, now(), c.turn_id)
         name = c.agent["name"]
@@ -1020,6 +1099,11 @@ class Hub:
             self._set_state(mid, aid, "running")
             self._block(c.mission, self.member(mid, aid), reason or ("share" if r.kind == "share" else "budget"), why or r.error or "額度用完。")
             return
+        if r.kind == "cancelled" and c.stop_reason == "limit":
+            self._set_state(mid, aid, "running")
+            mem = self.member(mid, aid)
+            self._block(c.mission, mem, "limit", self._limit_why(mem) or "訂閱額度快用完了。")
+            return
         if r.kind == "cancelled":
             if cur["state"] == "running":
                 self._set_state(mid, aid, "idle")
@@ -1030,13 +1114,17 @@ class Hub:
                 self._system(mid, "%s 已停止。沒做完的訊息可以按「重送」。" % name)
             return
         hint = "" if r.kind != "auth" else "請 %s 在他的電腦上重新登入。" % self.people.name(c.agent["owner"]) if c.agent["owner"] else self._login_hint(c.agent)
-        self._set_state(mid, aid, "error", r.kind)
-        self._system(mid, "%s 執行失敗：%s%s" % (name, short(r.error, 500), ("\n" + hint) if hint else ""), "error")
+        at = self._limit_until(cur) if r.kind == "limit" else None
+        self._set_state(mid, aid, "error", r.kind, at)
+        if r.kind == "limit":
+            self.quota.get((c.agent["provider"], c.account), {})["soon"] = True       # 馬上再問一次，拿到準確的重置時間
+        back = "%s 重置後會自動再試。" % clock(at) if at else ""
+        self._system(mid, "%s 執行失敗：%s%s" % (name, short(r.error, 500), "".join("\n" + x for x in (hint, back) if x)), "error")
         for m in c.msgs:
             if m["expect_reply"] and m["kind"] != "task" and m["sender"] not in (USER, "system"):
                 self.post(mid, "system", m["sender"], "「%s」執行失敗，沒能回答你的問題：%s" % (name, short(r.error, 200)), kind="notice")
         if not c.is_leader:
-            self._tell_leader(c.mission, cur, "執行失敗（%s）" % short(r.error, 200))
+            self._tell_leader(c.mission, cur, "執行失敗（%s）。%s" % (short(r.error, 200), back))
 
     def _compacted(self, c, r):
         mid, aid = c.key
@@ -1048,7 +1136,7 @@ class Hub:
             self._system(mid, "%s 壓縮了對話%s。" % (name, "：%s → %s token，之後每次回應會比較省" % (_size(a), _size(b)) if a > b > 0
                                                 else "，但內容本來就不多，長度差不多" if a and b else ""))
         elif c.stop_reason != "shutdown":
-            why = {"budget": "額度用完了", "user": "已停止", "paused": "已暫停", "idle": "太久沒有動靜"}.get(c.stop_reason) if r.kind == "cancelled" else short(r.error, 300)
+            why = {"budget": "額度用完了", "limit": "訂閱額度快用完了", "user": "已停止", "paused": "已暫停", "idle": "太久沒有動靜"}.get(c.stop_reason) if r.kind == "cancelled" else short(r.error, 300)
             self._system(mid, "%s 沒有完成壓縮：%s。原本的對話沒有改變。" % (name, (why or "沒有說明原因").rstrip("。")), "" if r.kind == "cancelled" else "warn")
 
     def _route(self, c, text, touched):
@@ -1570,7 +1658,14 @@ def _agent(a):
     a["config"] = json.loads(a["config"] or "{}")
     a["remote"] = json.loads(a["remote"] or "null")
     a["share"] = a["config"].get("share")
+    if a["share"]:
+        a["share"] = dict(a["share"], permission=allowed(a["permission"], a["share"].get("allow")))
     return a
+
+
+def still(ok, key):
+    """使用者按過「仍要繼續」，而且那個時段還沒重置。"""
+    return key in ok and (ok[key] is None or now() < ok[key])
 
 
 def _size(n):

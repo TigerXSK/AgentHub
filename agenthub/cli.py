@@ -12,17 +12,42 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import link
+from . import autostart, link
 from .paths import WINDOWS, data_dir
 
 ASK = 2         # 結束代碼：還需要使用者回答
-COMMANDS = ("join", "status", "share", "login-link", "leave", "up", "stop")
+COMMANDS = ("join", "status", "share", "login-link", "leave", "up", "stop", "autostart")
 MODEL = {"claude": "claude-opus-5-6"}
-PERMISSION = {"read": "只能看，不能改檔案", "edit": "可以改工作資料夾裡的檔案", "auto": "可以改檔案，也能執行指令（由 Claude Code 或 Codex 自己的自動審核把關）"}
+PERMISSION = {"read": "只看檔案", "edit": "看檔案、改檔案（只限各任務自己的資料夾）", "auto": "看檔案、改檔案、執行指令（由 Claude Code 或 Codex 自己的自動審核把關）"}
+LEVELS = list(PERMISSION) + ["full"]
+
+
+def can_text(level):
+    """給人看的勾選清單。full 只會出現在舊設定裡。"""
+    n = LEVELS.index(level) if level in LEVELS else 0
+    return "完全放行" if n == 3 else " ".join(("✓" if i <= n else "✗") + t for i, t in enumerate(("看檔案", "改檔案", "執行指令")))
 
 
 class Fail(Exception):
     pass
+
+
+def launch(data, port=0):
+    """在背景啟動：沒有視窗，關掉終端機、瀏覽器或 agent 的對話都會繼續執行。"""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CODEX_SANDBOX") and k != "SSH_CONNECTION"}
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe" and exe.with_name("python.exe").exists():      # 自動啟動用的是 pythonw，它開的工具會閃出視窗
+        exe = exe.with_name("python.exe")
+    cmd = [str(exe), "-m", "agenthub", "serve", "--no-browser"] + (["--port", str(port)] if port else [])
+    with open(str(data / "startup.log"), "wb") as err:         # 還沒開始記錄就失敗時，原因會在這裡
+        kw = dict(cwd=str(Path(__file__).resolve().parent.parent), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err)
+        if not WINDOWS:
+            return subprocess.Popen(cmd, start_new_session=True, **kw)
+        quiet = 0x08000000 | 0x200
+        try:
+            return subprocess.Popen(cmd, creationflags=quiet | 0x01000000, **kw)
+        except OSError:         # 有些環境不准脫離
+            return subprocess.Popen(cmd, creationflags=quiet, **kw)
 
 
 class Hub:
@@ -35,26 +60,22 @@ class Hub:
         self.find = lambda: running_url(self.data, self.key)
         self.url = self.find()
 
-    def up(self):
+    def up(self, port=0):
         if self.url:
             return False
-        env = {k: v for k, v in os.environ.items() if not k.startswith("CODEX_SANDBOX") and k != "SSH_CONNECTION"}
-        cmd, root = [sys.executable, "-m", "agenthub", "--no-browser"], str(Path(__file__).resolve().parent.parent)
-        kw = dict(cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if not WINDOWS:
-            subprocess.Popen(cmd, start_new_session=True, **kw)      # 關掉終端機或 agent 的對話也繼續執行
-        else:
-            quiet = 0x08000000 | 0x200
-            try:
-                subprocess.Popen(cmd, creationflags=quiet | 0x01000000, **kw)
-            except OSError:         # 有些環境不准脫離
-                subprocess.Popen(cmd, creationflags=quiet, **kw)
+        p = launch(self.data, port)
         for _ in range(120):
             time.sleep(0.25)
             self.url = self.find()
             if self.url:
                 return True
-        raise Fail("AgentHub 沒有啟動成功，細節在 %s" % (self.data / "agenthub.log"))
+            if p.poll() is not None:
+                break
+        try:
+            why = (self.data / "startup.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1]
+        except (OSError, IndexError):
+            why = "細節在 %s" % (self.data / "agenthub.log")
+        raise Fail("AgentHub 沒有啟動成功：" + why)
 
     def call(self, method, path, body=None, timeout=60):
         r = urllib.request.Request(self.url + path, method=method, data=None if body is None else json.dumps(body).encode("utf-8"),
@@ -123,18 +144,22 @@ def join(hub, a):
     found = hub.found()
     if not found:
         raise Fail("這台電腦上找不到 Claude Code 或 Codex。請先安裝並登入，再執行一次。")
-    todo = [x for x, miss in (("名字", not (a.name or d["who"])), ("要提供哪些 agent", a.agents is None), ("每天上限", a.cap is None)) if miss]
+    todo = [x for x, miss in (("名字", not (a.name or d["who"])), ("要提供哪些 agent", a.agents is None),
+                           ("允許他們做到哪裡", a.permission is None and (a.agents or "").lower() != "none"), ("每天上限", a.cap is None and (a.agents or "").lower() != "none")) if miss]
     if todo:
         print("這是「%s」的團隊。還沒有加入，請先問使用者：%s。\n" % (d["name"], "、".join(todo)))
         print("這台電腦上可以提供的 agent：")
         for p in found:
             print("  %s（%s）%s" % (p["id"], p["label"], "　需要先登入" if p["login"] is False else ""))
         print("\n加入之後：\n  - 團隊的人可以請這些 agent 工作。他們只在這台電腦上執行，用你自己的登入和額度，登入資訊不會傳出去。"
-              "\n  - 他們在 %s 底下各任務自己的資料夾工作。權限預設是 edit：%s。" % (hub.boot()["settings"]["workspace"], PERMISSION["edit"]))
-        print("  - 用到每天上限就停。隨時可以改，或退出團隊。\n\n問好之後執行（agent 用逗號分開，不提供就填 none；可以指定模型，例如 claude=claude-sonnet-5-6）：")
-        print("  join <邀請碼>%s --agents %s --cap 5" % ("" if d["who"] else " --name 名字", ",".join(p["id"] for p in found)))
+              "\n  - 他們在 %s 底下各任務自己的資料夾工作。" % hub.boot()["settings"]["workspace"])
+        print("\n允許他們做到哪裡（請使用者自己選；團隊的每個人都看得到這個設定，只有他能改）：")
+        for k, text in PERMISSION.items():
+            print("  %-5s %s" % (k, text))
+        print("\n用到每天上限就停。以上隨時可以改，也可以退出團隊。\n\n問好之後執行（agent 用逗號分開，不提供就填 none；可以指定模型，例如 claude=claude-sonnet-5-6）：")
+        print("  join <邀請碼>%s --agents %s --permission edit --cap 5" % ("" if d["who"] else " --name 名字", ",".join(p["id"] for p in found)))
         return ASK
-    cap, want = money(a.cap), [] if a.agents.lower() == "none" else [x.strip().partition("=") for x in a.agents.split(",") if x.strip()]
+    cap, want = money(a.cap or "none"), [] if a.agents.lower() == "none" else [x.strip().partition("=") for x in a.agents.split(",") if x.strip()]
     ids = {p["id"]: p for p in found}
     for pid, _, model in want:
         if pid not in ids:
@@ -158,7 +183,7 @@ def join(hub, a):
     print("已加入「%s」的團隊，你的名字是「%s」。\n" % (t["team"], t["me"]))
     show(hub, t)
     print("\n用瀏覽器看團隊的任務、進度和用量：\n  " + web_link(hub, t))
-    print("\nAgentHub 在背景執行，關掉這個終端機也會繼續。電腦重新開機後，用 up 再啟動它。")
+    print("\nAgentHub 在背景執行，關掉這個終端機也會繼續。" + ("" if autostart.enabled() else "電腦重新開機後，用 up 再啟動它；使用者想要自動啟動的話，用 autostart on。"))
 
 
 def share(hub, t, pid, cap, model="", permission=None):
@@ -167,6 +192,8 @@ def share(hub, t, pid, cap, model="", permission=None):
     mine = [x for x in b["agents"] if not x.get("owner") and not x["archived"]]
     x = next((x for x in mine if x["name"].lower() == pid.lower()), None) or next((x for x in mine if x["provider"] == pid), None)
     kw = {k: v for k, v in (("model", model), ("permission", permission)) if v}
+    if x and permission and LEVELS.index(x["permission"]) >= LEVELS.index(permission):
+        kw.pop("permission")        # 他自己的權限已經夠，只要限制團隊；不夠時才一起放寬
     if x is None:
         p = next((p for p in b["providers"] if p["id"] == pid and p["installed"]), None)
         if not p:
@@ -175,7 +202,7 @@ def share(hub, t, pid, cap, model="", permission=None):
         x = hub.call("POST", "/api/agents", dict({"name": {"claude": "Claude", "codex": "Codex"}.get(pid, p["label"]), "provider": pid, "model": MODEL.get(pid) or first}, **kw))
     elif kw:
         hub.call("PATCH", "/api/agents/" + x["id"], kw)
-    return hub.call("PATCH", "/api/teams/" + t["id"], {"share": {"agent": x["id"], "on": True, "cap": cap}})
+    return hub.call("PATCH", "/api/teams/" + t["id"], {"share": dict({"agent": x["id"], "on": True, "cap": cap}, **({"allow": permission} if permission else {}))})
 
 
 def show(hub, t):
@@ -187,7 +214,13 @@ def show(hub, t):
     for i, s in t["shares"].items():
         x = names.get(i)
         if x:
-            print("  提供 %s（%s，權限 %s）：%s，今天用了 $%.2f" % (x["name"], x["model"] or x["provider"], x["permission"], cap_text(s["cap"]), s["used"]))
+            print("  提供 %s（%s）：%s，%s，今天用了 $%.2f" % (x["name"], x["model"] or x["provider"], can_text(s["permission"]), cap_text(s["cap"]), s["used"]))
+    try:
+        there = hub.call("GET", "/t/%s/api/bootstrap" % t["id"], timeout=20)
+    except Fail:
+        there = {}
+    if there.get("me", {}).get("readonly"):
+        print("  你目前是唯讀：看得到進度，不能下指令。需要的話，請「%s」幫你打開。" % t["team"])
     try:
         ms = hub.call("GET", "/t/%s/api/missions" % t["id"], timeout=20)
     except Fail:
@@ -206,8 +239,8 @@ def main(argv):
     p.add_argument("--name", help="團隊裡看到的名字")
     p.add_argument("--agents", help="要提供的 agent，例如 claude,codex；不提供填 none")
     p.add_argument("--cap", help="每個 agent 每天最多給團隊用多少美元；不限填 none")
-    p.add_argument("--permission", choices=list(PERMISSION), help="預設 edit")
-    p = sub.add_parser("share", help="開始或停止提供 agent，或改每天上限、模型、權限")
+    p.add_argument("--permission", choices=list(PERMISSION), help="團隊最多能請他們做到哪裡：read 看檔案、edit 改檔案、auto 執行指令")
+    p = sub.add_parser("share", help="開始或停止提供 agent，或改允許範圍、每天上限、模型")
     p.add_argument("agent", help="claude、codex，或成員的名字")
     p.add_argument("--cap", help="每天最多幾美元；不限填 none")
     p.add_argument("--model")
@@ -218,6 +251,7 @@ def main(argv):
         sub.add_parser(n, help=text).add_argument("--team")
     sub.add_parser("up", help="在背景啟動")
     sub.add_parser("stop", help="停止背景的 AgentHub")
+    sub.add_parser("autostart", help="登入電腦（Linux 是開機）後要不要自動啟動").add_argument("switch", nargs="?", choices=["on", "off"], help="不填就只看現在的設定")
     a = ap.parse_args(argv)
     try:
         return run(a) or 0
@@ -227,6 +261,13 @@ def main(argv):
 
 
 def run(a):
+    if a.cmd == "autostart":
+        try:
+            on = autostart.turn(a.switch == "on") if a.switch else autostart.enabled()
+        except (OSError, subprocess.SubprocessError) as e:
+            raise Fail(str(e))
+        print("%s%s自動啟動 AgentHub。" % (autostart.WHEN, "會" if on else "不會"))
+        return
     hub = Hub()
     if a.cmd == "join":
         return join(hub, a)
@@ -266,7 +307,9 @@ def run(a):
                 raise Fail("本來就沒有提供「%s」。" % a.agent)
             hub.call("PATCH", "/api/teams/" + t["id"], {"share": {"agent": on, "on": False}})
         elif a.cap is None and not on:
-            raise Fail("請先問使用者每天最多給團隊用多少，再加上 --cap（不限填 none）。")
+            raise Fail("請先問使用者每天最多給團隊用多少、允許做到哪裡，再加上 --cap（不限填 none）和 --permission（read、edit 或 auto）。")
+        elif not on and not a.permission:
+            raise Fail("請先問使用者允許他做到哪裡，再加上 --permission：" + "；".join("%s %s" % x for x in PERMISSION.items()))
         else:
             share(hub, t, mine[on]["name"] if on else a.agent, money(a.cap) if a.cap is not None else t["shares"][on]["cap"], a.model or "", a.permission)
         show(hub, hub.team(t["id"]))

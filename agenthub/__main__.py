@@ -1,4 +1,8 @@
-"""啟動方式：python -m agenthub [--port 8765] [--no-browser]，或 python -m agenthub usage"""
+"""啟動方式：
+python -m agenthub          在背景啟動並打開瀏覽器；已經在執行就只打開瀏覽器
+python -m agenthub serve    在這個視窗裡執行，按 Ctrl+C 結束
+python -m agenthub usage    只印出用量
+"""
 import argparse
 import json
 import logging
@@ -50,9 +54,6 @@ def running_url(data, key):
     return ""
 
 
-QUOTA_EVERY = 600        # 有人在看或有成員在工作時，每幾秒問一次訂閱額度
-
-
 def background(db, usage, hub, events):
     """定時掃描用量。"""
     last_remote = 0
@@ -60,8 +61,6 @@ def background(db, usage, hub, events):
         try:
             usage.scan_local()
             usage.read_inbox()
-            if hub.quota_ts and time.time() - hub.quota_ts > QUOTA_EVERY and (events.clients or hub.running):
-                threading.Thread(target=hub.read_quota, daemon=True).start()
             if time.time() - last_remote > hub.setting("remote_minutes") * 60:
                 last_remote = time.time()
                 for h in db.get_setting("hosts", []):
@@ -71,6 +70,9 @@ def background(db, usage, hub, events):
         for _ in range(int(max(10, hub.setting("scan_seconds")))):
             if hub.closing:
                 return
+            due = hub.quota_due() if events.clients or hub.busy() else []
+            if due:
+                threading.Thread(target=hub.read_quota, kwargs={"keys": due}, daemon=True).start()
             time.sleep(1)
 
 
@@ -115,7 +117,7 @@ def main():
     if sys.argv[1:2] and sys.argv[1] in cli.COMMANDS:
         sys.exit(cli.main(sys.argv[1:]))
     ap = argparse.ArgumentParser(prog="agenthub", description="多 AI agent 指揮台", epilog="不用瀏覽器的指令：%s。後面加 -h 看用法。" % "、".join(cli.COMMANDS))
-    ap.add_argument("command", nargs="?", choices=["serve", "usage"], default="serve")
+    ap.add_argument("command", nargs="?", choices=["open", "serve", "usage"], default="open", help="open 在背景執行（預設），serve 在這個視窗執行，usage 印出用量")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true", help="不要自動開啟瀏覽器")
     ap.add_argument("--days", type=int, default=7, help="usage 的天數，0 為全部")
@@ -126,6 +128,16 @@ def main():
     data = data_dir()
     key = load_key(data)
     url = running_url(data, key)
+    if a.command == "open":
+        hub = cli.Hub()
+        if not url:
+            print("\n  正在啟動 AgentHub…", flush=True)
+        try:
+            hub.up(a.port)
+        except cli.Fail as e:
+            sys.exit("\n  %s\n" % e)
+        print("\n  AgentHub %s在背景執行。這個視窗可以關掉，要停止請在網頁左下角的選單按「關閉 AgentHub」。" % ("已經" if url else "開始"))
+        return show_link(hub.url + "/#key=" + key, a.no_browser)
     if url:
         print("AgentHub 已經在執行。")
         return show_link(url + "/#key=" + key, a.no_browser)
@@ -140,8 +152,9 @@ def main():
     httpd = serve(app, a.port)
     hub.base_url = "http://127.0.0.1:%d" % httpd.server_port
     write_private(data / "instance.json", json.dumps({"url": hub.base_url, "pid": os.getpid()}))
-    stop = threading.Event()
+    stop, again = threading.Event(), []
     app.on_shutdown = stop.set
+    app.on_restart = lambda: (again.append(1), stop.set())
     for sig in ("SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"):
         if hasattr(signal, sig):
             signal.signal(getattr(signal, sig), lambda *_: stop.set())
@@ -161,7 +174,11 @@ def main():
     print("  正在停止…", flush=True)
     hub.close()
     httpd.shutdown()
+    httpd.server_close()
     (data / "instance.json").unlink()
+    if again:
+        hub.people.closed(5)         # 埠都放掉了，新的才接得上
+        cli.launch(data, httpd.server_port)
 
 
 if __name__ == "__main__":

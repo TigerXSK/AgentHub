@@ -271,13 +271,25 @@ class Usage:
         t = time.time()
         for r in out:
             # 重置時間已過，舊的百分比就不再成立
-            r["expired"] = bool(r["resets"] and r["resets"] < t)
+            r["expired"] = bool(r["resets"] and r["resets"] + 20 < t)      # 晚一點點，免得和供應商的時鐘差幾秒
         return out
 
     def limit_used(self, source, account=""):
         """這個帳號目前最吃緊的訂閱額度（百分比）；未知回 None。"""
         vals = [r["used"] for r in self.limits() if r["source"] == source and r["account"] == account and not r["expired"]]
         return max(vals) if vals else None
+
+    def limit_until(self, source, account="", line=101):
+        """額度什麼時候恢復：到線的那幾個時段裡最晚重置的；都還沒到線，就看用得最兇的那個。不知道回 None。"""
+        rows = [r for r in self.limits() if r["source"] == source and r["account"] == account and not r["expired"] and r["resets"]]
+        over = [r for r in rows if r["used"] >= line] or sorted(rows, key=lambda r: r["used"])[-1:]
+        return max([r["resets"] for r in over], default=None)
+
+
+def clock(ts):
+    """「05:00」，不是今天就加上日期。"""
+    d = time.localtime(ts)
+    return time.strftime("%H:%M" if d[:3] == time.localtime()[:3] else "%m/%d %H:%M", d)
 
 
 def ssh_path():

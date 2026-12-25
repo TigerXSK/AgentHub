@@ -2,6 +2,7 @@
 import { h, fill, api, act, icon, ago, button, confirmBox, field, toggle, toast, pickFolder } from "./ui.js";
 import { S, themePicker } from "./app.js";
 import { findHosts } from "./hosts.js";
+import { autostart, restart, shutdown } from "./power.js";
 
 export function settingsView() {
   const page = h("div", { class: "page narrow" }), hostBox = h("div", { class: "stack" }), priceBox = h("div", { class: "stack" });
@@ -62,7 +63,7 @@ export function settingsView() {
       if (!ok) toast("瀏覽器沒有允許通知，請在網址列旁的網站設定裡開啟", "bad");
     }, "只在你切到別的視窗時才會跳。")),
     sec("訂閱額度保護", "Claude 與 Codex 的訂閱有每 5 小時或每週的額度。保留一些給你自己用，不要讓 agent 全部用完。", h("div", { class: "cols" },
-      number("limit_warn", "提醒線（%）", "到這裡會標示為偏高。", 1, 100), number("limit_stop", "停止線（%）", "到這裡就不再開始新的回合，除非你按「仍要繼續」。", 1, 100))),
+      number("limit_warn", "提醒線（%）", "到這裡會標示為偏高。", 1, 100), number("limit_stop", "停止線（%）", "到這裡就不再開始新的回合，正在做的可以收尾，但過了和 100% 的一半也會先停。額度重置後自動接著做；急著用可以按「仍要繼續」。", 1, 100))),
     sec("執行", null, h("div", { class: "cols" }, number("max_parallel", "同時工作的 agent 數", "越多越快，也越吃電腦資源。", 1, 32), number("stall_minutes", "幾分鐘沒動靜就提醒你", "填 0 代表不提醒。", 0, 1440), number("idle_kill_minutes", "幾分鐘沒動靜就自動停止", "填 0 代表不自動停止。", 0, 10080)),
       toggle("段落之間自動壓縮對話", !!S.settings.auto_compact, (v) => save({ auto_compact: v ? 1 : 0 }), "整個任務都停下來時，把用到七成或超過 200K token 的對話整理成摘要。壓縮本身會用掉一點額度；關著的話，只會提醒你。")),
     sec("共用規則", "每個新任務都會把這些規則交給所有成員。已經開始的任務請在該任務裡修改。", rules, h("div", { class: "row" }, button("儲存規則", (e) => save({ rules: rules.value }, e.currentTarget), { class: "primary" }),
@@ -70,8 +71,7 @@ export function settingsView() {
     sec("其他電腦的用量", "透過你現有的 SSH 設定讀取別台電腦的 Claude Code 與 Codex 紀錄。只傳回 token 數、模型、對話標題與資料夾名稱，不傳回對話內容，也不會在那邊安裝任何東西。", hostBox, h("div", { class: "cols" }, number("remote_minutes", "每幾分鐘讀取一次", "", 5, 1440))),
     sec("模型價格", "用來換算約當費用。新模型或 API 廠商的價格可以自己填，單位是每百萬 token 幾美元。", priceBox),
     sec("任務資料夾", "每個任務會在這裡建立一個資料夾，放成員的檔案。", h("div", { class: "row" }, h("span", { class: "grow" }, folder), button("變更…", async () => { const p = await pickFolder(S.settings.workspace); if (p && await save({ workspace: p })) folder.textContent = p; }))),
-    h("div", { class: "row", style: { "justify-content": "space-between" } }, h("small", {}, "AgentHub " + S.version + (S.team_on ? "，已開放夥伴加入" : "，只在這台電腦上執行")), button("關閉 AgentHub", async () => {
-      if (await confirmBox("關閉 AgentHub？", "正在工作的 agent 會停止。下次啟動後可以從停下來的地方繼續。", "關閉")) { await act(null, () => api("POST", "shutdown")); document.body.replaceChildren(h("p", { class: "boot" }, "AgentHub 已關閉。可以關掉這個分頁。")); }
-    })));
+    sec("啟動與關閉", "AgentHub 在背景執行，關掉瀏覽器分頁不會停止，agent 會繼續工作。", autostart(), h("div", { class: "row" }, button("重新啟動", () => restart(), { icon: "refresh" }), button("關閉 AgentHub", () => shutdown()),
+      h("small", {}, "版本 " + S.version + (S.team_on ? "，已開放夥伴加入" : "，只在這台電腦上執行")))));
   return { el: page, title: "設定", on: (e) => { if (e.t === "boot" && !hostBox.contains(document.activeElement)) drawHosts(); } };
 }

@@ -1,5 +1,5 @@
 // 訂閱額度：誰的、哪個帳號、用了多少、什麼時候重置。側欄、用量頁和夥伴頁都用這一份。
-import { h, ago, brand, icon, meter, until, withHelp } from "./ui.js";
+import { h, act, ago, api, brand, icon, meter, until, withHelp } from "./ui.js";
 import { S, ownerName, sourceName, winName } from "./app.js";
 import { accountName, accountsOf } from "./accounts.js";
 
@@ -32,13 +32,18 @@ export function quotaGroups(limits, everyone = !S.me.host) {
 const used = (l) => Math.round(l.used) + "%";
 const bar = (g, l) => meter(l.used / 100, { warn: S.settings.limit_warn / 100, color: brand(l.source), label: g.name + " " + winName(l.win) + "額度已用" });
 
-const QUOTA = ["你付月費的方案，各家都有使用上限。這裡是目前用掉的比例，在 AgentHub 之外用掉的也算在內。", "「每 5 小時」和「每週」是兩個分開的上限，時間到就各自歸零。任何一個用完，就要等它重置。", "快用完時，AgentHub 會先停下 agent，留一些給你自己用。比例可以在「設定」調整。"];
+const QUOTA = ["你付月費的方案，各家都有使用上限。這裡是目前用掉的比例，在 AgentHub 之外用掉的也算在內。", "「每 5 小時」和「每週」是兩個分開的上限，時間到就各自歸零。任何一個用完，就要等它重置；停下來的 agent 會在重置後自動接著做。", "開著這個畫面時每分鐘讀一次，有 agent 在工作時每 30 秒一次，也可以按右邊的箭頭馬上讀。讀取不花 token；對方不給讀時會自動放慢。", "快用完時，AgentHub 會先停下 agent，留一些給你自己用。比例可以在「設定」調整。"];
+/** 馬上重讀。離開一陣子再回到這個畫面時，也會自己讀一次。 */
+export const readNow = () => api("POST", "usage/quota", {});
+const newest = () => Math.max(0, ...mine().map((q) => q.ts || 0));
+export const stale = () => S.me.host && S.restarts && Date.now() / 1000 - newest() > 60;
 /** 側欄左下角的小方塊。 */
 export function quotaBox() {
   const groups = quotaGroups(S.limits);
   if (!groups.length) return null;
   return h("div", { class: "quota" },
-    h("div", { class: "head" }, withHelp(h("b", {}, S.me.host ? "我的訂閱額度" : "大家的訂閱額度"), QUOTA), h("small", {}, S.me.host ? "這台電腦登入的帳號" : "團隊成員提供的帳號")),
+    h("div", { class: "head" }, withHelp(h("b", {}, S.me.host ? "我的訂閱額度" : "大家的訂閱額度"), QUOTA), h("div", { class: "row fresh" }, h("small", { class: "grow" }, S.me.host ? newest() ? ago(newest()) + "更新" : "這台電腦登入的帳號" : "團隊成員提供的帳號"),
+      S.me.host && h("button", { type: "button", class: "bare", "aria-label": "重新讀取訂閱額度", title: "重新讀取（不花 token）", onclick: (e) => act(e.currentTarget, readNow) }, icon("refresh", 14)))),
     h("a", { href: S.me.host ? "#/usage" : "#/people", "aria-label": "看訂閱額度與用量" }, groups.map((g) => h("span", { class: "acct" },
       h("span", { class: "row who", title: g.who || null }, h("i", { class: "key", style: { "--c": brand(g.source) } }), h("b", { title: g.name }, g.name), g.who && h("small", { class: "clip", title: g.who }, g.who)),
       g.why ? h("small", {}, g.why) : g.list.map((l) => h("span", { title: ago(l.ts) + "的數字" },

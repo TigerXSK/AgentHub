@@ -1,0 +1,272 @@
+"""不用瀏覽器的指令：讓 agent，或在伺服器上的人，用終端機加入團隊、改設定、看狀態。
+
+程式在背景執行，這裡的每個指令只是對它說一句話。還沒決定的事（要提供誰、最多用多少）一定先問使用者，不自己猜。
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from . import link
+from .paths import WINDOWS, data_dir
+
+ASK = 2         # 結束代碼：還需要使用者回答
+COMMANDS = ("join", "status", "share", "login-link", "leave", "up", "stop")
+MODEL = {"claude": "claude-opus-5-6"}
+PERMISSION = {"read": "只能看，不能改檔案", "edit": "可以改工作資料夾裡的檔案", "auto": "可以改檔案，也能執行指令（由 Claude Code 或 Codex 自己的自動審核把關）"}
+
+
+class Fail(Exception):
+    pass
+
+
+class Hub:
+    """在背景執行的那個 AgentHub。"""
+
+    def __init__(self):
+        from .__main__ import load_key, running_url
+        self.data = data_dir()
+        self.key = load_key(self.data)
+        self.find = lambda: running_url(self.data, self.key)
+        self.url = self.find()
+
+    def up(self):
+        if self.url:
+            return False
+        env = {k: v for k, v in os.environ.items() if not k.startswith("CODEX_SANDBOX") and k != "SSH_CONNECTION"}
+        cmd, root = [sys.executable, "-m", "agenthub", "--no-browser"], str(Path(__file__).resolve().parent.parent)
+        kw = dict(cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not WINDOWS:
+            subprocess.Popen(cmd, start_new_session=True, **kw)      # 關掉終端機或 agent 的對話也繼續執行
+        else:
+            quiet = 0x08000000 | 0x200
+            try:
+                subprocess.Popen(cmd, creationflags=quiet | 0x01000000, **kw)
+            except OSError:         # 有些環境不准脫離
+                subprocess.Popen(cmd, creationflags=quiet, **kw)
+        for _ in range(120):
+            time.sleep(0.25)
+            self.url = self.find()
+            if self.url:
+                return True
+        raise Fail("AgentHub 沒有啟動成功，細節在 %s" % (self.data / "agenthub.log"))
+
+    def call(self, method, path, body=None, timeout=60):
+        r = urllib.request.Request(self.url + path, method=method, data=None if body is None else json.dumps(body).encode("utf-8"),
+                                   headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(r, timeout=timeout) as f:
+                return json.loads(f.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            try:
+                why = json.loads(e.read().decode("utf-8"))["error"]
+            except (ValueError, KeyError):
+                why = "HTTP %d" % e.code
+            raise Fail(why)
+        except OSError as e:
+            raise Fail("連不上 AgentHub：%s" % e)
+
+    def boot(self):
+        return self.call("GET", "/api/bootstrap")
+
+    def found(self):
+        """這台電腦上裝了哪些 agent。剛啟動時要等它找完。"""
+        for _ in range(80):
+            ps = [p for p in self.boot()["providers"] if p["id"] in ("claude", "codex", "antigravity")]
+            if all(p["installed"] is not None for p in ps):
+                break
+            time.sleep(0.5)
+        return [p for p in ps if p["installed"]]
+
+    def team(self, name=""):
+        ts = [t for t in self.boot()["teams"] if not t["out"]]
+        got = [t for t in ts if not name or t["team"] == name or t["id"] == name]
+        if len(got) != 1:
+            raise Fail("你還沒有加入任何團隊。" if not ts else "找不到這個團隊。" if not got else "你在好幾個團隊裡，請加上 --team：" + "、".join(t["team"] for t in ts))
+        return got[0]
+
+
+def money(text):
+    if str(text).lower() in ("none", "no", "不限"):
+        return None
+    try:
+        v = float(str(text).lstrip("$"))
+        if 0 <= v < 1e6:
+            return v
+    except ValueError:
+        pass
+    raise Fail("每天上限請填美元金額，例如 5；不設上限填 none")
+
+
+def cap_text(cap):
+    return "每天最多 $%g" % cap if cap is not None else "沒有每天上限"
+
+
+def web_link(hub, t):
+    """給本人用的登入連結；團隊那邊的版本太舊就沒有。"""
+    try:
+        r = hub.call("POST", "/t/%s/api/people/again" % t["id"], {})
+    except Fail as e:
+        return "（現在拿不到網頁連結：%s）" % e
+    return "%s\n  在手機或任何電腦的瀏覽器打開就是「%s」，用一次就失效。%s" % (
+        r["link"], t["me"], "" if r["anywhere"] else "\n  注意：這個網址只有和開團隊的人在同一個網路才打得開。")
+
+
+def join(hub, a):
+    d = link.decode_invite(sys.stdin.read() if a.code == "-" else a.code)
+    hub.up()
+    found = hub.found()
+    if not found:
+        raise Fail("這台電腦上找不到 Claude Code 或 Codex。請先安裝並登入，再執行一次。")
+    todo = [x for x, miss in (("名字", not (a.name or d["who"])), ("要提供哪些 agent", a.agents is None), ("每天上限", a.cap is None)) if miss]
+    if todo:
+        print("這是「%s」的團隊。還沒有加入，請先問使用者：%s。\n" % (d["name"], "、".join(todo)))
+        print("這台電腦上可以提供的 agent：")
+        for p in found:
+            print("  %s（%s）%s" % (p["id"], p["label"], "　需要先登入" if p["login"] is False else ""))
+        print("\n加入之後：\n  - 團隊的人可以請這些 agent 工作。他們只在這台電腦上執行，用你自己的登入和額度，登入資訊不會傳出去。"
+              "\n  - 他們在 %s 底下各任務自己的資料夾工作。權限預設是 edit：%s。" % (hub.boot()["settings"]["workspace"], PERMISSION["edit"]))
+        print("  - 用到每天上限就停。隨時可以改，或退出團隊。\n\n問好之後執行（agent 用逗號分開，不提供就填 none；可以指定模型，例如 claude=claude-sonnet-5-6）：")
+        print("  join <邀請碼>%s --agents %s --cap 5" % ("" if d["who"] else " --name 名字", ",".join(p["id"] for p in found)))
+        return ASK
+    cap, want = money(a.cap), [] if a.agents.lower() == "none" else [x.strip().partition("=") for x in a.agents.split(",") if x.strip()]
+    ids = {p["id"]: p for p in found}
+    for pid, _, model in want:
+        if pid not in ids:
+            raise Fail("這台電腦上沒有 %s，可以選：%s" % (pid, "、".join(ids)))
+        if ids[pid]["login"] is False:
+            raise Fail("%s 還沒有登入，請使用者先登入。" % ids[pid]["label"])
+    try:
+        t = hub.call("POST", "/api/teams", {"code": a.code if a.code != "-" else link.encode_invite(d["name"], d["addrs"], d["fingerprint"], d["secret"], d["who"]), "name": a.name or d["who"]}, 90)
+    except Fail as e:
+        if "已經在這個團隊裡" not in str(e):
+            raise
+        t = hub.team(d["name"])
+    for pid, _, model in want:
+        share(hub, t, pid, cap, model, a.permission)
+    hub.call("POST", "/api/settings", {"welcomed": True})
+    for _ in range(40):
+        t = hub.team(t["id"])
+        if t["online"]:
+            break
+        time.sleep(0.25)
+    print("已加入「%s」的團隊，你的名字是「%s」。\n" % (t["team"], t["me"]))
+    show(hub, t)
+    print("\n用瀏覽器看團隊的任務、進度和用量：\n  " + web_link(hub, t))
+    print("\nAgentHub 在背景執行，關掉這個終端機也會繼續。電腦重新開機後，用 up 再啟動它。")
+
+
+def share(hub, t, pid, cap, model="", permission=None):
+    """提供一個 agent。沒有這家的成員就建立一個；已經有的沿用，只改有指定的部分。"""
+    b = hub.boot()
+    mine = [x for x in b["agents"] if not x.get("owner") and not x["archived"]]
+    x = next((x for x in mine if x["name"].lower() == pid.lower()), None) or next((x for x in mine if x["provider"] == pid), None)
+    kw = {k: v for k, v in (("model", model), ("permission", permission)) if v}
+    if x is None:
+        p = next((p for p in b["providers"] if p["id"] == pid and p["installed"]), None)
+        if not p:
+            raise Fail("找不到「%s」。" % pid)
+        first = ((p.get("models") or [{}])[0]).get("id", "")
+        x = hub.call("POST", "/api/agents", dict({"name": {"claude": "Claude", "codex": "Codex"}.get(pid, p["label"]), "provider": pid, "model": MODEL.get(pid) or first}, **kw))
+    elif kw:
+        hub.call("PATCH", "/api/agents/" + x["id"], kw)
+    return hub.call("PATCH", "/api/teams/" + t["id"], {"share": {"agent": x["id"], "on": True, "cap": cap}})
+
+
+def show(hub, t):
+    b = hub.boot()
+    names = {x["id"]: x for x in b["agents"]}
+    print("「%s」的團隊：%s，你是「%s」" % (t["team"], "已連線" if t["online"] else "連線中斷，正在重試" + ("（%s）" % t["error"] if t["error"] else ""), t["me"]))
+    if not t["shares"]:
+        print("  沒有提供 agent。")
+    for i, s in t["shares"].items():
+        x = names.get(i)
+        if x:
+            print("  提供 %s（%s，權限 %s）：%s，今天用了 $%.2f" % (x["name"], x["model"] or x["provider"], x["permission"], cap_text(s["cap"]), s["used"]))
+    try:
+        ms = hub.call("GET", "/t/%s/api/missions" % t["id"], timeout=20)
+    except Fail:
+        return
+    print("  團隊的任務：" + ("" if ms else "還沒有"))
+    word = {"active": "進行中", "paused": "已暫停", "done": "完成"}
+    for m in ms[:10]:
+        print("    %s（%s）" % (m["title"], word.get(m["status"], m["status"])))
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="agenthub", description="不用瀏覽器的指令")
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="指令")
+    p = sub.add_parser("join", help="加入別人的團隊；少了要問使用者的事，會先列出來")
+    p.add_argument("code", help="邀請碼（AH- 開頭）；填 - 就從標準輸入讀")
+    p.add_argument("--name", help="團隊裡看到的名字")
+    p.add_argument("--agents", help="要提供的 agent，例如 claude,codex；不提供填 none")
+    p.add_argument("--cap", help="每個 agent 每天最多給團隊用多少美元；不限填 none")
+    p.add_argument("--permission", choices=list(PERMISSION), help="預設 edit")
+    p = sub.add_parser("share", help="開始或停止提供 agent，或改每天上限、模型、權限")
+    p.add_argument("agent", help="claude、codex，或成員的名字")
+    p.add_argument("--cap", help="每天最多幾美元；不限填 none")
+    p.add_argument("--model")
+    p.add_argument("--permission", choices=list(PERMISSION))
+    p.add_argument("--off", action="store_true", help="不再提供")
+    p.add_argument("--team")
+    for n, text in (("status", "看團隊、提供了誰、今天用多少"), ("login-link", "產生在瀏覽器打開團隊的連結"), ("leave", "退出團隊")):
+        sub.add_parser(n, help=text).add_argument("--team")
+    sub.add_parser("up", help="在背景啟動")
+    sub.add_parser("stop", help="停止背景的 AgentHub")
+    a = ap.parse_args(argv)
+    try:
+        return run(a) or 0
+    except (Fail, link.LinkError) as e:
+        print("沒有完成：%s" % e, file=sys.stderr)
+        return 1
+
+
+def run(a):
+    hub = Hub()
+    if a.cmd == "join":
+        return join(hub, a)
+    if a.cmd == "up":
+        print("已在背景啟動。" if hub.up() else "AgentHub 已經在執行。")
+        return
+    if not hub.url:
+        print("這台電腦上的 AgentHub 沒有在執行。用 up 啟動。")
+        return 0 if a.cmd in ("status", "stop") else 1
+    if a.cmd == "stop":
+        hub.call("POST", "/api/shutdown", {})
+        for _ in range(60):
+            if not hub.find():
+                break
+            time.sleep(0.25)
+        print("已停止。你提供的 agent 會離線，用 up 就能恢復。")
+    elif a.cmd == "status":
+        ts = [t for t in hub.boot()["teams"] if (not a.team or a.team in (t["team"], t["id"]))]
+        print("AgentHub 正在背景執行。" + ("" if ts else "還沒有加入團隊。"))
+        for t in ts:
+            if t["out"]:
+                print("「%s」的團隊：你已經不在裡面了。" % t["team"])
+            else:
+                show(hub, t)
+    elif a.cmd == "login-link":
+        print(web_link(hub, hub.team(a.team or "")))
+    elif a.cmd == "leave":
+        t = hub.team(a.team or "")
+        hub.call("DELETE", "/api/teams/" + t["id"])
+        print("已退出「%s」的團隊。自己電腦上的檔案都還在。" % t["team"])
+    elif a.cmd == "share":
+        t = hub.team(a.team or "")
+        mine = {x["id"]: x for x in hub.boot()["agents"]}
+        on = next((i for i in t["shares"] if i in mine and a.agent.lower() in (mine[i]["name"].lower(), mine[i]["provider"])), None)
+        if a.off:
+            if not on:
+                raise Fail("本來就沒有提供「%s」。" % a.agent)
+            hub.call("PATCH", "/api/teams/" + t["id"], {"share": {"agent": on, "on": False}})
+        elif a.cap is None and not on:
+            raise Fail("請先問使用者每天最多給團隊用多少，再加上 --cap（不限填 none）。")
+        else:
+            share(hub, t, mine[on]["name"] if on else a.agent, money(a.cap) if a.cap is not None else t["shares"][on]["cap"], a.model or "", a.permission)
+        show(hub, hub.team(t["id"]))

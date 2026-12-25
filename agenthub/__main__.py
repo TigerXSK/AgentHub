@@ -1,0 +1,168 @@
+"""啟動方式：python -m agenthub [--port 8765] [--no-browser]，或 python -m agenthub usage"""
+import argparse
+import json
+import logging
+import logging.handlers
+import os
+import secrets
+import signal
+import socket
+import sys
+import threading
+import time
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+if sys.version_info < (3, 8):
+    sys.exit("需要 Python 3.8 以上，目前是 %s" % sys.version.split()[0])
+
+from .accounts import homes
+from .db import DB
+from .hub import Hub
+from .paths import data_dir, write_private
+from .server import App, Events, instance_id, serve
+from .usage import SOURCE_NAMES, Usage
+
+
+def load_key(data):
+    p = data / "access.key"
+    try:
+        k = p.read_text(encoding="ascii").strip()
+        if len(k) >= 32:
+            return k
+    except OSError:
+        pass
+    k = secrets.token_urlsafe(32)
+    write_private(p, k)
+    return k
+
+
+def running_url(data, key):
+    """已經有一個在執行時，回傳它的網址。"""
+    try:
+        info = json.loads((data / "instance.json").read_text(encoding="utf-8"))
+        with urllib.request.urlopen(info["url"] + "/api/ping", timeout=2) as r:
+            if json.load(r).get("id") == instance_id(key):
+                return info["url"]
+    except (OSError, ValueError, KeyError):
+        pass
+    return ""
+
+
+QUOTA_EVERY = 600        # 有人在看或有成員在工作時，每幾秒問一次訂閱額度
+
+
+def background(db, usage, hub, events):
+    """定時掃描用量。"""
+    last_remote = 0
+    while not hub.closing:
+        try:
+            usage.scan_local()
+            usage.read_inbox()
+            if hub.quota_ts and time.time() - hub.quota_ts > QUOTA_EVERY and (events.clients or hub.running):
+                threading.Thread(target=hub.read_quota, daemon=True).start()
+            if time.time() - last_remote > hub.setting("remote_minutes") * 60:
+                last_remote = time.time()
+                for h in db.get_setting("hosts", []):
+                    usage.scan_remote(h)
+        except Exception:
+            logging.getLogger("agenthub").exception("scan")
+        for _ in range(int(max(10, hub.setting("scan_seconds")))):
+            if hub.closing:
+                return
+            time.sleep(1)
+
+
+def print_usage(days):
+    data = data_dir()
+    db = DB(data / "agenthub.db")
+    u = Usage(db)
+    u.homes = lambda: homes(db, data)
+    u.scan_local()
+    r = u.report(days)
+
+    def n(x):
+        x = x or 0
+        return "%.1fM" % (x / 1e6) if x >= 1e6 else "%.1fK" % (x / 1e3) if x >= 1e3 else str(x)
+    print("範圍：%s" % ("全部" if not days else "今天" if days == 1 else "最近 %d 天" % days))
+    print("%-24s %8s %9s %9s %9s %10s" % ("agent / model", "calls", "input", "cached", "output", "USD"))
+    for title, rows in (("source", r["sources"]), ("model", r["models"])):
+        for x in rows:
+            name = SOURCE_NAMES.get(x["id"], x["id"]) if title == "source" else "  " + x["id"]
+            print("%-24s %8d %9s %9s %9s %10.2f" % (name[:24], x["calls"], n(x["inp"] + x["cw"]), n(x["cr"]), n(x["out"]), x["cost"]))
+    names = {a["id"]: a["name"] for a in db.get_setting("accounts", [])}
+    for x in r["limits"]:
+        if not x["expired"]:
+            who = SOURCE_NAMES.get(x["source"], x["source"]) + ("・" + names.get(x["account"], "已移除的帳號") if x["account"] else "")
+            print("訂閱額度 %s（%s 分鐘視窗）：已用 %.0f%%" % (who, x["win"], x["used"]))
+
+
+def show_link(link, no_browser):
+    print("\n  請用瀏覽器開啟：%s\n" % link)
+    if os.environ.get("SSH_CONNECTION"):
+        print("  你是用 SSH 連進來的。請在自己的電腦另開終端機執行：\n    ssh -N -L {0}:127.0.0.1:{0} {1}\n  再開啟上面的連結。\n".format(
+            link.split("/#")[0].rsplit(":", 1)[1], socket.gethostname()))
+    elif not no_browser:
+        webbrowser.open(link)
+
+
+def main():
+    for s in (sys.stdout, sys.stderr):
+        if s and hasattr(s, "reconfigure"):
+            s.reconfigure(encoding="utf-8", errors="replace")
+    from . import cli
+    if sys.argv[1:2] and sys.argv[1] in cli.COMMANDS:
+        sys.exit(cli.main(sys.argv[1:]))
+    ap = argparse.ArgumentParser(prog="agenthub", description="多 AI agent 指揮台", epilog="不用瀏覽器的指令：%s。後面加 -h 看用法。" % "、".join(cli.COMMANDS))
+    ap.add_argument("command", nargs="?", choices=["serve", "usage"], default="serve")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--no-browser", action="store_true", help="不要自動開啟瀏覽器")
+    ap.add_argument("--days", type=int, default=7, help="usage 的天數，0 為全部")
+    a = ap.parse_args()
+    if a.command == "usage":
+        return print_usage(a.days)
+
+    data = data_dir()
+    key = load_key(data)
+    url = running_url(data, key)
+    if url:
+        print("AgentHub 已經在執行。")
+        return show_link(url + "/#key=" + key, a.no_browser)
+    h = logging.handlers.RotatingFileHandler(str(data / "agenthub.log"), maxBytes=2_000_000, backupCount=2, encoding="utf-8")
+    logging.basicConfig(level=logging.INFO, handlers=[h], format="%(asctime)s %(levelname)s %(message)s")
+
+    db = DB(data / "agenthub.db")
+    events = Events()
+    usage = Usage(db, events.publish)
+    hub = Hub(db, usage, data, events.publish)
+    app = App(db, hub, usage, events, key, data)
+    httpd = serve(app, a.port)
+    hub.base_url = "http://127.0.0.1:%d" % httpd.server_port
+    write_private(data / "instance.json", json.dumps({"url": hub.base_url, "pid": os.getpid()}))
+    stop = threading.Event()
+    app.on_shutdown = stop.set
+    for sig in ("SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"):
+        if hasattr(signal, sig):
+            signal.signal(getattr(signal, sig), lambda *_: stop.set())
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    hub.start()
+    hub.people.start()
+    hub.teams.start()
+    threading.Thread(target=lambda: (hub.detect(), hub.read_quota()), daemon=True).start()
+    threading.Thread(target=background, args=(db, usage, hub, app.events), daemon=True).start()
+
+    link = hub.base_url + "/#key=" + key
+    print("\n  AgentHub 指揮台已啟動")
+    show_link(link, a.no_browser)
+    print("  要結束時按 Ctrl+C，或直接關閉這個視窗。", flush=True)
+    while not stop.wait(1):
+        pass
+    print("  正在停止…", flush=True)
+    hub.close()
+    httpd.shutdown()
+    (data / "instance.json").unlink()
+
+
+if __name__ == "__main__":
+    main()

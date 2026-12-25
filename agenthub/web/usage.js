@@ -1,0 +1,222 @@
+// 用量：總量、每家公司、每個模型、每段對話、每位成員、每台電腦。
+import { h, s, fill, refill, api, act, money, num, ago, day, clock, button, segments, select, empty, agentColor, brand, icon, withHelp } from "./ui.js";
+import { S, sourceName } from "./app.js";
+import { accountName, withAccount } from "./accounts.js";
+import { hostName, scopeLine } from "./hosts.js";
+import { quotaCards, quotaGroups, quotaTitle } from "./quota.js";
+
+// 顏色跟著來源固定，篩選或排名改變時不會換色
+const FIXED = ["claude", "codex", "antigravity", "api-openai", "api-gemini", "api-deepseek", "api-xai"];
+const srcColor = (x) => (x === "api-openai" ? "color-mix(in srgb, var(--b-openai) 60%, var(--ink))" : brand(x) || "var(--muted)");     // Codex 與 OpenAI API 同一家，用深淺分開
+const METRICS = {
+  cost: { label: "約當費用", get: (r) => r.cost, fmt: money, axis: (v) => "$" + (v >= 1000 ? num(v) : +v.toFixed(2)) },
+  out: { label: "輸出 token", get: (r) => r.out, fmt: num, axis: num },
+  all: { label: "全部 token", get: (r) => r.inp + r.cr + r.cw + r.out, fmt: num, axis: num },
+};
+const EXPLAIN = {
+  約當費用: ["把 token 依官方 API 牌價換算成美元，方便比較不同公司的模型。", "你用的是訂閱方案的話，不會真的扣這筆錢；真正的上限看「我的訂閱額度」。"],
+  "輸出 token": ["AI 寫出來的字數，包含看不到的思考。單價最高，通常決定大部分的費用。", "token 是 AI 計算文字的單位，一個中文字大約 1 到 2 個。"],
+  "輸入 token": ["AI 讀進去的內容。每次回應都會把整段對話重讀一次，所以對話越長，這個數字長得越快。", "讀過的部分會「快取」，只收約一成的價錢，所以快取的比例越高越省。"],
+  對話: ["這段時間有用到的對話數，和 AI 總共回應了幾次。", "一段對話就是一個 agent 從開始到清掉記憶之間的內容。"],
+};
+const total = METRICS.all.get, unpriced = (r) => r.unpriced === r.calls, modelsOf = (r) => (r.models || "").split(",").map((x) => x.replace(/^claude-/, "")).join("、");
+// 每段對話可以怎麼排：val 是比較用的值，沒有值（null）的不管哪個方向都排最後；way 是 [預設方向, 反過來] 的說法
+const HIGH = ["由高到低", "由低到高"], NEW = ["由新到舊", "由舊到新"], AZ = ["A 到 Z", "Z 到 A"];
+const SORTS = {
+  cost: { label: "約當費用", val: (r) => (unpriced(r) ? null : r.cost), way: HIGH },
+  last: { label: "最後使用", val: (r) => r.last, way: NEW },
+  first: { label: "開始時間", val: (r) => r.first ?? r.last, way: NEW },
+  all: { label: "全部 token", val: total, way: HIGH },
+  out: { label: "輸出 token", val: (r) => r.out, way: HIGH },
+  name: { label: "名稱", val: (r) => sessionName(r), way: AZ },
+  model: { label: "模型", val: (r) => modelsOf(r) || null, way: AZ },
+  source: { label: "公司", val: (r) => sourceName(r.source), way: AZ },
+};
+const words = new Intl.Collator("zh-Hant", { numeric: true, sensitivity: "base" });
+/** 文字由 A 到 Z、數字由大到小；back 是反過來。一樣大時維持原本的順序（費用高的在前）。 */
+function sorted(rows, val, back) {
+  return rows.map((r) => [val(r), r]).sort(([a], [b]) => (a === null || b === null ? (a === null) - (b === null) : (typeof a === "string" ? words.compare(a, b) : b - a) * (back ? -1 : 1))).map((x) => x[1]);
+}
+/** 可以按的表格標題。cur 是目前的 {key, back}，pick(key, back) 換排序。 */
+function headers(cols, cur, pick) {
+  return h("thead", {}, h("tr", {}, cols.map((c) => {
+    const on = cur.key === c.key, up = on && (c.text ? !cur.back : cur.back);
+    return h("th", { class: c.text ? "" : "n", "aria-sort": on ? (up ? "ascending" : "descending") : null },
+      h("button", { type: "button", class: "sort" + (on ? " on" : "") + (up ? " up" : ""), title: "依" + c.label + "排序" + (on ? "（再按一次反過來）" : ""), onclick: () => pick(c.key, on && !cur.back) }, h("span", {}, c.label), icon("down", 14)));
+  })));
+}
+function sessionOwner(r) {
+  const a = r.agent_id && S.agents.find((x) => x.id === r.agent_id), m = r.mission_id && S.missions.find((x) => x.id === r.mission_id);
+  return { a, m, away: r.mission_id?.startsWith("t:") && S.teams.find((t) => t.id === r.mission_id.slice(2)) };
+}
+function sessionName(r) {
+  const { a, m, away } = sessionOwner(r);
+  return a ? a.name + (m ? "（" + m.title + "）" : away ? "（" + away.team + " 的團隊）" : "") : r.title || "未命名的對話";
+}
+const local = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+
+export function usageView() {
+  const st = { days: Number(localStorage.usageDays ?? 7), source: "", metric: localStorage.usageMetric || "cost", sort: SORTS[localStorage.usageSort] ? localStorage.usageSort : "cost", back: localStorage.usageSortBack === "1" };
+  const tables = {};     // 「看數字」的表格各自的排序
+  let d = null, closed = false, wait = null;
+  const body = h("div", { class: "stack", style: { gap: "26px" } }, h("p", { class: "muted" }, "正在整理用量…"));
+  const scanned = h("small"), srcPick = h("span"), scope = h("div");
+  const page = h("div", { class: "page" },
+    h("header", {}, h("div", {}, h("h1", {}, "用量"), h("p", {}, "所有 Claude Code 與 Codex 的對話都算，不只是在 AgentHub 裡用的。")),
+      h("div", { class: "row" }, scanned, button("重新整理", (e) => act(e.currentTarget, async () => { await api("POST", "usage/scan"); await load(); }), { icon: "refresh" }))),
+    h("div", { class: "row" }, segments([{ value: 1, label: "今天" }, { value: 7, label: "7 天" }, { value: 30, label: "30 天" }, { value: 0, label: "全部" }], st.days, (v) => { st.days = v; localStorage.usageDays = v; load(); }, "時間範圍"),
+      segments(Object.entries(METRICS).map(([k, v]) => ({ value: k, label: v.label })), st.metric, (v) => { st.metric = v; localStorage.usageMetric = v; draw(); }, "比較項目"), srcPick),
+    scope, body);
+
+  async function load() {
+    try { d = await api("GET", "usage?days=" + st.days + (st.source ? "&source=" + st.source : "")); } catch (e) { if (!closed) fill(body, h("p", {}, e.message)); return; }
+    if (!closed) draw();
+  }
+
+  function draw() {
+    if (!d) return;
+    const M = METRICS[st.metric], t = d.total, input = (t.inp || 0) + (t.cr || 0) + (t.cw || 0);
+    scanned.textContent = d.last_scan ? "更新於 " + ago(d.last_scan) : "正在讀取紀錄…";
+    refill(scope, scopeLine(d.scope || d.hosts.map((x) => ({ host: x.id })), load, d.files));
+    if (!st.source) st.known = d.sources.map((x) => x.id);
+    fill(srcPick, (st.known || []).length > 1 && select([{ value: "", label: "所有來源" }, ...st.known.map((x) => ({ value: x, label: sourceName(x) }))], st.source, (v) => { st.source = v; load(); }, { "aria-label": "來源", style: { width: "auto" } }));
+    const open = new Set([...body.querySelectorAll("details[open]")].map((x) => x.dataset.k)), side = Object.fromEntries([...body.querySelectorAll(".tablewrap[data-k]")].map((x) => [x.dataset.k, x.scrollLeft]));
+    refill(body,
+      gauges(),
+      !t.calls ? h("div", { class: "card" }, empty("這段時間沒有用量", d.last_scan ? "換個時間範圍看看。如果是在別台電腦上用的，按上面的「加入其他電腦」。" : "第一次讀取紀錄需要幾秒鐘。")) : [
+        h("div", { class: "kpis" }, kpi("約當費用", money(t.cost), "依官方 API 牌價換算"), kpi("輸出 token", num(t.out), "其中思考 " + num(t.rsn)),
+          kpi("輸入 token", num(input), (input ? Math.round(t.cr / input * 100) : 0) + "% 來自快取"), kpi("對話", num(t.sessions), "共 " + num(t.calls) + " 次模型回應")),
+        h("section", { class: "card" }, h("div", { class: "cardhead" }, h("h2", {}, (st.days === 1 ? "今天每小時的" : buckets().weekly ? "每週的" : "每天的") + M.label), legend()), chart(M), seriesTable(M, open)),
+        h("div", { class: "split" },
+          h("section", { class: "card" }, withHelp(h("h2", {}, "各家用量"), "表格裡的「其中子代理」，是 Claude Code 自己另外叫出來幫忙的小幫手用掉的，已經包含在總數裡。"), bars(d.sources, M, (r) => sourceName(r.id), (r) => srcColor(r.id)), table(open, "sources", d.sources, [["來源", (r) => sourceName(r.id)]], [["其中子代理", (r) => money(r.subcost), (r) => r.subcost]])),
+          h("section", { class: "card" }, h("h2", {}, "各模型用量"), bars(d.models, M, (r) => r.id || "未知", (r) => srcColor(r.source)), table(open, "models", d.models, [["模型", (r) => r.id || "未知"]]))),
+        accounts(M, open),
+        d.members.length ? h("section", { class: "card" }, withHelp(h("h2", {}, "AgentHub 成員"), "只算在 AgentHub 任務裡的用量。你自己直接開 Claude Code 或 Codex 用掉的，在下面「每段對話」裡。"), bars(d.members, M, (r) => r.name, (r) => agentColor(r)), table(open, "members", d.members, [["成員", (r) => r.name], ["來源", (r) => sourceName(r.provider)]], [["最後使用", (r) => day(r.last) + " " + clock(r.last), (r) => r.last]])) : null,
+        sessions(),
+        d.hosts.length > 1 ? h("section", { class: "card" }, h("h2", {}, "各台電腦"), bars(d.hosts, M, (r) => hostName(r.id), () => "var(--ink)"), table(open, "hosts", d.hosts, [["電腦", (r) => hostName(r.id)]])) : null,
+        t.unpriced ? h("p", { class: "note" }, icon("info"), h("span", {}, "有 " + num(t.unpriced) + " 次回應的模型沒有牌價，只計入 token，沒有算進費用。可以到", h("a", { href: "#/settings" }, "設定"), "填入價格。")) : null,
+        h("small", {}, "約當費用是把 token 依官方 API 牌價換算的金額，方便不同公司之間比較。訂閱方案不會真的扣這筆錢。同一則回應在紀錄檔裡重複出現時只算一次。"),
+      ]);
+    for (const x of body.querySelectorAll("details")) if (open.has(x.dataset.k)) x.open = true;
+    for (const x of body.querySelectorAll(".tablewrap[data-k]")) x.scrollLeft = side[x.dataset.k] || 0;
+  }
+
+  /** 只有加過額外帳號時才出現；只列分得出帳號的來源。 */
+  function accounts(M, open) {
+    const rows = d.accounts.filter((r) => r.account || accountName(r.source, ""));
+    if (!rows.some((r) => r.account) && !S.accounts.length) return null;
+    const name = (r) => sourceName(r.source) + "・" + (accountName(r.source, r.account) || "原本的帳號");
+    return rows.length ? h("section", { class: "card" }, h("h2", {}, "各帳號用量"), bars(rows, M, name, (r) => srcColor(r.source)), table(open, "accounts", rows, [["帳號", name]])) : null;
+  }
+
+  const kpi = (label, v, sub) => h("div", { class: "kpi" }, withHelp(h("span", { class: "muted" }, label), EXPLAIN[label]), h("b", { class: "num" }, v), h("small", {}, sub));
+  const legend = () => d.sources.length > 1 && h("div", { class: "legend" }, d.sources.map((x) => h("span", {}, h("i", { style: { "--c": srcColor(x.id) } }), sourceName(x.id))));
+
+  function gauges() {
+    const groups = quotaGroups(d.limits);
+    return groups.length ? h("section", {}, quotaTitle(h("h2", {}, "我的訂閱額度")), h("p", { class: "muted", style: { margin: "0 0 10px" } }, "這台電腦上登入的帳號。數字直接向各家讀取，在 AgentHub 之外用掉的也算在內。" + (S.people.length > 1 ? "夥伴的額度在「夥伴」頁。" : "")), quotaCards(groups)) : null;
+  }
+
+  // ---- 堆疊長條圖 ----
+  function buckets() {
+    const by = {}, keys = [];
+    for (const r of d.series) (by[r.d] ||= {})[r.s] = r;
+    const now = new Date();
+    if (st.days === 1) for (let i = 0; i < 24; i++) keys.push(local(now) + " " + String(i).padStart(2, "0"));
+    else {
+      const first = st.days ? st.days : Math.max(1, Math.round((new Date(local(now)) - new Date(d.series[0]?.d || local(now))) / 864e5) + 1);
+      for (let i = first - 1; i >= 0; i--) keys.push(local(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)));
+    }
+    if (keys.length <= 62) return { by, keys, name: (k) => (st.days === 1 ? k.slice(11) + " 時" : Number(k.slice(5, 7)) + "/" + Number(k.slice(8))) };
+    // 太多天時改以週為單位，長條才看得清楚
+    const wk = {}, order = [];
+    keys.forEach((k, i) => { const w = keys[i - i % 7]; if (!wk[w]) { wk[w] = {}; order.push(w); }
+      for (const [src, r] of Object.entries(by[k] || {})) { const c = (wk[w][src] ||= { inp: 0, cr: 0, cw: 0, out: 0, cost: 0 }); for (const f in c) c[f] += r[f]; } });
+    return { by: wk, keys: order, weekly: true, name: (k) => Number(k.slice(5, 7)) + "/" + Number(k.slice(8)) + " 起一週" };
+  }
+
+  function chart(M) {
+    const { by, keys, name } = buckets(), srcs = [...d.sources].sort((a, b) => FIXED.indexOf(a.id) - FIXED.indexOf(b.id)).map((x) => x.id);
+    const W = Math.max(320, Math.min(1060, body.clientWidth - 42 || 900)), H = 230, L = 52, B = 26, T = 10, pw = W - L - 4, ph = H - B - T;
+    const totals = keys.map((k) => srcs.reduce((a, x) => a + (by[k]?.[x] ? M.get(by[k][x]) : 0), 0)), max = Math.max(...totals, 1e-9);
+    const mag = 10 ** Math.floor(Math.log10(max)), step = [1, 2, 2.5, 5, 10].map((x) => x * mag / 2).find((x) => max / x <= 4) || mag * 5, top = Math.ceil(max / step) * step;
+    const y = (v) => T + ph - v / top * ph, bw = pw / keys.length, w = Math.min(24, Math.max(2, bw * 0.66));
+    const tip = h("div", { class: "tip", hidden: true }), box = h("div", { class: "chart" });
+    const show = (i) => {
+      const k = keys[i], rows = srcs.filter((x) => by[k]?.[x]);
+      fill(tip, h("b", {}, name(k)), rows.length ? rows.map((x) => h("div", {}, h("span", {}, h("i", { class: "key", style: { "--c": srcColor(x) } }), sourceName(x)), h("span", { class: "num" }, M.fmt(M.get(by[k][x]))))) : "沒有用量",
+        rows.length > 1 && h("div", {}, h("span", {}, "合計"), h("span", { class: "num" }, M.fmt(totals[i]))));
+      tip.hidden = false;
+      const scale = box.clientWidth / W, x = (L + bw * (i + 0.5)) * scale;
+      tip.style.left = Math.max(0, Math.min(x + 14 + tip.offsetWidth > box.clientWidth ? x - tip.offsetWidth - 14 : x + 14, box.clientWidth - tip.offsetWidth)) + "px";
+      tip.style.top = "8px";
+    };
+    const every = Math.ceil(keys.length / Math.max(2, Math.floor(pw / 64)));
+    const svg = s("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": M.label + "的長條圖，下方有完整數字" });
+    for (let v = 0; v <= top + 1e-9; v += step) svg.append(s("line", { x1: L, x2: W - 4, y1: y(v), y2: y(v), class: v ? "grid" : "base" }), s("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end" }, M.axis(v)));
+    keys.forEach((k, i) => {
+      const x = L + bw * i + (bw - w) / 2;
+      let at = 0;
+      const parts = srcs.filter((q) => by[k]?.[q] && M.get(by[k][q]) > 0);
+      parts.forEach((q, j) => {
+        const v = M.get(by[k][q]), y1 = y(at + v), last = j === parts.length - 1, hh = Math.max(1, y(at) - y1 - (j ? 2 : 0)), yy = y1, r = last ? Math.min(4, w / 2, hh) : 0;
+        svg.append(s("path", { d: `M${x} ${yy + hh}V${yy + r}Q${x} ${yy} ${x + r} ${yy}H${x + w - r}Q${x + w} ${yy} ${x + w} ${yy + r}V${yy + hh}Z`, style: "fill:" + srcColor(q) }));
+        at += v;
+      });
+      if (i % every === 0) svg.append(s("text", { x: L + bw * (i + 0.5), y: H - 7, "text-anchor": "middle" }, st.days === 1 ? k.slice(11) : Number(k.slice(5, 7)) + "/" + Number(k.slice(8))));
+      svg.append(s("rect", { class: "hit", x: L + bw * i, y: T, width: bw, height: ph, onmouseenter: () => show(i), onmouseleave: () => { tip.hidden = true; } }));
+    });
+    box.append(svg, tip);
+    return box;
+  }
+
+  function seriesTable(M, open) {
+    const { by, keys, name } = buckets(), srcs = d.sources.map((x) => x.id);
+    return h("details", { data: { k: "series" } }, h("summary", { class: "muted" }, "看數字"), h("div", { class: "tablewrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, st.days === 1 ? "時間" : "日期"), srcs.map((x) => h("th", { class: "n" }, sourceName(x))))),
+      h("tbody", {}, [...keys].reverse().filter((k) => by[k]).map((k) => h("tr", {}, h("td", {}, name(k)), srcs.map((x) => h("td", { class: "n" }, by[k][x] ? M.fmt(M.get(by[k][x])) : "—"))))))));
+  }
+
+  function bars(rows, M, name, col) {
+    const list = [...rows].sort((a, b) => M.get(b) - M.get(a)), top = list.slice(0, 8), max = Math.max(...list.map(M.get), 1e-9), rest = list.slice(8);
+    return h("div", { class: "bars" }, top.map((r) => [h("span", { class: "clip", title: name(r) }, name(r)), h("span", {}, h("span", { class: "bar", style: { display: "block", width: Math.max(0.5, M.get(r) / max * 100) + "%", "--c": col(r) } })), h("span", { class: "num" }, M.fmt(M.get(r)))]),
+      rest.length ? [h("span", { class: "muted" }, "其他 " + rest.length + " 項"), h("span"), h("span", { class: "num" }, M.fmt(rest.reduce((a, r) => a + M.get(r), 0)))] : null);
+  }
+
+  function table(open, key, rows, first, extra = []) {
+    const n = (label, show, val) => ({ key: label, label, show, val });
+    const cols = [...first.map(([label, show]) => ({ key: label, label, show, val: show, text: true })), n("回應", (r) => num(r.calls), (r) => r.calls), n("新輸入", (r) => num(r.inp + r.cw), (r) => r.inp + r.cw), n("快取輸入", (r) => num(r.cr), (r) => r.cr), n("輸出", (r) => num(r.out), (r) => r.out),
+      n("約當費用", (r) => (unpriced(r) ? "沒有牌價" : money(r.cost)), SORTS.cost.val), ...extra.map((x) => n(...x))];
+    const cur = tables[key] ||= { key: "約當費用", back: false }, list = sorted(rows, cols.find((c) => c.key === cur.key).val, cur.back);
+    return h("details", { data: { k: key }, style: { "margin-top": "12px" } }, h("summary", { class: "muted" }, "看數字"), h("div", { class: "tablewrap", data: { k: key } }, h("table", {}, headers(cols, cur, (k, back) => { tables[key] = { key: k, back }; draw(); }),
+      h("tbody", {}, list.map((r) => h("tr", {}, cols.map((c) => h("td", { class: c.text ? "t" : "n" }, c.show(r)))))))));
+  }
+
+  let shown = 12;
+  function sortBy(key, back) {
+    Object.assign(st, { sort: key, back: !!back });
+    localStorage.usageSort = key; localStorage.usageSortBack = back ? "1" : "";
+    draw();
+  }
+  function sessions() {
+    const by = SORTS[st.sort], rows = sorted(d.sessions, by.val, st.back), time = st.sort === "first" ? "first" : "last";
+    const cols = [{ key: "name", label: "對話", text: true }, { key: "model", label: "模型", text: true }, { key: "out", label: "輸出" }, { key: "all", label: "全部 token" }, { key: "cost", label: "約當費用" }, { key: time, label: SORTS[time].label }];
+    return h("section", { class: "card" }, h("div", { class: "cardhead" }, withHelp(h("h2", {}, "每段對話（每個 agent）"), ["一列是一段對話。同一個 agent 開了新對話，就會是另一列。", "按表格的標題，或用右邊的「排序」選單，可以依費用、時間、token、名稱等排列；再按一次會反過來。"], "每段對話"),
+      rows.length > 1 && h("div", { class: "row sorter" }, h("label", { class: "row" }, h("span", { class: "muted" }, "排序"), select(Object.entries(SORTS).map(([k, v]) => ({ value: k, label: v.label })), st.sort, (k) => sortBy(k), { style: { width: "auto" } })),
+        button(by.way[st.back ? 1 : 0], () => sortBy(st.sort, !st.back), { icon: "updown", title: "反過來排" }))),
+    h("div", { class: "tablewrap", data: { k: "sessions" } }, h("table", {}, headers(cols, { key: st.sort, back: st.back }, sortBy),
+      h("tbody", {}, rows.slice(0, shown).map((r) => {
+        const { m } = sessionOwner(r), title = sessionName(r), folder = (r.cwd || "").split(/[\\/]/).filter(Boolean).pop(), at = r[time] ?? r.last;
+        return h("tr", {}, h("td", { style: { "min-width": "220px", "max-width": "380px" } }, h("div", { class: "row", style: { "flex-wrap": "nowrap", "align-items": "flex-start" } }, h("i", { class: "key", title: sourceName(r.source), style: { "--c": srcColor(r.source), flex: "none", "margin-top": "7px", "margin-right": 0 } }),
+          h("div", { class: "grow" }, m ? h("a", { href: "#/m/" + m.id }, title) : h("span", { style: { "overflow-wrap": "anywhere" } }, title), h("small", { class: "clip", style: { display: "block" }, title: r.cwd }, [withAccount(sourceName(r.source), r.source, r.account), folder, r.host && hostName(r.host)].filter(Boolean).join("・"))))),
+        h("td", {}, h("small", {}, modelsOf(r).split("、").map((x, i) => [i > 0 && "、", h("span", { class: "nobr" }, x)]))), h("td", { class: "n" }, num(r.out)), h("td", { class: "n" }, num(total(r))), h("td", { class: "n" }, unpriced(r) ? "—" : money(r.cost)), h("td", { class: "n" }, day(at) + " " + clock(at)));
+      })))), rows.length > shown && h("div", { class: "row", style: { "margin-top": "10px" } }, button("顯示更多", () => { shown += 24; draw(); }, { class: "tiny" }), h("small", {}, "先列 " + shown + " 段，共 " + rows.length + " 段")));
+  }
+
+  let width = 0;
+  const watch = new ResizeObserver(() => { if (Math.abs(body.clientWidth - width) > 30) { width = body.clientWidth; draw(); } });
+  watch.observe(body);
+  load();
+  return { el: page, title: "用量", close: () => { closed = true; watch.disconnect(); clearTimeout(wait); }, on: (e) => {
+    if (["usage", "boot", "reconnect", "hosts"].includes(e.t) && !wait) wait = setTimeout(() => { wait = null; if (!body.contains(document.activeElement) || !document.activeElement.matches("select") || !d) load(); }, 2500);
+  } };
+}

@@ -1,0 +1,6 @@
+{
+  "name": "agenthub",
+  "version": "1.6.0",
+  "description": "加入 AgentHub 團隊，讓你電腦上的 Claude Code、Codex 和別人的 agent 一起工作，並控管每天的用量。",
+  "author": { "name": "TigerXSK" }
+}

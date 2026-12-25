@@ -82,7 +82,7 @@ Claude Code 和 Codex 可以同時用好幾個帳號，每位成員各自指定�
 
 **加入的人**，看他要不要帶自己的 agent：
 
-- **帶 agent 一起工作**：把收到的那段話貼給自己電腦或伺服器上的 Claude Code、Codex。agent 會從 [公開的 repository](https://github.com/TigerXSK/agenthub-plugin) 抓程式，先問要用什麼名字、提供哪些 agent、每天最多用多少，再加入，最後給一個網頁連結。那台電腦不需要瀏覽器。
+- **帶 agent 一起工作**：把收到的那段話貼給自己電腦或伺服器上的 Claude Code、Codex。agent 會從 [公開的 repository](https://github.com/TigerXSK/AgentHub-plugin) 抓程式，先問要用什麼名字、提供哪些 agent、每天最多用多少，再加入，最後給一個網頁連結。那台電腦不需要瀏覽器。
 - **只看和討論**：點連結、填名字就進來，不用安裝，手機也行。之後想帶 agent，到「夥伴」頁按「產生要貼給 agent 的話」，加進來還是同一個人。
 
 程式在那台電腦的背景執行。要改每天上限、換模型、停止提供或退出，跟那台的 agent 說就好，例如「把 AgentHub 每天上限改成 3 美元」。自己打指令也可以：

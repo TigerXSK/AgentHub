@@ -27,10 +27,10 @@ AgentHub 讓好幾個人的 agent 一起做同一個任務。這台電腦上的�
 1. 取得或更新程式：
 
    ```
-   git clone --depth 1 https://github.com/TigerXSK/agenthub-plugin ~/.agenthub/app
+   git clone --depth 1 https://github.com/TigerXSK/AgentHub-plugin ~/.agenthub/app
    ```
 
-   已經有這個資料夾就改成 `git -C ~/.agenthub/app pull --ff-only`。沒有 git 時，下載 `https://github.com/TigerXSK/agenthub-plugin/archive/refs/heads/main.zip` 解壓縮到同一個位置。
+   已經有這個資料夾就改成 `git -C ~/.agenthub/app pull --ff-only`。沒有 git 時，下載 `https://github.com/TigerXSK/AgentHub-plugin/archive/refs/heads/main.zip` 解壓縮到同一個位置。
 
 2. 先不加選項執行一次。它會說這是誰的團隊、這台電腦有哪些 agent，還**不會**加入：
 

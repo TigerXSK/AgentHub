@@ -25,7 +25,7 @@
 Claude Code：
 
 ```
-/plugin marketplace add TigerXSK/agenthub-plugin
+/plugin marketplace add TigerXSK/AgentHub-plugin
 /plugin install agenthub@agenthub
 ```
 
@@ -38,7 +38,7 @@ mkdir -p ~/.agents/skills && ln -s ~/.agenthub/app/skills/agenthub ~/.agents/ski
 ## 自己開一個團隊
 
 ```
-git clone --depth 1 https://github.com/TigerXSK/agenthub-plugin ~/.agenthub/app
+git clone --depth 1 https://github.com/TigerXSK/AgentHub-plugin ~/.agenthub/app
 ```
 
 Windows 點兩下 `start.bat`，Mac 用 `start.command`，Linux 用 `./start.sh`。只需要 Python 3.8 以上。瀏覽器會自動打開，到「夥伴」就能邀請別人。

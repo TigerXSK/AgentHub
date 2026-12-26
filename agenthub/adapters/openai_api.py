@@ -6,7 +6,6 @@ import fnmatch
 import http.client
 import json
 import os
-import ssl
 import threading
 import time
 import uuid
@@ -15,6 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .. import tools
+from ..link import web_context
 from .base import Adapter, Result, classify, short
 from ..i18n import later, local, tr
 
@@ -97,7 +97,7 @@ class OpenAICompatible(Adapter):
     def request(self, method, path, body, config, timeout=900, cancel=None):
         u = urlsplit((config.get("base_url") or self.base_url).rstrip("/") + path)
         if u.scheme == "https":
-            con = http.client.HTTPSConnection(u.hostname, u.port, timeout=timeout, context=ssl.create_default_context())
+            con = http.client.HTTPSConnection(u.hostname, u.port, timeout=timeout, context=web_context())
         else:
             con = http.client.HTTPConnection(u.hostname, u.port, timeout=timeout)
         headers = {"Content-Type": "application/json"}

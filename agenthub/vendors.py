@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import REPO
 from .i18n import later, tr
+from .link import web_context
 
 FILE = Path(__file__).with_name("vendors.json")
 URL = "https://raw.githubusercontent.com/%s/main/agenthub/vendors.json" % REPO.split("github.com/")[-1]
@@ -99,7 +100,7 @@ def load(data):
 def fetch(data):
     """從 GitHub 抓最新的一份。只在使用者按了才連網。回傳有沒有換成新的。"""
     try:
-        with urllib.request.urlopen(urllib.request.Request(URL, headers={"User-Agent": "AgentHub"}), timeout=30) as r:
+        with urllib.request.urlopen(urllib.request.Request(URL, headers={"User-Agent": "AgentHub"}), timeout=30, context=web_context()) as r:
             raw = r.read(1_000_000)
     except OSError as e:
         raise DataError(tr("連不上 GitHub：%s") % e)

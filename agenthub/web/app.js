@@ -479,7 +479,7 @@ async function passcode() {
     } catch (x) { err.textContent = x.message; } finally { btn.disabled = false; }
   } }, h("img", { src: "/icon.svg", alt: "", width: 44, height: 44 }), h("h1", {}, ticket ? tr("{0} 邀請你加入團隊", team) : tr("加入團隊")), h("p", { class: "muted" }, ticket ? tr("填個名字就能進去，不用安裝，也不用註冊。") : tr("輸入開團隊的人給你的通行碼，就能看到任務、傳訊息和檔案。")),
   h("label", { class: "field", hidden: !!ticket }, h("b", {}, tr("通行碼")), code), who, err, h("button", { class: "btn primary big" }, ticket ? tr("加入") : tr("進入")),
-  h("small", {}, tr("進去就能看到團隊正在做的任務。想讓自己電腦上的 Claude Code 或 Codex 也一起工作，之後隨時可以加。")), languageRow());
+  h("small", {}, tr("進去就能看到你參加的任務。想讓自己電腦上的 Claude Code 或 Codex 也一起工作，之後隨時可以加。")), languageRow());
   fill(main, h("div", { class: "center" }, form));
   (ticket ? name : code).focus();
 }

@@ -126,6 +126,22 @@ def server_context(cert, key):
 
 
 # ---- 連線 ----
+SYSTEM_CA = ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt")
+
+
+def web_context():
+    """驗證一般網站的憑證。有些 Mac 的 Python（從 python.org 裝的）沒有附憑證清單，改用系統自己的那一份。"""
+    ctx = ssl.create_default_context()
+    if not ctx.get_ca_certs():
+        for f in SYSTEM_CA:
+            try:
+                ctx.load_verify_locations(f)
+                break
+            except OSError:         # 沒有這個檔案，或讀不懂
+                pass
+    return ctx
+
+
 class Connection(http.client.HTTPConnection):
     """只和指紋相符的指揮台說話的 HTTPS 連線。
 
@@ -142,7 +158,7 @@ class Connection(http.client.HTTPConnection):
         super().connect()
         if self.public:
             try:
-                self.sock = ssl.create_default_context().wrap_socket(self.sock, server_hostname=self.host)
+                self.sock = web_context().wrap_socket(self.sock, server_hostname=self.host)
             except (OSError, ValueError):
                 self.close()
                 raise
@@ -175,6 +191,8 @@ def reach(addrs, fingerprint, timeout=6):
             ok = True
         except LinkError as e:
             wrong.append(e)
+        except ssl.SSLCertVerificationError:
+            wrong.append(LinkError(tr("這台電腦沒辦法確認「%s」的憑證，已停止連線。請先看電腦的日期和時間對不對，再換一個網路試試。") % addr[0][8:]))
         except (OSError, ValueError):       # ValueError：位址裡有不合法的字
             pass
         finally:

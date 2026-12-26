@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 from . import REPO, __version__, autostart, branches, shortcut
 from .db import DB
 from .i18n import tr
+from .link import web_context
 from .paths import data_dir, default_workspace
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,7 +26,7 @@ class UpdateError(ValueError):
 
 def _get(url):
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "AgentHub"}), timeout=60) as r:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "AgentHub"}), timeout=60, context=web_context()) as r:
             return r.read(50_000_000)
     except OSError as e:
         raise UpdateError(tr("連不上 GitHub：%s") % e)

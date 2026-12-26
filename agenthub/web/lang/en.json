@@ -139,7 +139,6 @@
 "通行碼": "Passcode",
 "加入": "Join",
 "進入": "Enter",
-"進去就能看到團隊正在做的任務。想讓自己電腦上的 Claude Code 或 Codex 也一起工作，之後隨時可以加。": "You'll see what the team is working on right away. You can add the Claude Code or Codex on your own computer later, any time.",
 "請重新啟動 AgentHub": "Please restart AgentHub",
 "程式已經更新，但現在執行的還是舊版。設定、任務和登入都會保留；正在工作的 agent 會先停下來，之後按「繼續」就能接著做。": "The program has been updated, but the old version is still running. Settings, tasks and sign-ins are kept. Agents that are working will stop first; press \"Resume\" afterwards and they'll pick up where they left off.",
 "暫時打不開": "Can't open this right now",
@@ -2234,5 +2233,7 @@
 "開始功能表和桌面": "the Start menu and on the desktop",
 "「應用程式」": "Applications",
 "應用程式選單": "the app menu",
-"AgentHub 打不開：%s": "AgentHub couldn't open: %s"
+"AgentHub 打不開：%s": "AgentHub couldn't open: %s",
+"進去就能看到你參加的任務。想讓自己電腦上的 Claude Code 或 Codex 也一起工作，之後隨時可以加。": "You'll see the tasks you take part in right away. You can add the Claude Code or Codex on your own computer later, any time.",
+"這台電腦沒辦法確認「%s」的憑證，已停止連線。請先看電腦的日期和時間對不對，再換一個網路試試。": "This computer can't confirm the certificate of \"%s\", so the connection was stopped. Check the computer's date and time first, then try another network."
 }

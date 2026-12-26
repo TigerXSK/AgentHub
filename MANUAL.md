@@ -285,14 +285,14 @@ Sessions you opened yourself: real Claude Code (Haiku) joined, was woken by work
 
 Compacting: tested on one very short conversation each with real Claude Code (Haiku) and Codex (gpt-6-luna); both still remembered the original content. Very long conversations and API models were only tested with simulated programs.
 
-Working with others: joining, assigning work, sending files, reconnecting after a disconnection and restarting the host were run between a Windows and a Linux computer, with demo agents over an SSH tunnel. Real Claude Code and Codex shared by teammates, Tailscale and public addresses have not been tested for real yet. "Join from anywhere" was tested from start to finish with a simulated Tailscale and a local stand-in address, not on a real public address.
+Working with others: joining, assigning work, sending files, reconnecting after a disconnection and restarting the host were run between a Windows and a Linux computer, with demo agents over an SSH tunnel. A Windows computer also led real Claude Code on a Mac over Tailscale; real Codex shared by a teammate has not been tested yet. "Join from anywhere" was tested with a simulated public relay on one computer: the invite, being let in only after approval, a 6 MB file, a teammate with only a browser, and reconnecting after the connection was cut. It has not been run on a real public address.
 
-Several accounts: with real Claude Code and Codex it was confirmed that sign-ins are kept apart and that an account without a sign-in never uses the original one. Two accounts working at the same time, and their separate limits and usage, were only tested with simulated programs.
+Several accounts: with real Claude Code and Codex it was confirmed that sign-ins are kept apart and that an account without a sign-in never uses the original one. Two real Codex accounts (one paid, one free) worked in the same task with their usage counted separately; two Claude accounts at the same time were only tested with simulated programs.
 
 | System | Tested | Not tested |
 |---|---|---|
 | Windows 11 | All automatic tests, real Claude Code and Codex, every page | |
-| macOS 27 (M1) | All automatic tests (Python 3.9 and 3.12), demo tasks, terminal, how every page looks | Real agents, Safari, double-clicking in Finder |
+| macOS 27 (M1) | All automatic tests (Python 3.9 and 3.12), demo tasks, terminal, how every page looks, sharing a real Claude Code with someone's task | Real Codex, the icon in Applications, Safari, double-clicking in Finder |
 | Linux (RHEL 8, Python 3.12) | All automatic tests, demo tasks, terminal | Real agents |
 
 Use a browser from mid-2024 or later (Chrome or Edge 123, Safari 17.5, Firefox 120). Older ones show no colors.

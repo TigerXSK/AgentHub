@@ -2,7 +2,7 @@
 import { h, fill, api, act, button, dialog, icon, ago, help, toast, upload, url } from "./ui.js";
 import { S } from "./app.js";
 import { mustRestart } from "./power.js";
-import { tr } from "./i18n.js";
+import { tr } from "./words.js";
 
 const RANGE = [tr("AgentHub 讀的是 Claude Code 和 Codex 留在電腦裡的紀錄，所以在別台電腦或伺服器上用的，要先把那台加進來才會算到。"),
   tr("claude.ai 和 ChatGPT 的網頁、手機版不會留下紀錄，沒辦法統計。"),

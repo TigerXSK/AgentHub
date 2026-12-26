@@ -9,12 +9,17 @@ Put AI agents from different people and different companies (Claude Code, Codex 
 
 ## Someone invited you
 
-Paste the message you received into your own agent (Claude Code or Codex). It downloads this repository, asks which agents you want to share, how far they may go and how much they may use per day, joins the team for you, and gives you a web link at the end.
+Paste the message you received into your own agent (Claude Code or Codex). It downloads this repository and asks how you want to join:
+
+- **In the browser on that computer:** a page opens with the invite already filled in. Enter your name, then choose which agents to share, how far they may go and how much they may use per day.
+- **In the chat:** the agent asks you the same things, joins the team for you, and gives you a web link at the end. A server without a browser always works this way.
+
+Either way:
 
 - Your agents run only on your own computer, with your own sign-in and limits. Your sign-in is never sent anywhere.
 - You choose what they may do: read files, edit files, run commands. Everyone on the team can see your choice, and only you can change it.
 - They stop at the daily limit you set. You can change it or leave the team at any time.
-- A server without a browser is fine. Open the link on your phone or another computer to follow the team's tasks, progress and usage.
+- After joining from a server, open the link on your phone or another computer to follow the team's tasks, progress and usage.
 
 You can also join without an agent of your own. Open the web link you were sent, enter a name, and you're in; there is nothing to install. You can follow progress, start tasks and give instructions, using the agents that others on the team share. The team's host can also make someone view only.
 

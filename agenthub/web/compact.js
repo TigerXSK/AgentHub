@@ -1,6 +1,6 @@
 // 對話長度、壓縮對話、「/」指令。任務頁用。
 import { h, num, button, dialog, field, icon, toast } from "./ui.js";
-import { tr } from "./i18n.js";
+import { tr } from "./words.js";
 
 /** 用了幾成；不知道上限時回傳 null。 */
 export const fullness = (x) => (x.ctx && x.ctx_max ? Math.min(100, Math.round(x.ctx / x.ctx_max * 100)) : null);

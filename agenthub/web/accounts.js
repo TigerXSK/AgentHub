@@ -1,7 +1,7 @@
 // 同一家 AI 的多個帳號：名稱、登入狀態、新增與登入的對話框。
 import { h, fill, api, act, icon, button, dialog, confirmBox, menu, field, select, command, toast } from "./ui.js";
 import { S, providerOf, refresh } from "./app.js";
-import { tr } from "./i18n.js";
+import { tr } from "./words.js";
 
 export const accountsOf = (provider) => (S.accounts || []).filter((a) => a.provider === provider);
 export const accountOf = (id) => (S.accounts || []).find((a) => a.id === id);

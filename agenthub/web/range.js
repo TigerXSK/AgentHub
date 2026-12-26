@@ -1,6 +1,6 @@
 // 允許範圍：每個 agent 的主人勾選「團隊可以請他做到哪裡」，所有人都看得到。
 import { h, fill, act, localApi, icon, button, dialog, field, moneyInput } from "./ui.js";
-import { tr } from "./i18n.js";
+import { tr } from "./words.js";
 
 const RANK = ["read", "edit", "auto", "full"];
 const CAN = [["read", tr("看檔案"), tr("讀檔與搜尋。這項一定會有。")], ["edit", tr("改檔案"), tr("只能改任務的工作資料夾。")], ["auto", tr("執行指令"), tr("由 Claude Code 或 Codex 自己的自動審核把關，有風險的動作會被擋下。")]];

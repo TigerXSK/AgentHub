@@ -9,7 +9,7 @@ import { settingsView } from "./settings.js";
 import { mustRestart, restart, shutdown } from "./power.js";
 import { quotaBox, readNow, stale } from "./quota.js";
 import { endTour, tour } from "./home.js";
-import { CHOICE, LANG, LANGS, tr } from "./i18n.js";
+import { CHOICE, LANG, LANGS, tr } from "./words.js";
 
 export const S = { agents: [], missions: [], providers: [], settings: {}, limits: [], accounts: [], host_status: {}, people: [], teams: [], me: { id: "", name: "", host: true } };
 export const agentOf = (id) => S.agents.find((a) => a.id === id);
@@ -424,8 +424,9 @@ function outdated() {
 }
 
 async function boot() {
-  const m = location.hash.match(/^#key=([\w-]+)$/);
+  const m = location.hash.match(/^#key=([\w-]+)(?:&invite=(AH-[\w-]+))?$/);
   if (m) {
+    if (m[2]) sessionStorage.invite = m[2];         // 要先登入，也可能要先重新啟動：留到能加入的時候
     history.replaceState(null, "", "/");
     try { await api("POST", "login", { key: m[1] }); } catch { return needLogin(); }
   }
@@ -443,5 +444,6 @@ async function boot() {
   addEventListener("hashchange", route);
   route();
   listen();
+  if (sessionStorage.invite && !SPACE) { joinDialog(sessionStorage.invite); delete sessionStorage.invite; }
 }
 boot();

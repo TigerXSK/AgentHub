@@ -1,7 +1,7 @@
 // 第一次進來的人看到的東西：團隊的首頁、可以直接點的例子、指著畫面說明的導覽。
 import { SPACE, h, fill, icon, button, ago } from "./ui.js";
 import { S, go } from "./app.js";
-import { tr } from "./i18n.js";
+import { tr } from "./words.js";
 
 /** 還沒有自己開過任務的人。 */
 export const fresh = () => !localStorage.started;

@@ -6,25 +6,31 @@ import { face } from "./mission.js";
 import { ready } from "./create.js";
 import { rangeDialog, ticks } from "./range.js";
 import { PRODUCTS } from "./team.js";
-import { tr } from "./i18n.js";
+import { tr } from "./words.js";
 
 const WHERE = { windows: "Windows", mac: "macOS", darwin: "macOS", linux: "Linux" };
 const day = (ts) => { const d = new Date(ts * 1000); return tr("{0} 月 {1} 日", d.getMonth() + 1, d.getDate()); };
 
-/** 加入別人的團隊。 */
-export function joinDialog() {
-  return dialog(tr("加入別人的團隊"), (close) => {
-    const text = h("textarea", { rows: 3, required: true, placeholder: tr("貼上邀請碼（AH- 開頭）"), spellcheck: "false", class: "mono", autofocus: true }), name = h("input", { value: SPACE ? "" : S.me.name || "", maxlength: 20, required: true, placeholder: tr("大家看到的名字") }), addr = h("input", { placeholder: tr("例如 192.168.1.20:8766"), spellcheck: "false" });
+/** 邀請碼裡寫的：n 是誰的團隊，w 是已經在團隊裡的那個人。看不懂就當作沒有。 */
+function peek(code) {
+  try { return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(code.slice(3).replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)))); } catch { return null; }
+}
+
+/** 加入別人的團隊。given 是已經知道的邀請碼（從 agent 那裡打開的），就不用再貼。 */
+export function joinDialog(given = "") {
+  const to = given && peek(given);
+  return dialog(to ? tr("加入「{0}」的團隊", to.n) : tr("加入別人的團隊"), (close) => {
+    const text = h("textarea", { rows: 3, required: true, placeholder: tr("貼上邀請碼（AH- 開頭）"), spellcheck: "false", class: "mono", autofocus: !to }), name = h("input", { value: to?.w || (SPACE ? "" : S.me.name || ""), readonly: !!to?.w, autofocus: !!to, maxlength: 20, required: true, placeholder: tr("大家看到的名字") }), addr = h("input", { placeholder: tr("例如 192.168.1.20:8766"), spellcheck: "false" });
+    text.value = given;
     return h("form", { onsubmit: async (e) => {
       e.preventDefault();
       const t = await act(e.submitter, () => localApi("POST", "teams", { code: text.value.trim(), name: name.value, address: addr.value.trim() }));
       if (!t) return;
       close(t);
       const id = t.id || t.teams?.at(-1)?.id;
-      toast(tr("已加入。接著決定要提供哪些 agent"));
       if (id) location.href = "/t/" + id + "/#/people"; else refresh();
     } }, h("p", { class: "muted" }, tr("加入後，你可以看到團隊的任務、一起討論，也可以提供自己電腦上的 agent 給大家用。你的登入和檔案都留在自己的電腦上。")),
-    field(tr("邀請碼"), text, tr("AH- 開頭的一長串。把對方傳來的整段話貼上也可以。")), field(tr("你的名字"), name, tr("已經用瀏覽器加入過的話，會沿用原本的名字。")),
+    to ? null : field(tr("邀請碼"), text, tr("AH- 開頭的一長串。把對方傳來的整段話貼上也可以。")), field(tr("你的名字"), name, to ? (to.w ? tr("你已經在這個團隊裡，會沿用這個名字。") : tr("團隊裡的人會看到這個名字。")) : tr("已經用瀏覽器加入過的話，會沿用原本的名字。")),
     h("details", {}, h("summary", { class: "muted" }, tr("連不上的時候，自己填對方的位址")), h("div", { style: { "margin-top": "8px" } }, field(tr("位址"), addr, tr("一般不用填。只有對方特別給你一個位址時才需要。")))),
     h("footer", {}, button(tr("取消"), () => close()), h("button", { class: "btn primary" }, tr("加入"))));
   }, { sticky: true });
@@ -34,7 +40,7 @@ export function joinDialog() {
 const ROLES = [[false, tr("可以下指令"), tr("開任務、傳訊息、暫停，也看得到全部進度。")], [true, tr("唯讀"), tr("只看得到進度、檔案和用量，不能開任務或下指令。他仍然可以提供自己的 agent，並管理它們。")]];
 
 /** 貼給自己的 agent 就能加入的一段話。who 有值代表他已經用瀏覽器進來過，不用再取名字。 */
-const forAgent = (team, code, who = "") => tr("請幫我加入「{0}」的 AgentHub 團隊，讓這台電腦上的 agent 可以和團隊一起工作。\n\n1. 把 {1} 抓到 ~/.agenthub/app（已經有的話就更新），先讀裡面的 skills/agenthub/SKILL.md，照「Join a team」那一段做。\n2. 加入之前先問我：{2}要提供哪些 agent、允許他們做到哪裡（看檔案／改檔案／執行指令）、每天最多給團隊用多少錢。\n3. 完成後把網頁連結給我，我要用瀏覽器看團隊的進度。\n\n邀請碼（只給我用，不要寫進任何檔案，也不要貼到別的地方）：\n{3}", team, S.repo, (who ? "" : tr("團隊裡要顯示的名字、")), code);
+const forAgent = (team, code, who = "") => tr("請幫我加入「{0}」的 AgentHub 團隊，讓這台電腦上的 agent 可以和團隊一起工作。\n\n1. 把 {1} 抓到 ~/.agenthub/app（已經有的話就更新），先讀裡面的 skills/agenthub/SKILL.md，照「Join a team」那一段做。\n2. 先問我想怎麼加入：在這台電腦的瀏覽器裡自己點，或在這裡回答你。這台沒有瀏覽器的話，直接在這裡問。\n3. 在這裡回答的話，加入之前要問我：{2}要提供哪些 agent、允許他們做到哪裡（看檔案／改檔案／執行指令）、每天最多給團隊用多少錢。完成後把網頁連結給我，我要用瀏覽器看團隊的進度。\n\n邀請碼（只給我用，不要寫進任何檔案，也不要貼到別的地方）：\n{3}", team, S.repo, (who ? "" : tr("團隊裡要顯示的名字、")), code);
 const agentBox = (text) => [h("div", { class: "codebox", style: { "white-space": "pre-wrap", "max-height": "210px", overflow: "auto" }, tabindex: "0" }, text), h("div", { class: "row" }, button(tr("複製這段話"), () => copyText(text), { class: "primary", icon: "copy" }))];
 
 /** 邀請：還沒開放就順便開放，不用先去找開關。v 是「組員」頁目前的資料。 */
@@ -83,7 +89,7 @@ function inviteDialog(v, done) {
       const msg = tr("{0} 邀請你加入 AgentHub 團隊，點這個連結、填名字就能進來：\n{1}{2}", S.me.name, r.link, (r.anywhere ? "" : tr("\n（要和我在同一個網路。瀏覽器會先提醒「連線不是私人連線」，按「進階」，再按「繼續前往」就能進來。）")));
       const pick = h("div", { class: "stack" });
       const draw = (kind) => fill(pick, segments([{ value: "agent", label: tr("他會帶自己的 agent") }, { value: "web", label: tr("他只用瀏覽器") }], kind, draw, tr("加入方式")),
-        kind === "agent" ? h("section", { class: "stack tight" }, h("p", {}, tr("把這段話傳給{0}，請他貼給自己的 Claude Code 或 Codex。agent 會自己抓程式、問他要提供什麼，再加入。沒有瀏覽器的伺服器也可以，完成後會給他一個網頁連結。", (r.uses === 1 ? tr("對方") : tr("他們")))), agentBox(forAgent(S.me.name, r.code)))
+        kind === "agent" ? h("section", { class: "stack tight" }, h("p", {}, tr("把這段話傳給{0}，請他貼給自己的 Claude Code 或 Codex。agent 會自己抓程式，再讓他選要在瀏覽器裡點，還是在對話裡回答。沒有瀏覽器的伺服器也可以，完成後會給他一個網頁連結。", (r.uses === 1 ? tr("對方") : tr("他們")))), agentBox(forAgent(S.me.name, r.code)))
           : h("section", { class: "stack tight" }, h("p", {}, tr("把這個連結傳給{0}，點開、填名字就進來了，不用安裝，也不用註冊。{1}之後想帶自己的 agent，在「組員」頁就能加。", (r.uses === 1 ? tr("對方") : tr("他們")), (r.readonly ? tr("這份邀請是唯讀：可以看進度，不能開任務或下指令。") : tr("可以看進度、開任務、下指令，做事的是你和其他組員提供的 agent，用的是提供者的額度。")))),
             h("div", { class: "codebox mono" }, r.link), h("div", { class: "row" }, button(tr("複製邀請訊息"), () => copyText(msg), { class: "primary", icon: "copy" }), button(tr("只複製連結"), () => copyText(r.link)))));
       draw("agent");
@@ -224,6 +230,7 @@ export function peopleView() {
     }); };
     const ask = (a, p) => rangeDialog(a, p, get(a), (allow, cap) => put(a, true, cap, allow));
     return h("section", { class: "card", data: { share: 1 } }, h("h2", {}, tr("我提供給團隊的 agent")), h("p", { class: "muted", style: { "margin-bottom": "6px" } }, tr("組員開的任務可以請他們工作。他們只在你的電腦上執行，最多做到你允許的範圍，用你的額度；登入資訊不會離開這台電腦。")),
+      SPACE && !Object.keys(team.shares).length && (list.length || found.length) ? h("p", { class: "note" }, icon("info"), tr("你已經加入了。想讓哪個 agent 一起工作，就打開他的開關；不提供也沒關係。")) : null,
       list.length ? list.map((a) => {
         const s = get(a), p = prov.find((x) => x.id === a.provider);
         return h("div", { class: "shareline" }, avatar(a), h("div", { class: "grow" }, h("b", {}, a.name), h("small", {}, [p?.label || a.provider, modelName(p, a.model), s.on && (s.cap === null ? tr("沒有每天上限") : tr("每天最多 {0}", money(s.cap))), s.on && s.used !== null && tr("今天用了 {0}", money(s.used))].filter(Boolean).join("・")), s.on && ticks(a, s.perm)),

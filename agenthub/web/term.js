@@ -1,6 +1,6 @@
 // 終端機畫面：解讀 VT/xterm 控制碼，把字畫成一列一列的元素。不用第三方套件。
 import { h, api, toast, copyText } from "./ui.js";
-import { tr } from "./i18n.js";
+import { tr } from "./words.js";
 
 const KEEP = 3000;             // 往上捲可以看到的行數
 const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|[\u{1f300}-\u{1f64f}\u{1f680}-\u{1f6ff}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]/u;

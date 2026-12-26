@@ -1,7 +1,7 @@
 /** 重新啟動、關閉、自動啟動。程式在背景執行，沒有視窗可以關，所以都在這裡操作。 */
 import { h, fill, localApi, act, button, confirmBox, toast, toggle } from "./ui.js";
 import { S } from "./app.js";
-import { tr } from "./i18n.js";
+import { tr } from "./words.js";
 
 const HOW = tr("要再打開，{0}。", (/Win/.test(navigator.platform) ? tr("點兩下 start.bat") : /Mac/.test(navigator.platform) ? tr("點兩下 start.command") : tr("執行 start.sh")));
 const full = (...kids) => { S.leaving = true; document.querySelectorAll("dialog[open]").forEach((d) => d.close()); document.body.className = "solo"; document.body.replaceChildren(h("main", { id: "main" }, h("div", { class: "center" }, h("div", { class: "card stack", role: "status" }, kids)))); };

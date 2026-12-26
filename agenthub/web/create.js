@@ -4,7 +4,7 @@ import { S, SPACE_HOME, active, go, modelsOf, online, ownerName, providerOf, sha
 import { accountName, loginOf, withAccount } from "./accounts.js";
 import { composer, touch } from "./composer.js";
 import { examples, fresh, missionList, teamHome } from "./home.js";
-import { tr } from "./i18n.js";
+import { tr } from "./words.js";
 
 /** 還不能工作的原因；可以就回傳空字串。 */
 export function ready(a) {

@@ -1,4 +1,4 @@
-import { LANG, tr } from "./i18n.js";
+import { LANG, tr } from "./words.js";
 // 共用元件：建立元素、圖示、格式化、對話框、選單、Markdown。所有文字都用 textContent，不碰 innerHTML。
 
 export function h(tag, props, ...kids) {

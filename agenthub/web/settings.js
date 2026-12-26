@@ -3,7 +3,7 @@ import { h, fill, api, act, icon, ago, button, confirmBox, field, toggle, toast,
 import { S, languagePicker, themePicker } from "./app.js";
 import { findHosts } from "./hosts.js";
 import { autostart, restart, shutdown } from "./power.js";
-import { LANG, tr } from "./i18n.js";
+import { LANG, tr } from "./words.js";
 
 export function settingsView() {
   const page = h("div", { class: "page narrow" }), hostBox = h("div", { class: "stack" }), priceBox = h("div", { class: "stack" });

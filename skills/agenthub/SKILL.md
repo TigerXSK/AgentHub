@@ -18,7 +18,7 @@ Talk to the user in the language they use. The program prints its messages in th
 
 ## Rules to follow first
 
-- **Always ask the user which agents to share, how far they may go, how much they may use per day, and which name to use.** Never decide this yourself. It uses the user's limits, and other people can give the user's agents work.
+- **The user decides which agents to share, how far they may go, how much they may use per day, and which name to use**, either in the browser or by answering you. Never decide this yourself. It uses the user's limits, and other people can give the user's agents work.
 - If you have a tool that asks questions with options (such as AskUserQuestion in Claude Code), use it, so the user can choose instead of typing.
 - Let the user pick how far the agents may go, and explain the choices as they are, without choosing for them: `read` reads files; `edit` reads and edits files (only in each task's own folder); `auto` reads and edits files and runs commands. Everyone on the team can see what the user picked.
 - Use `--cap none` only when the user says there should be no limit.
@@ -34,7 +34,7 @@ Talk to the user in the language they use. The program prints its messages in th
    git clone --depth 1 https://github.com/TigerXSK/AgentHub-plugin ~/.agenthub/app
    ```
 
-   If the folder already exists, use `git -C ~/.agenthub/app pull --ff-only` instead. If git refuses because the histories differ, run `git -C ~/.agenthub/app fetch` and then `git -C ~/.agenthub/app reset --hard origin/main`; the folder holds only the program, the user's data is elsewhere. Without git, download `https://github.com/TigerXSK/AgentHub-plugin/archive/refs/heads/main.zip` and unpack it to the same place.
+   If the folder already exists, use `git -C ~/.agenthub/app pull --ff-only` instead. If git refuses because the histories differ, run `git -C ~/.agenthub/app fetch` and then `git -C ~/.agenthub/app reset --hard origin/main`; the folder holds only the program, the user's data is elsewhere. If AgentHub was already running, it stays on the old version until it restarts: ask the user first, because agents that are working will stop, then run `AH stop` and `AH up`. Without git, download `https://github.com/TigerXSK/AgentHub-plugin/archive/refs/heads/main.zip` and unpack it to the same place.
 
 2. Run it once without options. It shows whose team this is and which agents this computer has, and does **not** join yet:
 
@@ -42,7 +42,17 @@ Talk to the user in the language they use. The program prints its messages in th
    AH join <invite code>
    ```
 
-3. Ask the user the questions it lists, then run it with the answers, for example:
+3. If it offers the browser, ask the user one question first: **click through it in the browser on this computer, or answer here in the chat?** If it doesn't offer the browser (a server, or a connection over SSH), go straight to the chat.
+
+   **In the browser.** This opens a page with the invite already filled in:
+
+   ```
+   AH join <invite code> --browser
+   ```
+
+   The user enters a name, joins, and chooses there which agents to share, how far they may go and the daily limit. Don't ask for these again. When the user says it's done, run `AH status` and tell them what it shows. You are finished; skip the rest of this list. If the browser can't be opened, continue in the chat.
+
+   **In the chat.** Ask the user the questions the first run listed, then run it with the answers, for example:
 
    ```
    AH join <invite code> --name Amy --agents claude,codex --permission edit --cap 5

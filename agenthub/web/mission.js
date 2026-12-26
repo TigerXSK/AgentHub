@@ -9,7 +9,7 @@ import { CONTEXT, askCompact, commandHelp, fullness, longness, parseCommand, who
 import { filesPane, termPane, webPane } from "./panel.js";
 import { mustRestart } from "./power.js";
 import { tour } from "./home.js";
-import { LANG, tr } from "./i18n.js";
+import { LANG, tr } from "./words.js";
 
 const TASK = { todo: [tr("待開始"), ""], doing: [tr("進行中"), ""], blocked: [tr("卡住"), "bad"], review: [tr("待驗收"), "warn"], done: [tr("完成"), "good"], cancelled: [tr("取消"), ""] };
 const STATUS = { queued: [tr("排隊中"), "clock"], delivered: [tr("已送達"), "check"], read: [tr("處理中"), "clock"], done: [tr("已處理"), "check"], failed: [tr("沒有完成"), "alert"], stopped: [tr("已停止"), "stop"], held: [tr("暫停，等待繼續"), "pause"] };

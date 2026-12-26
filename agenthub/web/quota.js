@@ -2,7 +2,7 @@
 import { h, act, ago, api, brand, icon, meter, until, withHelp } from "./ui.js";
 import { S, ownerName, sourceName, winName } from "./app.js";
 import { accountName, accountsOf } from "./accounts.js";
-import { tr } from "./i18n.js";
+import { tr } from "./words.js";
 
 /** 這台電腦上登入的帳號。程式更新後還沒重新啟動時，伺服器不會給 quota，先從供應商清單列出來。 */
 const mine = () => S.quota || S.providers.filter((p) => p.multi && p.installed).flatMap((p) => [{ source: p.id, account: "", login: p.login }, ...accountsOf(p.id).map((a) => ({ source: p.id, account: a.id, login: a.login }))]);

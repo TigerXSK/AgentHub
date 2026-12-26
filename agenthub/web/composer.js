@@ -1,7 +1,7 @@
 // 輸入框：新任務與對話共用。文字、附件（選取、拖放、貼上）、草稿。
 import { h, fill, icon, bytes, toast, upload } from "./ui.js";
 import { commandMenu } from "./compact.js";
-import { tr } from "./i18n.js";
+import { tr } from "./words.js";
 
 export const touch = matchMedia("(pointer: coarse)").matches;
 

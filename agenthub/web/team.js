@@ -4,7 +4,7 @@ import { S, active, providerOf, refresh, go, languageRow } from "./app.js";
 import { ready } from "./create.js";
 import { joinDialog } from "./people.js";
 import { accountDialog, accountName, accountOf, accountPicker, accountRows, loginCommand, loginOf } from "./accounts.js";
-import { tr } from "./i18n.js";
+import { tr } from "./words.js";
 
 const PERM_CODEX = {
   read: tr("可以讀檔與執行唯讀的指令，不能改檔案。"),

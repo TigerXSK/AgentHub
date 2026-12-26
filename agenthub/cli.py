@@ -10,10 +10,11 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import webbrowser
 from pathlib import Path
 
 from . import autostart, link
-from .paths import WINDOWS, data_dir
+from .paths import WINDOWS, data_dir, desktop
 from .i18n import every, later, listed, tr
 
 ASK = 2         # 結束代碼：還需要使用者回答
@@ -139,8 +140,22 @@ def web_link(hub, t):
         r["link"], t["me"], "" if r["anywhere"] else tr("\n  注意：這個網址只有和開團隊的人在同一個網路才打得開。"))
 
 
+def in_browser(hub, d):
+    """打開已經填好邀請的頁面，名字和要提供的 agent 由使用者自己在上面選。"""
+    if not desktop():
+        raise Fail(tr("這台電腦沒有圖形桌面，或你是用 SSH 連進來的，打不開瀏覽器。請改成在對話裡問使用者。"))
+    hub.up()
+    code = link.encode_invite(d["name"], d["addrs"], d["fingerprint"], d["secret"], d["who"])
+    if not webbrowser.open("%s/#key=%s&invite=%s" % (hub.url, hub.key, code)):
+        raise Fail(tr("這台電腦打不開瀏覽器。請改成在對話裡問使用者。"))
+    print(tr("已經在這台電腦的瀏覽器打開「%s」的邀請。名字、要提供哪些 agent、允許範圍和每天上限，使用者會自己在頁面上選，不用再問。\n"
+             "他說好了之後，用 status 確認。他沒看到頁面的話，再執行一次這個指令。") % d["name"])
+
+
 def join(hub, a):
     d = link.decode_invite(sys.stdin.read() if a.code == "-" else a.code)
+    if a.browser:
+        return in_browser(hub, d)
     hub.up()
     found = hub.found()
     if not found:
@@ -148,7 +163,12 @@ def join(hub, a):
     todo = [x for x, miss in ((tr("名字"), not (a.name or d["who"])), (tr("要提供哪些 agent"), a.agents is None),
                            (tr("允許他們做到哪裡"), a.permission is None and (a.agents or "").lower() != "none"), (tr("每天上限"), a.cap is None and (a.agents or "").lower() != "none")) if miss]
     if todo:
-        print(tr("這是「%s」的團隊。還沒有加入，請先問使用者：%s。\n") % (d["name"], listed(todo)))
+        if desktop() and not (a.name or a.agents or a.cap or a.permission):
+            print(tr("這是「%s」的團隊，還沒有加入。先問使用者想怎麼加入：\n"
+                     "  - 在這台電腦的瀏覽器裡點：執行 join <邀請碼> --browser，會打開填好邀請的頁面，其他的他自己在上面選\n"
+                     "  - 在這裡回答：照下面的說明，問他：%s\n") % (d["name"], listed(todo)))
+        else:
+            print(tr("這是「%s」的團隊。還沒有加入，請先問使用者：%s。\n") % (d["name"], listed(todo)))
         print(tr("這台電腦上可以提供的 agent："))
         for p in found:
             print(tr("  %s（%s）%s") % (p["id"], p["label"], tr("　需要先登入") if p["login"] is False else ""))
@@ -237,6 +257,7 @@ def main(argv):
     sub = ap.add_subparsers(dest="cmd", required=True, metavar=tr("指令"))
     p = sub.add_parser("join", help=tr("加入別人的團隊；少了要問使用者的事，會先列出來"))
     p.add_argument("code", help=tr("邀請碼（AH- 開頭）；填 - 就從標準輸入讀"))
+    p.add_argument("--browser", action="store_true", help=tr("在這台電腦的瀏覽器打開填好邀請的頁面，由使用者自己選"))
     p.add_argument("--name", help=tr("團隊裡看到的名字"))
     p.add_argument("--agents", help=tr("要提供的 agent，例如 claude,codex；不提供填 none"))
     p.add_argument("--cap", help=tr("每個 agent 每天最多給團隊用多少美元；不限填 none"))

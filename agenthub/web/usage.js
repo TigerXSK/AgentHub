@@ -4,7 +4,7 @@ import { S, sourceName } from "./app.js";
 import { accountName, withAccount } from "./accounts.js";
 import { hostName, scopeLine } from "./hosts.js";
 import { quotaCards, quotaGroups, quotaTitle } from "./quota.js";
-import { LANG, tr } from "./i18n.js";
+import { LANG, tr } from "./words.js";
 
 // 顏色跟著來源固定，篩選或排名改變時不會換色
 const FIXED = ["claude", "codex", "antigravity", "api-openai", "api-gemini", "api-deepseek", "api-xai"];

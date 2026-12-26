@@ -2,7 +2,7 @@
 import { h, fill, api, act, url, icon, bytes, when, markdown, highlight, button, menu, select, empty, toast } from "./ui.js";
 import { S } from "./app.js";
 import { terminal, termSize } from "./term.js";
-import { tr } from "./i18n.js";
+import { tr } from "./words.js";
 
 const ext = (n) => (n.match(/\.([^.\\/]+)$/)?.[1] || (/^(makefile|dockerfile)$/i.test(n) ? n : "")).toLowerCase();
 const base = (n) => n.split(/[\\/]/).pop();

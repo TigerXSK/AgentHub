@@ -9,7 +9,7 @@ import time
 import urllib.request
 from pathlib import Path, PurePosixPath
 
-from . import REPO, __version__, autostart, branches
+from . import REPO, __version__, autostart, branches, shortcut
 from .db import DB
 from .i18n import tr
 from .paths import data_dir, default_workspace
@@ -128,7 +128,7 @@ def plan(data):
         db.close()
     near = lambda p: p.resolve() == work.resolve() or p.resolve() in work.resolve().parents            # noqa: E731  任務資料夾一定留著
     gone = [p for p in home.iterdir() if p.resolve() != ROOT and not near(p)] if data else []
-    return {"app": app, "root": ROOT, "data": home, "gone": gone, "auto": autostart.enabled(), "work": work if work.is_dir() else None}
+    return {"app": app, "root": ROOT, "data": home, "gone": gone, "auto": autostart.enabled(), "icon": shortcut.on(), "work": work if work.is_dir() else None}
 
 
 def remove(p):
@@ -136,6 +136,8 @@ def remove(p):
     from .hub import _rmtree
     if p["auto"]:
         autostart.turn(False)
+    if p["icon"]:
+        shortcut.turn(False)
     os.chdir(str(Path.home()))
     left = p["gone"] + (list(p["app"].iterdir()) if p["app"] else [])
     for i in range(40):                  # 剛停下來的 AgentHub 還會用幾秒鐘

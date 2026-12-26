@@ -49,6 +49,30 @@ export async function update(btn) {
 /** 程式已更新、執行中的還是舊版：需要新版的功能先問要不要重新啟動。沒有更新就回傳 false。 */
 export const mustRestart = () => !!S.stale && (restart(tr("AgentHub 已更新，要重新啟動才能用這個功能。")), true);
 
+/** 還沒有圖示時問一次：要不要放一個，下次從那裡打開。回答過就不再出現。 */
+export function askIcon() {
+  const box = h("div", { class: "note askicon", hidden: true });
+  if (!S.me.host || !S.ask_icon) return box;
+  localApi("GET", "icon").then((r) => {
+    const answer = async (e, on) => {
+      const now = await act(e.currentTarget, () => localApi("POST", "icon", { on }), on ? tr("放好了，下次從{0}打開。", r.where) : "");
+      if (now) { S.ask_icon = false; box.remove(); }
+    };
+    box.hidden = !r.can || r.on;
+    fill(box, h("img", { src: "/icon.svg", alt: "", width: 24, height: 24 }), h("span", { class: "grow" }, tr("要在{0}放一個 AgentHub 圖示嗎？", r.where)), button(tr("放圖示"), (e) => answer(e, true), { class: "tiny primary" }), button(tr("不用"), (e) => answer(e, false), { class: "tiny" }));
+  }).catch(() => {});
+  return box;
+}
+/** 設定頁：隨時可以放或拿掉。 */
+export function iconToggle() {
+  const box = h("div", {});
+  if (S.restarts) localApi("GET", "icon").then((r) => r.can && fill(box, toggle(tr("在{0}放一個 AgentHub 圖示", r.where), r.on, async (v) => {
+    const now = await localApi("POST", "icon", { on: v }).catch((e) => { toast(e.message, "bad"); return null; });
+    if (!now || now.on !== v) box.querySelector("input").checked = !v; else S.ask_icon = false;
+  }))).catch(() => {});
+  return box;
+}
+
 export function autostart() {
   const box = h("div", {});
   if (S.restarts) localApi("GET", "autostart").then((r) => fill(box, toggle(tr("{0}自動啟動", r.when), r.on, async (v) => {

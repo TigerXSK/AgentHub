@@ -13,12 +13,12 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from . import autostart, link, quota, upkeep
+from . import autostart, link, quota, shortcut, upkeep
 from .paths import WINDOWS, data_dir, desktop
 from .i18n import every, later, listed, tr
 
 ASK = 2         # 結束代碼：還需要使用者回答
-COMMANDS = ("join", "status", "share", "login-link", "leave", "up", "stop", "autostart", "update", "uninstall", "here", "wait", "answer", "ask", "agents")
+COMMANDS = ("join", "status", "share", "login-link", "leave", "up", "stop", "autostart", "icon", "update", "uninstall", "here", "wait", "answer", "ask", "agents")
 MODEL = {"claude": "claude-opus-5-6"}
 PERMISSION = {"read": later("只能看檔案"), "edit": later("可以改這個任務的檔案"), "auto": later("還可以執行程式（等於看得到這台電腦上的檔案，只給信任的人）")}
 LEVELS = list(PERMISSION) + ["full"]
@@ -305,6 +305,7 @@ def main(argv):
     sub.add_parser("up", help=tr("在背景啟動"))
     sub.add_parser("stop", help=tr("停止背景的 AgentHub"))
     sub.add_parser("autostart", help=tr("登入電腦（Linux 是開機）後要不要自動啟動")).add_argument("switch", nargs="?", choices=["on", "off"], help=tr("不填就只看現在的設定"))
+    sub.add_parser("icon", help=tr("在%s放一個 AgentHub 圖示") % shortcut.WHERE).add_argument("switch", nargs="?", choices=["on", "off"], help=tr("不填就只看現在的設定"))
     sub.add_parser("update", help=tr("更新到最新版")).add_argument("--check", action="store_true", help=tr("只看有沒有新版，不更新"))
     p = sub.add_parser("uninstall", help=tr("移除 AgentHub；先列出會刪什麼，加上 --yes 才會做"))
     p.add_argument("--data", action="store_true", help=tr("連設定、對話和用量紀錄也刪掉"))
@@ -443,6 +444,7 @@ def uninstall(hub, a):
     p = upkeep.plan(a.data)
     todo = [tr("停止 AgentHub，你提供的 agent 會離線")] if hub.url else []
     todo += [tr("取消自動啟動")] if p["auto"] else []
+    todo += [tr("拿掉%s的圖示") % shortcut.WHERE] if p["icon"] else []
     todo += [tr("刪除程式：%s") % p["app"]] if p["app"] else []
     todo += [tr("刪除設定、對話、用量紀錄和其他帳號的登入：%s（無法復原）") % p["data"]] if p["gone"] else []
     keep = [] if p["app"] else [tr("程式資料夾，請自己刪：%s") % p["root"]]
@@ -466,6 +468,13 @@ def run(a):
         except (OSError, subprocess.SubprocessError) as e:
             raise Fail(str(e))
         print(tr("%s%s自動啟動 AgentHub。") % (autostart.WHEN, tr("會") if on else tr("不會")))
+        return
+    if a.cmd == "icon":
+        try:
+            on = shortcut.turn(a.switch == "on") if a.switch else shortcut.on()
+        except OSError as e:
+            raise Fail(tr("放不了圖示：%s") % e)
+        print((tr("%s有 AgentHub 的圖示。") if on else tr("%s沒有 AgentHub 的圖示。")) % shortcut.WHERE)
         return
     hub = Hub()
     if a.cmd == "join":

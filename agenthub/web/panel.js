@@ -1,5 +1,5 @@
-// 右側面板裡的檔案、瀏覽器、終端機。
-import { h, fill, api, act, url, icon, bytes, when, markdown, highlight, button, menu, select, empty, toast } from "./ui.js";
+// 右側面板裡的檔案、預覽網頁、終端機。
+import { h, fill, api, act, url, avatar, icon, bytes, copyText, when, markdown, highlight, button, menu, select, empty, toast } from "./ui.js";
 import { S } from "./app.js";
 import { editor } from "./editor.js";
 import { terminal, termSize } from "./term.js";
@@ -69,7 +69,7 @@ export function viewer(file, { back, browse, doc } = {}) {
 
 /** 檔案分頁：資料夾樹、傳送過的檔案、agent 改過的檔案。ctx：{id, data, mem, browse} */
 export function filesPane(ctx) {
-  const el = h("div", { class: "p-body" }), tree = h("div", { class: "tree", role: "tree", "aria-label": tr("資料夾") }), lists = h("div", { class: "stack tight" }), top = h("div", { class: "row", style: { "flex-wrap": "nowrap" } });
+  const el = h("div", { class: "p-body" }), tree = h("div", { class: "tree", role: "tree", "aria-label": tr("資料夾") }), lists = h("div", { class: "stack tight" }), top = h("div", { class: "row", style: { "flex-wrap": "nowrap" } }), where = h("div", { class: "where" });
   let who = null, open = new Set(), cache = {}, view = null, sig = "", again = 0, scroll = 0;
   const may = (id) => !S.me.readonly && !ctx.data().mission.archived && ctx.data().members.some((x) => x.agent_id === id && ((x.owner || "") === S.me.id || x.permission !== "read"));
   // 看得到資料夾的人：主持人，和能下指令的組員。共用同一個專案的 agent 只列一次
@@ -85,7 +85,13 @@ export function filesPane(ctx) {
   async function load(path) {
     try { cache[path] = await api("GET", "missions/" + ctx.id + "/tree?who=" + who + "&path=" + encodeURIComponent(path)); } catch (e) { if (path) { open.delete(path); delete cache[path]; } else cache[""] = { entries: [], error: e.message }; }
   }
-  async function reload() { await Promise.all(["", ...open].map(load)); drawTree(); }
+  async function reload() { await Promise.all(["", ...open].map(load)); drawTree(); drawWhere(); }
+  /** 這個資料夾在電腦上的位置，可以複製。 */
+  function drawWhere() {
+    const p = cache[""]?.root;
+    where.hidden = !p;
+    if (p && where.title !== p) { where.title = p; fill(where, h("span", { class: "clip" }, h("bdi", {}, p)), h("button", { type: "button", class: "bare", "aria-label": tr("複製路徑"), title: tr("複製路徑"), onclick: () => copyText(p) }, icon("copy", 15))); }
+  }
   function drawTree() {
     const focus = tree.querySelector(":focus")?.dataset.p, out = [];
     const walk = (path, deep) => {
@@ -123,7 +129,7 @@ export function filesPane(ctx) {
     fill(el, view.el);
   }
   function hide() { view?.close(); view = null; el.classList.remove("fill"); compose(); el.scrollTop = scroll; }
-  function compose() { fill(el, who !== null && [top, tree], lists); }
+  function compose() { fill(el, who !== null && [top, where, tree], lists); }
 
   function draw() {
     const d = ctx.data(), mine = places(), one = shared();
@@ -152,35 +158,50 @@ export function filesPane(ctx) {
   return { el, on: (e) => view?.on(e), draw, show, sent, changed, refresh: () => { if (who !== null && Date.now() - again > (here() ? 1500 : 5000)) { again = Date.now(); reload(); } }, close: () => view?.close() };
 }
 
-/** 瀏覽器分頁：看 agent 做的網頁、這台電腦上跑起來的網站，或其他網址。 */
+/** 像不像網址；不像的就拿去搜尋。 */
+export const isAddress = (v) => /^https?:\/\//i.test(v) || !/\s/.test(v) && (/^\d{2,5}$/.test(v) || /^(localhost|\[::1\]|\d+\.\d+\.\d+\.\d+)(:\d+)?([/?#]|$)/i.test(v) || /^[^/?#@:]+\.[^./?#@:\d]{2,}(:\d+)?([/?#]|$)/.test(v));
+
+/** 預覽網頁分頁：看 agent 做的網頁、這台電腦上跑起來的網站，或其他網址。 */
 export function webPane(ctx) {
   const el = h("div", { class: "p-body fill" }), body = h("div", { class: "v-body" });
   let cur = null, past = [];
-  const addr = h("input", { type: "text", inputmode: "url", placeholder: tr("輸入網址，例如 localhost:3000"), "aria-label": tr("網址"), spellcheck: "false", autocomplete: "off" });
+  const addr = h("input", { type: "text", inputmode: "url", placeholder: tr("輸入網址，或要搜尋的字"), "aria-label": tr("網址或要搜尋的字"), spellcheck: "false", autocomplete: "off" });
   const tool = (ic, label, fn) => h("button", { type: "button", class: "bare", "aria-label": label, title: label, onclick: fn }, icon(ic));
+  let turn = 0;
   const backBtn = tool("left", tr("上一頁"), () => { past.pop(); const p = past.at(-1); cur = null; if (p) { past.pop(); open(p); } else home(); });
-  const form = h("form", { class: "v-bar", onsubmit: (e) => { e.preventDefault(); if (addr.value.trim()) go(addr.value.trim()); } }, backBtn, tool("refresh", tr("重新載入"), () => { if (cur) { const f = body.querySelector("iframe"); f.src = cur.src; } else home(); }), h("span", { class: "grow" }, addr), tool("open", tr("在瀏覽器開啟"), () => { if (cur) window.open(cur.src, "_blank", "noopener"); }));
+  const form = h("form", { class: "v-bar", onsubmit: (e) => { e.preventDefault(); if (addr.value.trim()) go(addr.value.trim()); } }, backBtn, tool("refresh", tr("重新載入"), () => { if (!cur) return home(); const p = past.pop(); open(p); }), h("span", { class: "grow" }, addr), tool("open", tr("用瀏覽器開啟"), () => { if (cur) window.open(cur.src, "_blank", "noopener"); }));
   fill(el, form, body);
 
   function go(v) {
+    if (!isAddress(v)) { window.open("https://www.google.com/search?q=" + encodeURIComponent(v), "_blank", "noopener"); return toast(tr("已在瀏覽器搜尋「{0}」", v)); }
     if (!/^https?:\/\//i.test(v)) v = (/^(localhost|127\.|\[::1\]|\d+\.\d+\.\d+\.\d+)/i.test(v) ? "http://" : /^\d{2,5}$/.test(v) ? "http://localhost:" : "https://") + v;
     let u; try { u = new URL(v); } catch { return toast(tr("這不像網址"), "bad"); }
-    if (u.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)) { window.open(u.href, "_blank", "noopener"); return toast(tr("這個網站沒有加密，已改在瀏覽器開啟")); }
+    if (u.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)) { window.open(u.href, "_blank", "noopener"); return toast(tr("這個網站沒有加密，已改用瀏覽器開啟")); }
     if (u.host === location.host) return toast(tr("這是 AgentHub 自己的網址"), "bad");
     open({ src: u.href, name: u.href, out: true });
   }
-  function open(p) {
-    cur = p; past.push(p); addr.value = p.name;
+  /** 不能顯示時直接說原因，不要留下瀏覽器灰色的錯誤畫面。 */
+  const sorry = (p, title, text, again) => fill(body, empty(title, text, h("div", { class: "row" }, h("a", { class: "btn primary", href: p.src, target: "_blank", rel: "noopener noreferrer" }, icon("open"), tr("用瀏覽器開啟")), again && button(tr("再試一次"), () => { past.pop(); open(p); }, { icon: "refresh" }))));
+  async function open(p) {
+    const me = ++turn;
+    cur = p; past.push(p); addr.value = p.name; backBtn.disabled = false;
+    if (p.out) {
+      fill(body, h("p", { class: "stack muted" }, tr("載入中…")));
+      const r = await api("GET", "embed?url=" + encodeURIComponent(p.src)).catch(() => ({ ok: true })), host = new URL(p.src).host;
+      if (me !== turn) return;
+      if (r.why) return sorry(p, tr("連不上 {0}", host), /^(localhost|127\.|\[::1\])/.test(host) ? tr("這個網站可能還沒啟動，或已經停了。") : r.why, true);
+      if (!r.ok) return sorry(p, tr("這個網站不能在這裡顯示"), tr("{0} 不允許放進別的畫面裡。", host));
+    }
     // 沒有 allow-top-navigation：裡面的網頁不能把整個 AgentHub 換掉。agent 做的網頁再少給 allow-same-origin，碰不到登入。
     const f = h("iframe", { title: p.name, src: p.src, sandbox: "allow-scripts allow-forms allow-popups allow-modals allow-downloads" + (p.out ? " allow-same-origin" : ""), referrerpolicy: "no-referrer" });
-    fill(body, f); backBtn.disabled = false;
+    fill(body, f);
   }
   async function file(web) {
     const r = await act(null, () => api("POST", "missions/" + ctx.id + "/preview", { who: web.who }));
     if (r) open({ src: r.url + web.path.split(/[\\/]/).map(encodeURIComponent).join("/"), name: web.path });
   }
   function home() {
-    cur = null; past = []; addr.value = ""; backBtn.disabled = true;
+    turn++; cur = null; past = []; addr.value = ""; backBtn.disabled = true;
     const d = ctx.data(), seen = new Set(), pages = [];
     for (const t of Object.values(d.turns).sort((a, b) => b.id - a.id)) for (const p of JSON.parse(t.changed || "[]")) {
       const x = d.members.find((y) => y.agent_id === t.agent_id);
@@ -189,7 +210,7 @@ export function webPane(ctx) {
     const ports = h("div", { class: "starts" }, h("small", {}, tr("正在找…"))), here = h("div", { class: "stack" },
       pages.length ? h("div", { class: "starts" }, h("h3", {}, tr("agent 做的網頁")), pages.slice(0, 12).map((p) => h("button", { type: "button", onclick: () => file(p) }, icon("file"), h("span", { class: "grow clip", title: p.path }, p.path), h("small", {}, p.name)))) : null,
       h("div", { class: "starts" }, h("h3", {}, tr("這台電腦上正在執行的網站")), ports),
-      h("small", {}, tr("有些網站不允許嵌在別的畫面裡。看到空白時，按右上角的按鈕改在瀏覽器開啟。")));
+      h("small", {}, tr("也可以在上面輸入其他網址。")));
     fill(body, here);
     api("GET", "ports").then((ps) => fill(ports, ps.length ? ps.map((p) => h("button", { type: "button", onclick: () => go("http://localhost:" + p) }, icon("globe"), h("span", { class: "grow" }, "localhost:" + p))) : h("small", {}, tr("目前沒有。agent 啟動網站之後，按重新載入就會列出來。")))).catch(() => fill(ports));
   }
@@ -216,11 +237,14 @@ export function termPane(ctx) {
   }
   /** 打開某個 agent 的對話（副本）。 */
   async function talk(who) { if (!started) ready = start(); await ready; await make(who, true); }
-  function plus(e) {
-    const d = ctx.data(), mine = d.members.filter((x) => !x.owner);
-    if (d.mission.project_dir && !d.mission.split || mine.length < 2) return make(mine[0]?.agent_id);
-    menu(e.currentTarget, mine.map((x) => ({ label: tr("在 {0} 的資料夾開啟", x.name), avatar: x, onclick: () => make(x.agent_id) })));
+  /** 可以開在哪些資料夾。 */
+  function spots() {
+    const { mission: m, members } = ctx.data(), own = members.filter((x) => !x.owner);
+    return [m.project_dir && { at: "project", icon: "folder", label: tr("專案資料夾"), dir: m.project_dir },
+      ...(m.project_dir && !m.split ? [] : own.map((x) => ({ at: x.agent_id, avatar: x, label: tr("{0} 的資料夾", x.name), dir: m.split ? tr("專案的副本，在他自己的分支上") : x.dir }))),
+      { at: "task", icon: "box", label: tr("任務資料夾"), dir: m.dir }].filter(Boolean);
   }
+  const plus = (e) => menu(e.currentTarget, spots().map((s) => ({ label: s.label, note: s.dir, avatar: s.avatar, icon: s.icon, onclick: () => make(s.at) })));
   function pick(t) {
     cur = t;
     t.term ||= terminal(t.info, { end: () => { t.dead = true; draw(); } });
@@ -235,12 +259,13 @@ export function termPane(ctx) {
   }
   function draw() {
     if (!started) { ready = start(); return; }
-    const mine = ctx.data().members.filter((x) => !x.owner), name = (t) => t.info.title ? t.info.title : ctx.data().mission.project_dir && !ctx.data().mission.split ? t.info.shell : mine.find((x) => x.dir && (t.info.cwd.toLowerCase() + "/").replaceAll("\\", "/").startsWith(x.dir.toLowerCase().replaceAll("\\", "/") + "/"))?.name || t.info.shell;
+    // 分頁用資料夾的名字；同一個資料夾開好幾個時加上編號
+    const title = (t) => t.info.title || t.info.shell, name = (t) => { const n = all.filter((x) => title(x) === title(t)).indexOf(t); return title(t) + (n ? " " + (n + 1) : ""); };
     fill(tabs, all.map((t) => h("span", { class: "t-tab" + (t === cur ? " on" : "") }, h("button", { type: "button", role: "tab", "aria-selected": String(t === cur), title: t.info.shell + "\n" + t.info.cwd, onclick: () => pick(t) }, icon("term", 15), name(t) + (t.dead ? tr("（已結束）") : "")),
       h("button", { type: "button", class: "bare", "aria-label": tr("關閉這個終端機"), title: tr("關閉"), onclick: () => shut(t) }, icon("x", 13)))),
     all.length ? h("button", { type: "button", class: "bare", "aria-label": tr("開新的終端機"), title: tr("開新的終端機"), "aria-haspopup": "menu", onclick: plus }, icon("plus", 16)) : null);
     tabs.hidden = !all.length;
-    if (!all.length) fill(stage, empty(tr("終端機"), tr("在任務資料夾裡執行指令，看 agent 寫好的程式跑起來的樣子。"), h("button", { type: "button", class: "btn primary", onclick: plus }, icon("plus"), tr("開啟終端機"))));
+    if (!all.length) fill(stage, h("div", { class: "v-body" }, h("div", { class: "stack" }, h("div", { class: "starts" }, h("h3", {}, tr("要在哪個資料夾開終端機？")), spots().map((s) => h("button", { type: "button", onclick: () => make(s.at) }, s.avatar ? avatar(s.avatar, "s") : icon(s.icon), h("span", { class: "grow", style: { "min-width": 0 } }, h("span", { class: "clip", style: { display: "block" } }, s.label), h("small", { class: "clip", style: { display: "block" }, title: s.dir }, s.dir))))))));
   }
   return { el, draw, talk, focus: () => cur?.term?.focus(), openFirst: () => ready?.then(() => { if (!all.length) stage.querySelector("button")?.click(); }), refresh: () => {}, close: () => { for (const t of all) t.term?.close(); } };
 }

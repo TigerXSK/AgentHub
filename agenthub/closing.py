@@ -15,7 +15,7 @@ import time
 from .i18n import listed, tr
 from .paths import WINDOWS, desktop
 
-WAIT = 6            # 最後一頁關掉幾秒後才問：重新整理、換語言、換到別的團隊都會在這之前回來
+WAIT = 2            # 最後一頁關掉幾秒後才問：重新整理、換語言、換到別的團隊通常會在這之前回來；晚回來的話，小視窗會自己收掉
 
 
 def linked(hub):
@@ -32,7 +32,7 @@ def costs(hub):
     """完整關閉會怎樣。小視窗和網頁上的「關閉 AgentHub」用同一份。"""
     out = [tr("這台電腦上的 agent 都會斷線，你的任務會暫停。")]
     if hub.people.server and hub.people.people():
-        out.append(tr("你是開團隊的人（leader）：團隊的任務也會暫停，組員的 agent 會一起斷線。"))
+        out.append(tr("組員在你這裡的任務也會暫停，他們的 agent 會一起斷線。"))
     teams = [t["team"] for t in hub.teams.listing() if not t["out"] and t["shares"]]
     if teams:
         out.append(tr("你提供給「%s」的 agent 會離線，對方暫時不能請它們工作。") % listed(teams))

@@ -7,6 +7,7 @@ import { pickCarry } from "./carry.js";
 import { composer, touch } from "./composer.js";
 import { examples, fresh, missionList, teamHome } from "./home.js";
 import { mates, whoDialog, whoText } from "./members.js";
+import { askIcon } from "./power.js";
 import { pays } from "./quota.js";
 import { tr } from "./words.js";
 
@@ -99,10 +100,11 @@ export function newView() {
   // ---- 其他 ----
   const useFolder = async (p) => { st.project = p; st.git = null; drawPills(); if (p) { const g = await api("GET", "git?path=" + encodeURIComponent(p)).catch(() => null); if (st.project === p) { st.git = g; drawPills(); } } };
   function folderMenu(btn) {
-    const use = useFolder;
-    menu(btn, [{ label: tr("每個 agent 各用自己的資料夾"), note: tr("成果用傳檔案交換，不會互相覆蓋"), icon: "team", checked: !st.project, onclick: () => use("") }, null,
+    const use = useFolder, base = S.settings.workspace;
+    menu(btn, [{ label: tr("每個 agent 各用自己的資料夾"), note: tr("放在 {0}", base), icon: "team", checked: !st.project, onclick: () => use("") }, null,
       ...[...new Set([st.project, ...recent()].filter(Boolean))].slice(0, 6).map((p) => ({ label: p.split(/[\\/]/).filter(Boolean).pop() || p, note: p, icon: "folder", checked: st.project === p, onclick: () => use(p) })),
-      { label: tr("選擇專案資料夾…"), note: tr("agent 直接在你的專案裡工作；git 專案可以讓每個 agent 各用自己的分支"), icon: "folder", onclick: async () => { const p = await pickFolder(st.project || recent()[0]); if (p) use(p); } }]);
+      { label: tr("選擇專案資料夾…"), note: tr("agent 直接在你的專案裡工作；git 專案可以讓每個 agent 各用自己的分支"), icon: "folder", onclick: async () => { const p = await pickFolder(st.project || recent()[0]); if (p) use(p); } }, null,
+      { label: tr("換掉預設的位置…"), icon: "gear", onclick: async () => { const p = await pickFolder(base); if (p && p !== base && await act(null, () => api("POST", "settings", { workspace: p }), tr("之後的新任務都放在 {0}", p))) { S.settings.workspace = p; drawPills(); } } }]);
   }
   /** 接續之前的任務：帶入它的結論和檔案。 */
   async function carryOn(at) {
@@ -132,14 +134,14 @@ export function newView() {
 
   const pill = (ic, label, onclick, title, pop = "menu") => h("button", { type: "button", class: "pill", title, "aria-haspopup": pop, onclick: (e) => onclick(e.currentTarget) }, icon(ic, 16), h("span", { class: "clip" }, label));
   function drawPills() {
-    const dir = st.project.split(/[\\/]/).filter(Boolean).pop(), extra = [st.title, st.rules.trim(), !st.peer, st.turns !== 40].filter(Boolean).length;
-    refill(pills, S.me.host && pill("folder", dir || tr("各自的資料夾"), folderMenu, tr("在哪裡工作{0}", (st.project ? tr("：{0}", st.project) : ""))),
+    const dir = (st.project || S.settings.workspace || "").split(/[\\/]/).filter(Boolean).pop(), extra = [st.title, st.rules.trim(), !st.peer, st.turns !== 40].filter(Boolean).length;
+    refill(pills, S.me.host && pill("folder", [tr("在哪個資料夾工作？"), " ", h("b", {}, dir)], folderMenu, st.project || S.settings.workspace),
       st.git?.git && pill(split() ? "branch" : "folder", split() ? tr("各用自己的分支") : tr("共用同一份"), splitMenu, tr("agent 怎麼改專案裡的檔案")),
       (plan() || paid() > 0) && pill("gauge", [plan() && tr("額度用到 {0}% 就停", Math.min(st.stop || 100, S.settings.limit_stop)), paid() > 0 && (st.budget === null ? tr("金額不限") : tr("最多 {0}{1}", money(st.budget), (st.even && paid() > 1 ? tr("，平均分") : "")))].filter(Boolean).join("・"), budgetPop, tr("用到多少就停"), "dialog"),
       !st.carry && S.missions.length + (S.has_archived ? 1 : 0) > 0 && pill("send", tr("接續之前的任務"), () => carryOn(), tr("每個任務都是新的對話，agent 不記得其他任務。要接著做，可以帶入之前的結論和檔案"), "dialog"),
       mates().length > 0 && pill(people().length || !S.me.host ? "people" : "lock", people().length || !S.me.host ? tr("{0}看得到", whoText(people())) : tr("只有我看得到"), () => (priv() ? toast(tr("用了你自己開的對話，這個任務只能自己看。"), "bad") : whoDialog({ on: st.people, must: lenders(), save: (ids) => { st.people = new Set(ids); drawPills(); } })), tr("誰可以參加這個任務"), "dialog"),
       pill("gear", tr("更多{0}", (extra ? tr("（{0}）", extra) : "")), more, tr("任務名稱、規則、連續回合數"), "dialog"),
-      help([tr("這一排是這次任務的設定，不改也能直接開始。"), tr("資料夾：agent 在哪裡工作。額度：用到多少就停下來。"), tr("輸入框左下角選誰參加、誰當 leader；右下角選 leader 用的模型；按中間的名字，可以換每個 agent 用的模型。")], tr("任務設定")));
+      help([tr("這一排是這次任務的設定，不改也能直接開始。"), tr("資料夾：agent 在哪裡工作，開始後不能換。額度：用到多少就停下來。"), tr("輸入框左下角選誰參加、誰當 leader；右下角選 leader 用的模型；按中間的名字，可以換每個 agent 用的模型。")], tr("任務設定")));
     const c = st.carry;
     fill(notes, c && h("div", { class: "note" }, icon("send"), h("span", { class: "grow" }, tr("接續「{0}」：{1}", c.title, [c.text && tr("結論"), c.names.length && tr("{0} 個檔案", c.names.length), c.project && tr("同一個專案資料夾")].filter(Boolean).join(tr("、")))), button(tr("更改"), () => carryOn(c.mission), { class: "tiny" }), h("button", { type: "button", class: "bare", "aria-label": tr("不要接續"), title: tr("不要接續"), onclick: () => { st.carry = null; drawPills(); } }, icon("x", 15))),
       split() && st.git.dirty ? h("p", { class: "note" }, icon("info"), h("span", {}, tr("專案裡有 {0} 個檔案改了還沒 commit，agent 看不到這些修改。要他們看得到，先 commit 再開始。", st.git.dirty))) : null, crewList().filter(ready).length ? h("p", { class: "note warn" }, icon("alert"), h("span", {}, tr("{0}。", crewList().filter(ready).map((a) => tr("{0}：{1}", a.name, ready(a))).join(tr("；"))), S.me.host && crewList().some((a) => !a.owner && ready(a)) && h("a", { href: "#/team" }, tr("前往處理")))) : null);
@@ -192,7 +194,7 @@ export function newView() {
   const hour = new Date().getHours(), hi = hour < 5 ? tr("夜深了") : hour < 11 ? tr("早安") : hour < 18 ? tr("午安") : tr("晚安");
   const intro = fresh() || !S.missions.length, going = h("section", { class: "stack tight goings" }), list = () => { going.hidden = !S.missions.length; fill(going, h("h2", {}, S.me.host ? tr("最近的任務") : tr("團隊正在做的事")), missionList(3)); };
   going.classList.toggle("wide", intro && !S.me.host); list();
-  fill(page, h("h1", {}, tr("{0}，想完成什麼？", (intro && !S.me.host ? tr("歡迎，{0}", S.me.name) : hi))), h("p", { class: "muted sub" }, tr("{0}用平常說話的方式寫就好。leader 會把工作分給其他 agent，收齊後再回覆你。", (S.me.host ? "" : tr("這是 {0} 的團隊。", S.team_name)))), box.el, roster, pills, notes, intro && examples(box.area), going);
+  fill(page, h("h1", {}, tr("{0}，想完成什麼？", (intro && !S.me.host ? tr("歡迎，{0}", S.me.name) : hi))), h("p", { class: "muted sub" }, tr("{0}用平常說話的方式寫就好。leader 會把工作分給其他 agent，收齊後再回覆你。", (S.me.host ? "" : tr("這是 {0} 的團隊。", S.team_name)))), box.el, roster, pills, notes, askIcon(), intro && examples(box.area), going);
   if (!touch) setTimeout(() => box.area.focus({ preventScroll: true }));
   if (sessionStorage.carry) { const at = sessionStorage.carry; delete sessionStorage.carry; setTimeout(() => carryOn(at)); }
   const steps = () => [[box.el, tr("寫下想完成的事"), tr("像平常傳訊息一樣寫就好。檔案可以直接拖進來。")], [roster, tr("這次誰來做"), tr("按名字可以換他這次用的模型。要換人、加人或換誰當 leader，按「加入 agent」。leader 負責分工，最後回報給你。")], [pills, tr("想設限制的話"), tr("例如最多花多少、在哪個資料夾工作。不改也能直接開始。")]];

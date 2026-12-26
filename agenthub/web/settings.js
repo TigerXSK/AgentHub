@@ -2,7 +2,7 @@
 import { h, fill, api, act, icon, ago, button, confirmBox, field, toggle, toast, pickFolder } from "./ui.js";
 import { S, languagePicker, themePicker } from "./app.js";
 import { findHosts } from "./hosts.js";
-import { autostart, restart, shutdown, update } from "./power.js";
+import { autostart, iconToggle, restart, shutdown, update } from "./power.js";
 import { AUTO, LANG, MISSING, tr } from "./words.js";
 
 export function settingsView() {
@@ -75,7 +75,7 @@ export function settingsView() {
     sec(tr("其他電腦的用量"), tr("透過你現有的 SSH 設定讀取別台電腦的 Claude Code 與 Codex 紀錄。只傳回 token 數、模型、對話標題與資料夾名稱，不傳回對話內容，也不會在那邊安裝任何東西。"), hostBox, h("div", { class: "cols" }, number("remote_minutes", tr("每幾分鐘讀取一次"), "", 5, 1440))),
     sec(tr("各家 AI 的資料"), tr("價格、模型、方案名稱會變。按「更新資料」會從 GitHub 抓最新的一份，不會改到程式。價格用來換算約當費用，也可以自己填，單位是每百萬 token 幾美元。"), priceBox),
     sec(tr("任務資料夾"), tr("每個任務會在這裡建立一個資料夾，放 agent 的檔案。"), h("div", { class: "row" }, h("span", { class: "grow" }, folder), button(tr("變更…"), async () => { const p = await pickFolder(S.settings.workspace); if (p && await save({ workspace: p })) folder.textContent = p; }))),
-    sec(tr("啟動與關閉"), tr("AgentHub 在背景執行，關掉瀏覽器分頁不會停止，agent 會繼續工作。"), autostart(),
+    sec(tr("啟動與關閉"), tr("AgentHub 在背景執行，關掉瀏覽器分頁不會停止，agent 會繼續工作。"), iconToggle(), autostart(),
       toggle(tr("關掉所有畫面時，問我要繼續執行還是完整關閉"), !!S.settings.ask_on_close, (v) => save({ ask_on_close: v ? 1 : 0 }), tr("會在這台電腦的桌面上跳出小視窗。關著的話，一律繼續在背景執行。")), h("div", { class: "row" }, button(tr("檢查更新"), (e) => update(e.currentTarget), { icon: "down2" }), button(tr("重新啟動"), () => restart(), { icon: "refresh" }), button(tr("關閉 AgentHub"), () => shutdown()),
       h("small", {}, tr("版本 {0}{1}", S.version, (S.team_on ? tr("，已開放組員加入") : tr("，只在這台電腦上執行")))))));
   return { el: page, title: tr("設定"), on: (e) => { if (e.t === "boot" && !hostBox.contains(document.activeElement)) drawHosts(); } };

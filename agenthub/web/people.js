@@ -21,7 +21,7 @@ function peek(code) {
 /** 加入別人的團隊。given 是已經知道的邀請碼（從 agent 那裡打開的），就不用再貼。 */
 export function joinDialog(given = "") {
   const to = given && peek(given);
-  return dialog(to ? tr("加入「{0}」的團隊", to.n) : tr("加入別人的團隊"), (close) => {
+  return dialog(to ? tr("加入「{0}」的團隊", to.n) : tr("加入別人的任務"), (close) => {
     const text = h("textarea", { rows: 3, required: true, placeholder: tr("貼上邀請碼（AH- 開頭）"), spellcheck: "false", class: "mono", autofocus: !to }), name = h("input", { value: to?.w || (SPACE ? "" : S.me.name || ""), readonly: !!to?.w, autofocus: !!to, maxlength: 20, required: true, placeholder: tr("大家看到的名字") }), addr = h("input", { placeholder: tr("例如 192.168.1.20:8766"), spellcheck: "false" });
     text.value = given;
     return h("form", { onsubmit: async (e) => {
@@ -31,7 +31,7 @@ export function joinDialog(given = "") {
       close(t);
       const id = t.id || t.teams?.at(-1)?.id;
       if (id) location.href = "/t/" + id + "/#/people"; else refresh();
-    } }, h("p", { class: "muted" }, tr("加入後，你可以看到團隊的任務、一起討論，也可以提供自己電腦上的 agent 給大家用。你的登入和檔案都留在自己的電腦上。")),
+    } }, h("p", { class: "muted" }, tr("加入後，你看得到有你參加的任務，可以一起討論，也可以提供自己電腦上的 agent 給大家用。你的登入和檔案都留在自己的電腦上。")),
     to ? null : field(tr("邀請碼"), text, tr("AH- 開頭的一長串。把對方傳來的整段話貼上也可以。")), field(tr("你的名字"), name, to ? (to.w ? tr("你已經在這個團隊裡，會沿用這個名字。") : tr("團隊裡的人會看到這個名字。")) : tr("已經用瀏覽器加入過的話，會沿用原本的名字。")),
     h("details", {}, h("summary", { class: "muted" }, tr("連不上的時候，自己填對方的位址")), h("div", { style: { "margin-top": "8px" } }, field(tr("位址"), addr, tr("一般不用填。只有對方特別給你一個位址時才需要。")))),
     h("footer", {}, button(tr("取消"), () => close()), h("button", { class: "btn primary" }, tr("加入"))));
@@ -111,7 +111,7 @@ function inviteDialog(v, done, mission = null) {
       fill(box, pick, h("small", {}, once + " ", r.approve ? tr("{0} 前有效，只會顯示這一次。拿到的人填好名字後，要等你在「組員」頁按同意才進得來。", till) : tr("{0} 前有效，只會顯示這一次。請私下傳給本人；拿到的人就能進來。", till)),
         r.anywhere ? h("div", { class: "note warn" }, icon("alert"), h("span", {}, tr("這份邀請在網路上任何地方都能用。請用私訊傳給本人，不要貼在群組或公開的地方。"))) : h("div", { class: "note warn" }, icon("alert"), h("div", { class: "grow stack tight" }, h("b", {}, tr("這份邀請只有同一個網路的人能用")), h("small", {}, tr("對方在別的地方，請先到「組員」頁打開「從任何地方加入」，再產生一次。在同一個網路用瀏覽器打開時，會先警告「連線不是私人連線」，因為憑證是這台電腦自己產生的；按「進階」再繼續就能進去。")))),
         h("details", {}, h("summary", { class: "muted" }, tr("邀請碼和通行碼")), h("div", { class: "stack", style: { "margin-top": "10px" } },
-          h("section", { class: "stack tight" }, h("b", {}, tr("在 AgentHub 裡貼上邀請碼")), h("small", {}, tr("對方按左下角的名字，選「加入別人的團隊」。")), h("div", { class: "codebox mono" }, r.code), h("div", { class: "row" }, button(tr("複製邀請碼"), () => copyText(r.code), { icon: "copy" }))),
+          h("section", { class: "stack tight" }, h("b", {}, tr("在 AgentHub 裡貼上邀請碼")), h("small", {}, tr("對方按左下角的名字，選「加入別人的任務」。")), h("div", { class: "codebox mono" }, r.code), h("div", { class: "row" }, button(tr("複製邀請碼"), () => copyText(r.code), { icon: "copy" }))),
           h("section", { class: "stack tight" }, h("b", {}, tr("自己開網址、輸入通行碼")), r.urls.length ? r.urls.map((u) => h("div", { class: "cmd" }, h("code", {}, u), h("button", { type: "button", class: "bare", "aria-label": tr("複製網址"), title: tr("複製"), onclick: () => copyText(u) }, icon("copy", 16)))) : h("p", { class: "note warn" }, icon("alert"), tr("找不到其他人連得到的位址，請檢查這台電腦的網路。")), h("div", { class: "big-code mono" }, r.passcode)))),
         h("footer", {}, button(tr("完成"), () => close(), { class: "primary" })));
     };
@@ -152,7 +152,7 @@ export function peopleView() {
   function draw() {
     if (page.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox])")) return;
     fill(page, h("header", {}, h("div", {}, h("h1", {}, host ? tr("組員") : tr("{0} 的團隊", S.team_name)), h("p", {}, host ? tr("和你一起工作的人，以及他們提供的 agent。") : tr("這裡是團隊裡的人、大家提供的 agent 和用量。"))),
-      host ? h("div", { class: "row" }, button(tr("加入別人的團隊"), () => joinDialog()), (v.on || v.people.length > 1) && button(tr("邀請組員"), () => inviteDialog(v, load), { class: "primary", icon: "plus" })) : null),
+      host ? h("div", { class: "row" }, button(tr("加入別人的任務"), () => joinDialog()), (v.on || v.people.length > 1) && button(tr("邀請組員"), () => inviteDialog(v, load), { class: "primary", icon: "plus" })) : null),
     host && askBox(), host && (v.wanted || v.people.length > 1 ? hostBox() : startBox()), host && nobody(), ...(SPACE && team && !Object.keys(team.shares).length ? [shareBox(), peopleBox()] : [(!host || v.people.length > 1 || v.on) && peopleBox(), shareBox()]), use && use.people.length ? usageBox() : null, limitsBox(), host ? teamsBox() : leaveBox());
   }
 

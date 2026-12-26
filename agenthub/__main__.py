@@ -27,7 +27,7 @@ from .hub import Hub
 from .paths import data_dir, only_one, write_private
 from .server import App, Events, instance_id, serve
 from .usage import SOURCE_NAMES, Usage
-from . import i18n
+from . import i18n, shortcut
 from .i18n import listed, tr
 
 
@@ -186,6 +186,7 @@ def main():
         if hasattr(signal, sig):
             signal.signal(getattr(signal, sig), lambda *_: stop.set())
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(target=shortcut.refresh, daemon=True).start()
     hub.start()
     hub.people.start()
     hub.teams.start()

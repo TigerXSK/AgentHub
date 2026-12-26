@@ -253,7 +253,7 @@ function account(btn) {
   menu(btn, [
     local && { label: tr("我的 AgentHub"), note: tr("這台電腦上的任務與 agent"), icon: "chat", checked: !SPACE, onclick: () => { if (SPACE) location.href = "/"; } },
     ...(local ? S.teams : []).map((t) => ({ label: tr("{0} 的團隊", t.team), note: t.out ? tr("已經不在這個團隊") : t.online ? tr("我是「{0}」", t.me) : tr("連線中斷，正在重試"), icon: "people", checked: SPACE === t.id, disabled: t.out, onclick: () => { if (SPACE !== t.id) location.href = "/t/" + t.id + "/"; } })),
-    local && { label: tr("加入別人的團隊…"), icon: "plus", onclick: () => joinDialog() }, local && null,
+    local && { label: tr("加入別人的任務…"), icon: "plus", onclick: () => joinDialog() }, local && null,
     view?.tour && { label: tr("這一頁怎麼用"), icon: "info", onclick: () => setTimeout(() => tour(view.tour())) }, view?.tour && null,
     { label: tr("跟著系統"), icon: "gear", checked: !cur, onclick: () => setTheme("") }, { label: tr("淺色"), icon: "sun", checked: cur === "light", onclick: () => setTheme("light") }, { label: tr("深色"), icon: "moon", checked: cur === "dark", onclick: () => setTheme("dark") },
     null,

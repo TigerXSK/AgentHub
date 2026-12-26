@@ -3,6 +3,7 @@ import { h, fill, api, act, icon, avatar, effortName, modelName, button, dialog,
 import { S, active, catalog, modelsOf, providerOf, refresh, go, languageRow } from "./app.js";
 import { ready } from "./create.js";
 import { joinDialog } from "./people.js";
+import { askIcon } from "./power.js";
 import { accountDialog, accountLabel, accountName, accountOf, accountPicker, accountRows, loginCommand, loginOf } from "./accounts.js";
 import { baseName, firstModel, freeName, PRODUCTS } from "./roster.js";
 import { tr } from "./words.js";
@@ -179,19 +180,21 @@ export function teamView() {
 }
 
 export function welcomeView() {
-  const page = h("div", { class: "page narrow" }), off = new Set();
+  const page = h("div", { class: "page narrow" }), off = new Set(), ask = askIcon();
+  let own = false;              // 選了「開始自己的任務」
   const draw = () => {
     const main = S.providers.filter((p) => ["claude", "codex", "antigravity"].includes(p.id)), wait = main.some((p) => p.installed === null);
     const found = main.filter((p) => p.installed), on = found.filter((p) => !off.has(p.id) && !(p.login === false));
-    fill(page, h("header", {}, h("div", {}, h("h1", {}, tr("讓不同公司的 AI 一起工作")), h("p", {}, tr("你選一個當 leader，他會把工作分給其他 agent、收回成果再向你回報。用量全部算在同一張表裡，也能設上限。")))),
-      h("section", { class: "card stack" }, h("div", { class: "cardhead", style: { margin: 0 } }, h("h2", {}, wait ? tr("正在找這台電腦上的 AI…") : found.length ? tr("在這台電腦上找到") : tr("這台電腦上還沒有找到 AI 程式")), !wait && button(tr("重新偵測"), (e) => redetect(e.currentTarget), { class: "tiny", icon: "refresh", size: 14 })),
+    const way = (ic, title, text, onclick, extra) => h("button", { type: "button", class: "card way", onclick, ...extra }, icon(ic, 26), h("b", {}, title), h("small", {}, text));
+    fill(page, h("header", {}, h("div", {}, h("h1", {}, tr("你要做什麼？")), h("p", {}, tr("AgentHub 讓不同公司的 AI 一起工作，用量算在同一張表裡。")))),
+      h("div", { class: "ways" }, way("plus", tr("開始自己的任務"), tr("用這台電腦上的 AI"), () => { own = !own; draw(); page.querySelector(".way").focus(); }, { "aria-expanded": String(own) }), way("people", tr("加入別人的任務"), tr("有人傳邀請給你"), () => joinDialog(), { "aria-haspopup": "dialog" })),
+      own && h("section", { class: "card stack" }, h("div", { class: "cardhead", style: { margin: 0 } }, h("h2", {}, wait ? tr("正在找這台電腦上的 AI…") : found.length ? tr("在這台電腦上找到") : tr("這台電腦上還沒有找到 AI 程式")), !wait && button(tr("重新偵測"), (e) => redetect(e.currentTarget), { class: "tiny", icon: "refresh", size: 14 })),
         main.filter((p) => p.installed !== false).map((p) => h("div", { class: "stack tight" }, h("label", { class: "row" }, h("input", { type: "checkbox", checked: !off.has(p.id) && p.login !== false && p.installed, disabled: !p.installed || p.login === false, onchange: (e) => { if (e.target.checked) off.delete(p.id); else off.add(p.id); draw(); } }),
           h("b", {}, p.label), provState(p), h("small", {}, [p.company, p.version && tr("版本 {0}", p.version)].filter(Boolean).join("・"))), p.login === false && [h("small", {}, tr("在終端機執行這行來登入，完成後按「重新偵測」：")), command(loginCommand(p))])),
-        h("div", { class: "row" }, button(on.length ? tr("用這 {0} 個 agent 開始", on.length) : tr("請先勾選"), (e) => create(e.currentTarget, on), { class: "primary", disabled: !on.length }), button(tr("自己設定"), () => go("#/team")))),
-      h("section", { class: "card stack" }, h("div", {}, h("h2", {}, tr("想先看看怎麼運作？")), h("p", { class: "muted" }, tr("三個示範 agent 會照劇本合作一次。不連網，也不花任何額度。"))), h("div", {}, button(tr("用示範 agent 試試看"), (e) => demo(e.currentTarget)))),
-      h("section", { class: "card stack" }, h("div", {}, h("h2", {}, tr("有人邀請你嗎？")), h("p", { class: "muted" }, tr("把他傳給你的那段話貼上，就能加入他的團隊。"))), h("div", {}, button(tr("加入別人的團隊"), () => joinDialog()))),
-      h("p", { class: "muted" }, tr("也能加入 Gemini、DeepSeek、Grok、OpenRouter 的 API，或 Ollama、LM Studio 的本機模型："), h("a", { href: "#/team" }, tr("自己設定"))),
-      languageRow());
+        !wait && !found.length && main.filter((p) => p.install).map((p) => h("div", { class: "row" }, h("b", {}, p.label), h("small", { class: "grow" }, p.company), h("a", { class: "btn tiny", style: { "text-decoration": "none" }, href: p.install, target: "_blank", rel: "noopener noreferrer" }, tr("安裝說明")))),
+        h("div", { class: "row" }, found.length > 0 && button(on.length ? tr("用這 {0} 個 agent 開始", on.length) : tr("請先勾選"), (e) => create(e.currentTarget, on), { class: "primary", disabled: !on.length }), button(tr("自己設定"), () => go("#/team"), { title: tr("也能加入 Gemini、DeepSeek、Grok、OpenRouter 的 API，或 Ollama、LM Studio 的本機模型") }))),
+      h("section", { class: "card row" }, h("div", { class: "grow", style: { "flex-basis": "240px" } }, h("b", {}, tr("想先看看怎麼運作？")), h("p", { class: "muted" }, tr("三個示範 agent 會照劇本合作一次。不連網，也不花任何額度。"))), button(tr("用示範 agent 試試看"), (e) => demo(e.currentTarget))),
+      ask, languageRow());
   };
   async function create(btn, ps) {
     const ok = await act(btn, async () => {

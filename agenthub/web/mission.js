@@ -19,7 +19,7 @@ import { LANG, tr } from "./words.js";
 
 const TASK = { todo: [tr("待開始"), ""], doing: [tr("進行中"), ""], blocked: [tr("卡住"), "bad"], review: [tr("待驗收"), "warn"], done: [tr("完成"), "good"], cancelled: [tr("取消"), ""] };
 const STATUS = { queued: [tr("排隊中"), "clock"], delivered: [tr("已送達"), "check"], read: [tr("處理中"), "clock"], done: [tr("已處理"), "check"], failed: [tr("沒有完成"), "alert"], stopped: [tr("已停止"), "stop"], held: [tr("暫停，等待繼續"), "pause"] };
-const TABS = (split) => [["members", tr("agent"), "team"], ["tasks", tr("分工"), "list"], ["files", tr("檔案"), "folder"], S.me.host && split && ["branches", tr("分支"), "branch"], S.me.host && ["web", tr("瀏覽器"), "globe"], S.me.host && ["term", tr("終端機"), "term"]].filter(Boolean);
+const TABS = (split) => [["members", tr("agent"), "team"], ["tasks", tr("分工"), "list"], ["files", tr("檔案"), "folder"], S.me.host && split && ["branches", tr("分支"), "branch"], S.me.host && ["web", tr("預覽網頁"), "globe"], S.me.host && ["term", tr("終端機"), "term"]].filter(Boolean);
 export const face = (name, size = "s") => h("span", { class: "face " + size, "aria-hidden": "true" }, [...(name || "?")][0].toUpperCase());
 
 /** who：只看這個 agent 的對話，直接和他說話。 */
@@ -143,7 +143,7 @@ export function missionView(id, who = "") {
       { label: tr("規則與選項"), icon: "gear", onclick: options },
       { label: tr("用到多少就停…"), icon: "gauge", onclick: allocate },
       S.me.host && null,
-      S.me.host && { label: tr("打開任務資料夾"), icon: "folder", onclick: () => act(null, () => api("POST", "missions/" + id + "/reveal")) },
+      S.me.host && { label: tr("打開任務資料夾"), note: m.dir, icon: "folder", onclick: () => act(null, () => api("POST", "missions/" + id + "/reveal")) },
       S.me.host && m.project_dir && { label: tr("打開專案資料夾"), note: m.project_dir, icon: "folder", onclick: () => act(null, () => api("POST", "missions/" + id + "/reveal", { project: true })) },
       ok && { label: S.me.host ? tr("邀請組員、誰可以參加…") : tr("誰可以參加…"), icon: "people", onclick: withWhom },
       ok && null,

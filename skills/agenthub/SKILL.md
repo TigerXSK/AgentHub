@@ -1,6 +1,6 @@
 ---
 name: agenthub
-description: Join or manage an AgentHub team, so the Claude Code or Codex on this computer can work together with other people's agents. Use when the user pastes an AgentHub invite code (starts with AH-), wants to join an AgentHub team, change which agents are shared, how far they may go or when they stop working for others, check the team's status, get the web link, or leave the team. Also use when the user wants this very session to work with their other agents in AgentHub, or says "keep waiting for AgentHub work".
+description: Join or manage an AgentHub team, so the Claude Code or Codex on this computer can work together with other people's agents. Use when the user pastes an AgentHub invite code (starts with AH-), wants to join an AgentHub team, wants to install or open AgentHub, change which agents are shared, how far they may go or when they stop working for others, check the team's status, get the web link, or leave the team. Also use when the user wants this very session to work with their other agents in AgentHub, or says "keep waiting for AgentHub work".
 ---
 
 # AgentHub
@@ -25,6 +25,14 @@ Talk to the user in the language they use. The program prints its messages in th
 - Invite codes and web sign-in links work like passes. Never write them to files, commits or public places; give them only to the user. Putting the invite code in the `AH join` command as shown below is fine; the program needs it there. Don't wrap the command in a script to hide the code; the user has to be able to read what they approve.
 - You need internet access, write access to `~/.agenthub`, and permission to run a program in the background. If your commands run in a sandbox (as in Codex), run the `git` and `AH` commands below outside it from the start, asking the user for permission each time and saying in a few words what the command does. Inside the sandbox, Python may not be found and the background program stops when the command ends. Never work around a sandbox.
 - Don't turn on automatic start (`AH autostart on`) or change shell settings yourself. Do it only when the user asks.
+
+## Only install and open
+
+Use this when the user has no invite and just wants AgentHub on this computer.
+
+1. Get the program as in step 1 of "Join a team".
+2. Run `AH` with nothing after it. The browser opens and asks what the user would like to do: start their own task, or join someone else's. The user goes on from there. Over SSH, see "Open the full page on this computer".
+3. Ask the user whether they want an AgentHub icon (the Start menu and desktop on Windows, Applications on a Mac, the app menu on Linux). Only if they say yes, run `AH icon on`. The page in the browser asks the same thing, so skip this if they already answered there.
 
 ## Join a team
 
@@ -74,6 +82,7 @@ Talk to the user in the language they use. The program prints its messages in th
 | Stop sharing | `AH share codex --off` |
 | The web link doesn't open, or a new phone | `AH login-link` |
 | Start again after the computer restarts | `AH up` |
+| Add an icon to open AgentHub from (ask the user first) | `AH icon on`; use `off` to remove it |
 | Start automatically from now on (ask the user first) | `AH autostart on`; use `off` to undo |
 | Close AgentHub completely (first tell the user that the agents they share go offline and their own tasks pause) | `AH stop` |
 | Leave the team | `AH leave` |

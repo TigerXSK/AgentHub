@@ -409,6 +409,10 @@ tbody tr:last-child td { border-bottom: 0; }
 .provlist > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 0; border-bottom: 1px solid var(--line2); }
 .provlist small { display: block; }
 .agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); gap: 12px; }
+.ways { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; } .way { display: grid; justify-items: center; gap: 6px; padding: 26px 18px; text-align: center; color: var(--ink); cursor: pointer; } .way b { font-size: 17px; } .way small { color: var(--muted); } .way .ico { color: var(--accent); margin-bottom: 4px; } .way:hover, .way[aria-expanded=true] { border-color: var(--accent); }
+.askicon { align-items: center; flex-wrap: wrap; } .askicon[hidden], .where[hidden] { display: none; }
+.where { display: flex; align-items: center; gap: 4px; margin-top: -6px; font-size: 13px; color: var(--muted); min-width: 0; } .where .clip { direction: rtl; text-align: left; } .where .bare { padding: 4px; flex: none; }
+.pill b { font-weight: 600; color: var(--ink); }
 .agentcard { display: grid; gap: 11px; grid-template-columns: minmax(0, 1fr); align-content: space-between; }
 .agentcard dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; margin: 0; font-size: 14px; }
 .agentcard dt { color: var(--muted); } .agentcard dd { margin: 0; overflow-wrap: anywhere; }

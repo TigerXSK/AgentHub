@@ -28,13 +28,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import REPO, __version__, autostart, branches, carry, cli, closing, i18n, link, mcp, pricing, upkeep, usage_file, vendors
+from . import REPO, __version__, autostart, branches, carry, cli, closing, frames, i18n, link, mcp, pricing, shortcut, upkeep, usage_file, vendors
 from .db import now
 from .docs import disk_read, disk_write
 from . import files as filelib
 from .files import FileError, sha256, trouble
 from .hub import DEFAULT_RULES, DEFAULTS, HubError
-from .paths import WINDOWS, default_workspace, reveal, safe_filename
+from .paths import WINDOWS, default_workspace, desktop, reveal, safe_filename
 from .people import Denied, Gone, NeedName, Waiting
 from .teams import BROKEN
 from .usage import ssh_aliases
@@ -134,7 +134,8 @@ class App:
                 "providers": self.hub.lendable()[1], "settings": s, "limits": self.hub.limits(), "has_archived": bool(self.db.val("SELECT 1 FROM missions WHERE archived=1")), "quota": self.hub.quotas(),
                 "accounts": self.hub.account_list(), "vendors": vendors.NOW["as_of"], "host_status": self.usage.remote_status, "windows": WINDOWS,
                 "me": {"id": "", "name": pl.my_name(), "host": True}, "people": pl.listing(), "waiting": pl.waiting(), "team_on": bool(pl.server), "public_on": bool(pl.server and pl.conf()["public"]),
-                "teams": self.hub.teams.listing(), "stale": built() != self.built, "restarts": True}
+                "teams": self.hub.teams.listing(), "stale": built() != self.built, "restarts": True,
+                "ask_icon": not self.db.get_setting("icon_asked", False) and desktop() and not shortcut.on()}
 
     def live(self, method, rest, body):
         """使用者自己開的對話：報到、等工作、交回、請人幫忙。由指令呼叫。"""
@@ -219,7 +220,7 @@ class App:
                 self.db.set_setting(k, v or "")
                 i18n.saved(self.db)
                 self.hub.name_demos()
-            elif k == "welcomed":
+            elif k in ("welcomed", "icon_asked"):
                 self.db.set_setting(k, bool(v))
             elif k == "workspace":
                 p = Path(str(v)).expanduser()
@@ -318,6 +319,16 @@ class App:
             raise HubError(tr("這個資料夾在 %s 的電腦上") % self.hub.people.name(x["owner"]))
         return Path(self.hub.workdir(m, x)).resolve()
 
+    def spot(self, mid, at):
+        """終端機開在哪裡：project 專案資料夾、task 任務資料夾，其他是某個 agent 的。回傳 (資料夾, 分頁名稱)。"""
+        m = self.hub.mission(mid)
+        if at == "task":
+            return m["dir"], tr("任務資料夾")
+        if m["project_dir"] and (at == "project" or not m["split"]):
+            return m["project_dir"], Path(m["project_dir"]).name or m["project_dir"]
+        d = self.root(mid, at)
+        return d, self.hub.member(mid, at or m["leader_id"])["name"]
+
     def tree(self, mid, q, shared=False):
         x = self.hub.member(mid, q.get("who"))
         if x and x["owner"]:
@@ -389,8 +400,8 @@ class App:
             if mid and body.get("talk"):
                 run, cwd, env, title = self.hub.talk(mid, str(body.get("who") or ""))
                 return t.open(cwd, body.get("cols") or 80, body.get("rows") or 24, mid, run=run, env=env, title=title).info()
-            cwd = str(self.root(mid, body.get("who"))) if mid else str(Path.home())
-            return t.open(cwd, body.get("cols") or 80, body.get("rows") or 24, mid).info()
+            cwd, title = self.spot(mid, str(body.get("who") or "")) if mid else (Path.home(), "")
+            return t.open(str(cwd), body.get("cols") or 80, body.get("rows") or 24, mid, title=title).info()
         if method == "POST" and len(rest) == 1:
             if "input" in body:
                 t.get(rest[0]).write(str(body["input"]))
@@ -448,6 +459,8 @@ class App:
             return branches.info(os.path.expanduser(q.get("path") or "."))
         if key == ("GET", "ports", 1):
             return self.ports()
+        if key == ("GET", "embed", 1):
+            return frames.look(q.get("url") or "", self.hub.base_url)
         if parts and parts[0] == "terminals":
             return self.terminal(method, parts[1:], body)
         if key == ("POST", "missions", 3):
@@ -597,6 +610,14 @@ class App:
                 return upkeep.apply() if body.get("apply") else upkeep.check()
             except upkeep.UpdateError as e:
                 raise HubError(str(e))
+        if key[1:] == ("icon", 1) and method in ("GET", "POST"):
+            try:
+                if method == "POST":
+                    shortcut.turn(bool(body.get("on")))
+                    self.db.set_setting("icon_asked", True)
+                return {"on": shortcut.on(), "can": desktop(), "where": shortcut.WHERE}
+            except OSError as e:
+                raise HubError(tr("放不了圖示：%s") % e)
         if key[1:] == ("autostart", 1) and method in ("GET", "POST"):
             try:
                 return {"on": autostart.turn(bool(body.get("on"))) if method == "POST" else autostart.enabled(), "when": autostart.WHEN}

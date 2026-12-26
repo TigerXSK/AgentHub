@@ -18,21 +18,23 @@ Build a team from AI agents made by different companies. You choose the leader; 
 | macOS | Double-click `start.command`, or run `./start.sh` in a terminal |
 | Linux | Run `./start.sh` |
 
+The first time, AgentHub asks whether to add an icon: in the Start menu and on the desktop on Windows, in Applications on a Mac, in the app menu on Linux. After that you open it from the icon instead of looking for the start file. If AgentHub is already running, the icon only opens the page; it never starts a second copy. You can add or remove the icon in Settings, and removing AgentHub removes it too.
+
 Your browser opens and signs in by itself, and the starter window closes (on a Mac you may have to close it yourself). From then on AgentHub runs in the background:
 
-- **Closing the browser tab doesn't stop it.** Agents keep working. To come back, open the start file again.
+- **Closing the browser tab doesn't stop it.** Agents keep working. To come back, use the icon or the start file again.
 - To stop it, click your name at the bottom left and choose "Quit AgentHub". Agents that are working stop too.
 - To update, press "Check for updates" at the bottom of Settings: it lists what changed, and nothing is replaced until you press "Update and restart". On the command line, run the start file with `update` (`update --check` only looks). AgentHub contacts GitHub only when you ask it to.
 - To remove AgentHub, run the start file with `uninstall`. It lists what it would delete and does nothing until you add `--yes`. Settings, conversations and usage records are deleted only with `--data`. Task folders always stay.
-- After restarting the computer, open the start file again. To avoid that, turn on automatic start in Settings (off by default).
+- After restarting the computer, open AgentHub again. To avoid that, turn on automatic start in Settings (off by default).
 
 The first time:
 
-1. AgentHub lists the Claude Code and Codex it found on this computer. Press "Start with these N agents". If you'd rather look around first, press "Try it with demo agents"; they follow a script and cost nothing.
+1. AgentHub asks what you would like to do. Press "Start your own task": it lists the Claude Code and Codex it found on this computer. Then press "Start with these N agents". If you'd rather look around first, press "Try it with demo agents"; they follow a script and cost nothing.
 2. Write what you want done, or click an example, and press Enter. Next to the message box you can change who takes part, who leads, which model to use and how much to spend.
 3. The first time you open a task, a short tour shows what each area is for. To see it again, click your name at the bottom left and choose "How this page works".
 
-If someone invited you, skip all of this and press "Join someone's team" on the same page.
+If someone invited you, skip all of this and press "Join someone's task" on the same page.
 
 ### Finding your way around
 
@@ -42,9 +44,9 @@ Tasks are on the left, the conversation is in the middle, and a panel you can hi
 |---|---|
 | Agents | Who is working, how much each has used and how long its conversation is. Change models, pause, compact conversations, adjust budgets |
 | Plan | The pieces the leader split the work into, who has each one, and how far it is |
-| Files | Previews of Markdown, code, tables, images and PDFs, with download |
-| Browser | Previews of pages the agents made, or sites running on this computer |
-| Terminal | Run commands in the task folder. They keep running when you close the panel |
+| Files | Where the folder is on this computer, and previews of Markdown, code, tables, images and PDFs, with download |
+| Web preview | Pages the agents made, or sites running on this computer. Some sites, such as YouTube, don't allow themselves to be shown inside another page; you are then offered to open them in your browser |
+| Terminal | Run commands. You choose whether it opens in the project folder, the task folder or an agent's folder. Commands keep running when you close the panel |
 
 | Shortcut | Action |
 |---|---|
@@ -259,7 +261,7 @@ Set for each agent:
 
 Claude Code and Codex can both start subagents, temporary helpers of their own. They use more of your plan and what they do isn't listed step by step, so this is off by default. You can turn it on in the agent's settings.
 
-By default every agent has its own folder. To have everyone work in one folder, press "Separate folders" when you start a task and choose "Choose a project folder…".
+By default every agent has its own folder, all in one place (`AgentHub` in your home folder at first). When you start a task, press "Work in which folder?". "Choose a project folder…" has everyone work in your project; "Change the default location…" is where new tasks go from then on. The folder can't be changed after a task has started.
 
 If that folder is a git project, you also choose how agents change it:
 

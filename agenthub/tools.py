@@ -12,7 +12,7 @@ def _t(name, desc, props=None, required=(), leader=False):
 
 
 TOOLS = [
-    _t("team_status", "查看團隊成員、狀態、任務進度、各人用量與剩餘額度"),
+    _t("team_status", "查看團隊 agent、狀態、任務進度、各人用量與剩餘額度"),
     _t("send_message", "傳訊息給隊友。只在需要對方知道或行動時才傳。對方處理完，若 expect_reply 為 true，他的回答會自動送回給你",
        {"to": dict(_S, description="隊友名稱，或 all"), "text": _S, "files": _FILES,
         "expect_reply": {"type": "boolean", "description": "需要對方回答時設 true，然後結束這一回合等候"}}, ["to", "text"]),

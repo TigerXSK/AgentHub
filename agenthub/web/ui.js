@@ -81,7 +81,7 @@ async function call(to, method, body) {
       method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new Error("連不到 AgentHub。程式可能已經關閉，請重新啟動。");
+    throw new Error(method === "GET" ? "現在連不上，請稍後再試一次。" : "現在連不上，剛才的動作沒有完成。連上後請再按一次。");
   }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
@@ -176,10 +176,10 @@ export function avatar(a, size) {
     // 中文名字取最後一個字：小林、小陳用姓名的第一個字會分不出來
     /^[\u3400-\u9fff]{2,}$/.test(name) ? [...name].at(-1) : [...name][0].toUpperCase());
 }
-/** 每家公司的品牌色。同一家有好幾位成員時，第二位起用深淺變化，才分得出誰是誰。 */
+/** 每家公司的品牌色。同一家有好幾個 agent 時，第二位起用深淺變化，才分得出誰是誰。 */
 const BRANDS = { claude: "claude", codex: "openai", "api-openai": "openai", antigravity: "google", "api-gemini": "gemini", "api-deepseek": "deepseek", "api-xai": "xai", "api-openrouter": "openrouter" };
 export const brand = (provider) => (BRANDS[provider] ? "var(--b-" + BRANDS[provider] + ")" : "");
-export const shades = {};      // 成員代號 -> 同一家裡的第幾位，由 app.js 更新
+export const shades = {};      // agent 代號 -> 同一家裡的第幾位，由 app.js 更新
 export function agentColor(a) {
   const b = brand(a?.provider), n = (shades[a?.agent_id || a?.id] || 0) % 4;
   return !b ? color(a?.color) : n ? "color-mix(in srgb, " + b + " " + ["", "58%, var(--ink)", "58%, var(--panel)", "78%, var(--ink)"][n] + ")" : b;

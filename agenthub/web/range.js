@@ -19,7 +19,7 @@ export function rangeDialog(a, p, now, save) {
     let level = Math.min(2, reach(now.on ? now.perm : now.allow || "edit"), reach(a.permission)), cap = now.on || now.allow ? now.cap : 5;
     const own = reach(a.permission), max = p?.api ? 1 : 2, boxes = h("div", { class: "checks" });
     const draw = () => fill(boxes, CAN.map(([k, label, hint], i) => h("label", {}, h("input", { type: "checkbox", checked: i <= level, disabled: i === 0 || i > max, data: { k }, onchange: (e) => { level = e.target.checked ? i : i - 1; draw(); boxes.querySelector('[data-k="' + k + '"]').focus(); } }),
-      h("span", {}, label, h("small", {}, i > max ? "這種成員不會執行指令。" : hint + (i > own ? "他自己現在的權限不到這裡，勾了會一起放寬。" : ""))))));
+      h("span", {}, label, h("small", {}, i > max ? "這種 agent 不會執行指令。" : hint + (i > own ? "他自己現在的權限不到這裡，勾了會一起放寬。" : ""))))));
     draw();
     return h("form", { class: "stack", onsubmit: async (e) => { e.preventDefault(); if (await act(e.submitter, async () => {
       if (level > own) await localApi("PATCH", "agents/" + a.id, { permission: RANK[level] });

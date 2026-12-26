@@ -5,7 +5,7 @@ import { h, num, button, dialog, field, icon, toast } from "./ui.js";
 export const fullness = (x) => (x.ctx && x.ctx_max ? Math.min(100, Math.round(x.ctx / x.ctx_max * 100)) : null);
 export const longness = (x) => (fullness(x) !== null ? "已用 " + fullness(x) + "%" : num(x.ctx) + " token");
 
-export const CONTEXT = ["「對話長度」是這位成員目前記得的內容有多少。每次回應，AI 都會把整段對話重讀一次，所以越長就越慢、越花額度，也越容易漏掉細節。",
+export const CONTEXT = ["「對話長度」是這個 agent 目前記得的內容有多少。每次回應，AI 都會把整段對話重讀一次，所以越長就越慢、越花額度，也越容易漏掉細節。",
   "變長了可以「壓縮對話」：他會把前面的內容整理成摘要再繼續。用到七成，或超過 200K token 時，這裡會提醒你。"];
 const WHEN = [
   ["最好的時機", "剛做完一個段落，而且下一步還跟前面有關。這時重點已經清楚，摘要不容易漏。"],
@@ -33,7 +33,7 @@ export function commandHelp(list) {
   return dialog("指令", (close) => [
     h("p", { class: "muted" }, "在輸入框打「/」就會列出來。指令只會給 AgentHub，不會當成訊息送給 AI。"),
     h("table", { class: "cmdtable" }, h("tbody", {}, list.map((c) => h("tr", {}, h("td", {}, h("code", {}, "/" + c.name)), h("td", {}, c.label, c.arg && h("small", { style: { display: "block" } }, c.arg)))))),
-    h("p", { class: "muted" }, "不寫「@成員」時，會用在輸入框左下角選的那一位；「@全部」就是每個人。例如：", h("code", {}, "/compact @" + (list.who || "小陳") + " 保留檔案路徑")),
+    h("p", { class: "muted" }, "不寫「@agent」時，會用在輸入框左下角選的那個 agent；「@全部」就是每個人。例如：", h("code", {}, "/compact @" + (list.who || "小陳") + " 保留檔案路徑")),
     h("h3", {}, "什麼時候該壓縮對話？"), whenList(),
     h("h3", {}, "各家能不能壓縮"), h("dl", { class: "when" }, WHO.map(([a, b]) => [h("dt", {}, a), h("dd", {}, b)])),
     h("footer", {}, button("知道了", () => close(), { class: "primary" })),
@@ -78,7 +78,7 @@ export function commandMenu(area, commands, run) {
     } };
 }
 
-/** 「@成員 其他內容」→ [成員清單, 其他內容]。找不到人就提示並回傳 null。 */
+/** 「@agent 其他內容」→ [agent 清單, 其他內容]。找不到人就提示並回傳 null。 */
 export function whom(arg, members, fallback) {
   if (!/^[@＠]/.test(arg)) return [fallback, arg];
   const rest = arg.slice(1), all = /^(全部|所有人|all)(?=\s|$)/i.exec(rest);

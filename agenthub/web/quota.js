@@ -1,4 +1,4 @@
-// 訂閱額度：誰的、哪個帳號、用了多少、什麼時候重置。側欄、用量頁和夥伴頁都用這一份。
+// 訂閱額度：誰的、哪個帳號、用了多少、什麼時候重置。側欄、用量頁和組員頁都用這一份。
 import { h, act, ago, api, brand, icon, meter, until, withHelp } from "./ui.js";
 import { S, ownerName, sourceName, winName } from "./app.js";
 import { accountName, accountsOf } from "./accounts.js";
@@ -7,7 +7,7 @@ import { accountName, accountsOf } from "./accounts.js";
 const mine = () => S.quota || S.providers.filter((p) => p.multi && p.installed).flatMap((p) => [{ source: p.id, account: "", login: p.login }, ...accountsOf(p.id).map((a) => ({ source: p.id, account: a.id, login: a.login }))]);
 const over = (l) => Boolean(l.resets && l.resets < Date.now() / 1000);
 
-/** 一個帳號一組。everyone：連夥伴的一起列（每組寫明是誰的）；否則只列這台電腦的。 */
+/** 一個帳號一組。everyone：連組員的一起列（每組寫明是誰的）；否則只列這台電腦的。 */
 export function quotaGroups(limits, everyone = !S.me.host) {
   const out = S.me.host && !everyone ? mine().map((q) => ({ ...q, list: [] })) : [];
   for (const l of limits) {
@@ -42,7 +42,7 @@ export function quotaBox() {
   const groups = quotaGroups(S.limits);
   if (!groups.length) return null;
   return h("div", { class: "quota" },
-    h("div", { class: "head" }, withHelp(h("b", {}, S.me.host ? "我的訂閱額度" : "大家的訂閱額度"), QUOTA), h("div", { class: "row fresh" }, h("small", { class: "grow" }, S.me.host ? newest() ? ago(newest()) + "更新" : "這台電腦登入的帳號" : "團隊成員提供的帳號"),
+    h("div", { class: "head" }, withHelp(h("b", {}, S.me.host ? "我的訂閱額度" : "大家的訂閱額度"), QUOTA), h("div", { class: "row fresh" }, h("small", { class: "grow" }, S.me.host ? newest() ? ago(newest()) + "更新" : "這台電腦登入的帳號" : "組員提供的帳號"),
       S.me.host && h("button", { type: "button", class: "bare", "aria-label": "重新讀取訂閱額度", title: "重新讀取（不花 token）", onclick: (e) => act(e.currentTarget, readNow) }, icon("refresh", 14)))),
     h("a", { href: S.me.host ? "#/usage" : "#/people", "aria-label": "看訂閱額度與用量" }, groups.map((g) => h("span", { class: "acct" },
       h("span", { class: "row who", title: g.who || null }, h("i", { class: "key", style: { "--c": brand(g.source) } }), h("b", { title: g.name }, g.name), g.who && h("small", { class: "clip", title: g.who }, g.who)),
@@ -52,7 +52,7 @@ export function quotaBox() {
 }
 
 export const quotaTitle = (el) => withHelp(el, QUOTA);
-/** 用量頁和夥伴頁的大卡片，一個帳號一張。 */
+/** 用量頁和組員頁的大卡片，一個帳號一張。 */
 export function quotaCards(groups) {
   return h("div", { class: "gauges" }, groups.map((g) => {
     const top = Math.max(0, ...g.list.filter((l) => !l.expired).map((l) => l.used)), lv = top >= S.settings.limit_stop ? ["bad", "已到停止線"] : top >= S.settings.limit_warn ? ["warn", "偏高"] : null;

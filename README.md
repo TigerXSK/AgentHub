@@ -42,7 +42,7 @@ mkdir -p ~/.agents/skills && ln -s ~/.agenthub/app/skills/agenthub ~/.agents/ski
 git clone --depth 1 https://github.com/TigerXSK/AgentHub-plugin ~/.agenthub/app
 ```
 
-Windows 點兩下 `start.bat`，Mac 用 `start.command`，Linux 用 `./start.sh`。只需要 Python 3.8 以上。瀏覽器會自動打開，到「夥伴」就能邀請別人。程式在背景執行，不用留著視窗。
+Windows 點兩下 `start.bat`，Mac 用 `start.command`，Linux 用 `./start.sh`。只需要 Python 3.8 以上。瀏覽器會自動打開，按「用這 N 個 agent 開始」就能用；到「組員」按「邀請組員」就能找人加入。程式在背景執行，不用留著視窗。
 
 完整說明在 [MANUAL.md](MANUAL.md)。
 

@@ -8,6 +8,7 @@ import { peopleView, joinDialog } from "./people.js";
 import { settingsView } from "./settings.js";
 import { mustRestart, restart, shutdown } from "./power.js";
 import { quotaBox, readNow, stale } from "./quota.js";
+import { endTour, tour } from "./home.js";
 
 export const S = { agents: [], missions: [], providers: [], settings: {}, limits: [], accounts: [], host_status: {}, people: [], teams: [], me: { id: "", name: "", host: true } };
 export const agentOf = (id) => S.agents.find((a) => a.id === id);
@@ -18,7 +19,7 @@ export const active = () => S.agents.filter((a) => !a.archived && (!a.owner || a
 export const shared = () => S.people.length > 1;
 /** agent 是誰的：「我」或名字。 */
 export const ownerName = (owner) => ((owner || "") === S.me.id ? "我" : personOf(owner || "")?.name || "已離開的人");
-/** 可以選哪些模型：夥伴的 agent 以他電腦上的清單為準。x 是 agent 或任務成員。 */
+/** 可以選哪些模型：組員的 agent 以他電腦上的清單為準。x 可以是 agent，也可以是任務裡的一筆。 */
 export function modelsOf(x) {
   const p = providerOf(x.provider), a = agentOf(x.agent_id || x.id);
   return a?.owner && a.remote?.models?.length ? { ...p, models: a.remote.models, efforts: a.remote.efforts || p?.efforts } : p;
@@ -45,11 +46,11 @@ export async function refresh() {
 }
 
 // ---- 路由 ----
-const NAV = () => [S.me.host && ["#/usage", "用量", "gauge", "每個 agent、每家公司用了多少"], S.me.host && ["#/team", "成員", "chip", "成員是 AI：Claude、Codex 等 agent"], ["#/people", "夥伴", "people", "夥伴是人：和你一起工作的人"]].filter(Boolean);
+const NAV = () => [S.me.host && ["#/usage", "用量", "gauge", "每個 agent、每家公司用了多少"], S.me.host && ["#/team", "我的 agent", "chip", "你電腦上的 AI：Claude、Codex 等"], ["#/people", "組員", "people", "和你一起工作的人，以及他們提供的 agent"]].filter(Boolean);
 
 function route() {
   const [, page, id] = (location.hash || "#/").split("/");
-  view?.close?.();
+  view?.close?.(); endTour();
   closeSide(); closeMenus();
   if (S.me.host && !active().length && !S.settings.welcomed && !["team", "usage", "settings", "people"].includes(page)) view = welcomeView();
   else if (page === "m" && id) view = missionView(id);
@@ -73,8 +74,8 @@ export function title(t) {
 // ---- 側欄 ----
 function stateIcon(m) {
   if (m.asks) return h("span", { class: "badge", title: "有 " + m.asks + " 件事等你決定" }, m.asks);
-  if (m.running) return h("span", { class: "pulse", title: m.running + " 位工作中" });
-  if (m.errors) return h("span", { class: "bad", title: "有成員停下來了" }, icon("alert", 15));
+  if (m.running) return h("span", { class: "pulse", title: m.running + " 個 agent 工作中" });
+  if (m.errors) return h("span", { class: "bad", title: "有 agent 停下來了" }, icon("alert", 15));
   if (m.status === "paused") return h("span", { class: "muted", title: "已暫停" }, icon("pause", 14));
   return null;
 }
@@ -188,9 +189,10 @@ export const themePicker = () => segments([{ value: "", label: "跟著系統" },
 function account(btn) {
   const local = SPACE || S.me.host, cur = localStorage.theme || "";
   menu(btn, [
-    local && { label: "我的 AgentHub", note: "這台電腦上的任務與成員", icon: "chat", checked: !SPACE, onclick: () => { if (SPACE) location.href = "/"; } },
+    local && { label: "我的 AgentHub", note: "這台電腦上的任務與 agent", icon: "chat", checked: !SPACE, onclick: () => { if (SPACE) location.href = "/"; } },
     ...(local ? S.teams : []).map((t) => ({ label: t.team + " 的團隊", note: t.out ? "已經不在這個團隊" : t.online ? "我是「" + t.me + "」" : "連線中斷，正在重試", icon: "people", checked: SPACE === t.id, disabled: t.out, onclick: () => { if (SPACE !== t.id) location.href = "/t/" + t.id + "/"; } })),
     local && { label: "加入別人的團隊…", icon: "plus", onclick: () => joinDialog() }, local && null,
+    view?.tour && { label: "這一頁怎麼用", icon: "info", onclick: () => setTimeout(() => tour(view.tour())) }, view?.tour && null,
     { label: "跟著系統", icon: "gear", checked: !cur, onclick: () => setTheme("") }, { label: "淺色", icon: "sun", checked: cur === "light", onclick: () => setTheme("light") }, { label: "深色", icon: "moon", checked: cur === "dark", onclick: () => setTheme("dark") },
     null,
     S.me.host ? { label: "設定", icon: "gear", onclick: () => go("#/settings") } : SPACE ? { label: "設定", note: "回到我的 AgentHub", icon: "gear", onclick: () => { location.href = "/#/settings"; } }
@@ -273,6 +275,7 @@ async function reloadMissions() {
   announce(before, S.missions);
   drawSide();
   title(view?.title);
+  view?.missions?.();
 }
 
 /** 使用者不在這個分頁時，需要決定或全部做完就跳桌面通知（設定頁可開）。 */
@@ -281,7 +284,7 @@ function announce(before, after) {
   for (const m of after) {
     const b = before.find((x) => x.id === m.id);
     if (!b) continue;
-    const text = m.asks > b.asks ? "有事情等你決定" : b.running && !m.running && !m.asks ? (m.errors ? "停下來了，有成員需要處理" : "這一輪做完了") : "";
+    const text = m.asks > b.asks ? "有事情等你決定" : b.running && !m.running && !m.asks ? (m.errors ? "停下來了，有 agent 需要處理" : "這一輪做完了") : "";
     if (!text) continue;
     const n = new Notification(m.title, { body: text, tag: m.id, icon: "/icon.svg" });
     n.onclick = () => { window.focus(); go("#/m/" + m.id); n.close(); };
@@ -297,8 +300,8 @@ function listen() {
     if (S.leaving) return es.close();
     if (live) {
       live = false;
-      document.body.append(h("div", { class: "offline toast bad", role: "alert" },
-        icon("alert"), S.me.host ? "和 AgentHub 的連線中斷，正在重試。程式關掉了的話，再打開一次就會連回來。" : "和「" + S.team_name + "」的團隊連線中斷，正在重試。"));
+      document.getElementById("toasts").append(h("div", { class: "offline toast bad", role: "alert" },
+        icon("alert"), S.me.host ? "和 AgentHub 的連線中斷，正在重試。程式關掉了的話，再打開一次就會連回來。" : "和「" + S.team_name + "」的團隊連線中斷，正在重試。他的電腦可能關機或斷網了；回來之後這裡會自動恢復。"));
     }
     if (es.readyState === 2) { es.close(); setTimeout(listen, 4000); }      // 伺服器回了錯誤時，瀏覽器不會自己重連
   };
@@ -320,7 +323,7 @@ function needLogin() {
   fill(main, h("div", { class: "page narrow" }, h("div", { class: "card stack" }, h("h1", {}, "請用專屬連結開啟"),
     h("p", {}, "為了不讓其他程式或網站操作你的 agent，這裡需要登入。再打開一次 AgentHub（Windows 點兩下 start.bat，Mac 點兩下 start.command），它會自動開啟專屬連結，不會影響正在進行的工作。"))));
 }
-/** 夥伴直接用瀏覽器進來。點邀請連結的人只要填名字；沒有連結就輸入通行碼，第一次再填名字。 */
+/** 組員直接用瀏覽器進來。點邀請連結的人只要填名字；沒有連結就輸入通行碼，第一次再填名字。 */
 async function passcode() {
   let team = "", bad = "";
   if (ticket) {
@@ -343,7 +346,7 @@ async function passcode() {
     } catch (x) { err.textContent = x.message; } finally { btn.disabled = false; }
   } }, h("img", { src: "/icon.svg", alt: "", width: 44, height: 44 }), h("h1", {}, ticket ? team + " 邀請你加入團隊" : "加入團隊"), h("p", { class: "muted" }, ticket ? "填個名字就能進去，不用安裝，也不用註冊。" : "輸入開團隊的人給你的通行碼，就能看到任務、傳訊息和檔案。"),
   h("label", { class: "field", hidden: !!ticket }, h("b", {}, "通行碼"), code), who, err, h("button", { class: "btn primary big" }, ticket ? "加入" : "進入"),
-  h("small", {}, "進去之後可以看進度、開任務、下指令，用團隊提供的 agent。想讓自己電腦上的 agent 也一起工作，到「夥伴」頁照步驟做就可以。"));
+  h("small", {}, "進去就能看到團隊正在做的任務。想讓自己電腦上的 Claude Code 或 Codex 也一起工作，之後隨時可以加。"));
   fill(main, h("div", { class: "center" }, form));
   (ticket ? name : code).focus();
 }

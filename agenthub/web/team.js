@@ -1,7 +1,8 @@
-// 成員：加入、編輯、測試成員；偵測這台電腦上有哪些 AI 可用；第一次使用的引導。
+// agent：加入、編輯、測試 agent；偵測這台電腦上有哪些 AI 可用；第一次使用的引導。
 import { h, fill, api, act, icon, avatar, effortName, modelName, button, dialog, confirmBox, menu, field, modelPicker, toggle, empty, toast, command, withHelp } from "./ui.js";
 import { S, active, providerOf, refresh, go } from "./app.js";
 import { ready } from "./create.js";
+import { joinDialog } from "./people.js";
 import { accountDialog, accountName, accountOf, accountPicker, accountRows, loginCommand, loginOf } from "./accounts.js";
 
 const PERM_CODEX = {
@@ -15,7 +16,7 @@ const PERM = {
   auto: ["可以改檔案，也能執行指令", "由 Claude Code 或 Codex 自己的自動審核把關，有風險的動作會被擋下。"],
   full: ["完全放行", "能執行任何指令、改任何檔案，不會再問你。只在弄壞了也能重來的環境使用。"],
 };
-const PRODUCTS = { claude: ["Claude", "claude-opus-5-6"], codex: ["Codex", ""], antigravity: ["Antigravity", ""], demo: ["示範", "demo"], custom: ["自訂", ""] };
+export const PRODUCTS = { claude: ["Claude", "claude-opus-5-6"], codex: ["Codex", ""], antigravity: ["Antigravity", ""], demo: ["示範", "demo"], custom: ["自訂", ""] };
 const ROLES = [["寫程式", "負責實作與修改程式，完成後自己先跑過測試。"], ["檢查", "負責檢查別人的成果：找錯誤、漏洞與沒考慮到的情況，並說明怎麼重現。"], ["寫文件", "負責把結果整理成清楚易讀的文件。"], ["查資料", "負責查資料並附上來源，不確定的地方要標明。"]];
 
 function provState(p) {
@@ -28,9 +29,9 @@ function provState(p) {
 
 const redetect = (btn) => act(btn, async () => { await api("POST", "providers/detect", {}); await refresh(); }, "偵測完成");
 
-/** 新增或編輯成員。 */
+/** 新增或編輯 agent。 */
 export function agentDialog(cur, preset) {
-  return dialog(cur ? "編輯 " + cur.name : "加入成員", (close) => {
+  return dialog(cur ? "編輯 " + cur.name : "加入 agent", (close) => {
     const c = { name: cur?.name || "", provider: cur?.provider || preset || "", model: cur?.model || "", effort: cur?.effort || "", role: cur?.role || "", permission: cur?.permission || "edit", config: { ...(cur?.config || {}) }, api_key: "" };
     let named = !!cur;
     const form = h("form"), result = h("div");
@@ -72,7 +73,7 @@ export function agentDialog(cur, preset) {
           p.installed === false && p.install && h("div", { class: "note" }, icon("info"), h("div", {}, "這台電腦上找不到。", h("a", { href: p.install, target: "_blank", rel: "noopener noreferrer" }, "看安裝說明"))),
           field("名稱", h("input", { value: c.name, maxlength: 30, required: true, oninput: (e) => { c.name = e.target.value; named = true; } }), "agent 之間會用這個名稱互相稱呼。"),
           p.id === "api-compatible" && field("API 網址", h("input", { value: c.config.base_url || "", placeholder: "https://example.com/v1", oninput: (e) => { c.config.base_url = e.target.value; } })),
-          key && field("API key", h("input", { type: "password", autocomplete: "off", placeholder: p.has_key ? "已儲存，留空就不變" : "貼上 key", oninput: (e) => { c.api_key = e.target.value.trim(); } }), "只存在這台電腦的 AgentHub 資料夾，同一家公司的成員共用。"),
+          key && field("API key", h("input", { type: "password", autocomplete: "off", placeholder: p.has_key ? "已儲存，留空就不變" : "貼上 key", oninput: (e) => { c.api_key = e.target.value.trim(); } }), "只存在這台電腦的 AgentHub 資料夾，同一家公司的 agent 共用。"),
           key && h("div", {}, button("讀取可用模型", async (e) => {
             const list = await act(e.currentTarget, () => api("POST", "providers/models", { provider: p.id, api_key: c.api_key, config: c.config }));
             if (!list) return;
@@ -87,7 +88,7 @@ export function agentDialog(cur, preset) {
           ["demo", "custom"].includes(p.id) ? (p.id === "custom" ? h("p", { class: "note" }, icon("info"), "自訂指令能做什麼由它自己決定，AgentHub 無法限制。") : null)
             : h("fieldset", { style: { border: 0, padding: 0, margin: 0 } }, h("legend", { style: { "font-weight": 600, "font-size": "14px", "margin-bottom": "5px" } }, withHelp(h("span", {}, "權限"), "決定他能不能改檔案、執行指令。不確定時先選中間的，不夠用再放寬。")), h("div", { class: "radio" }, perms.map((k) => h("label", {}, h("input", { type: "radio", name: "perm", checked: (apiKind && c.permission !== "read" ? "edit" : c.permission) === k, onchange: () => { c.permission = k; } }), h("span", {}, PERM[k][0], h("small", {}, (p.id === "codex" && PERM_CODEX[k]) || PERM[k][1])))))),
           ["claude", "codex"].includes(p.id) && toggle("載入我自己的 MCP 與外掛設定", !!c.config.user_mcp, (v) => { c.config.user_mcp = v; }, "預設關閉。開啟後每回合會多用一些 token。"),
-          p.sandbox === "elevated" && !c.config.account && toggle("可以執行裝在我個人資料夾的程式，例如 Python", !!c.config.user_sandbox, (v) => { c.config.user_sandbox = v; }, "你的 Codex 用獨立帳號隔離，比較安全，但那個帳號執行不了裝在個人資料夾的程式。開啟後，這位成員改用 Codex 的一般沙箱，隔離較弱。"),
+          p.sandbox === "elevated" && !c.config.account && toggle("可以執行裝在我個人資料夾的程式，例如 Python", !!c.config.user_sandbox, (v) => { c.config.user_sandbox = v; }, "你的 Codex 用獨立帳號隔離，比較安全，但那個帳號執行不了裝在個人資料夾的程式。開啟後，這個 agent 改用 Codex 的一般沙箱，隔離較弱。"),
           result,
         ],
         h("footer", {}, button("取消", () => close()), button("儲存並測試", (e) => save(e.currentTarget, true), { disabled: !p }), h("button", { class: "btn primary", disabled: !p }, "儲存")));
@@ -113,8 +114,8 @@ export function teamView() {
   const draw = () => {
     const list = active().filter((a) => !a.owner), main = S.providers.filter((p) => ["claude", "codex", "antigravity"].includes(p.id)), more = S.providers.filter((p) => p.api);
     fill(page,
-      h("header", {}, h("div", {}, h("h1", {}, "成員"), h("p", {}, "成員是 AI。把不同公司的 AI 加進來，每次開任務時再決定誰參加、誰當 leader。要找人一起工作，請到「夥伴」頁。")), button("加入成員", () => agentDialog(), { class: "primary", icon: "plus" })),
-      h("section", {}, list.length ? h("div", { class: "agents" }, list.map(card)) : h("div", { class: "card" }, empty("還沒有成員", "從下面選一家開始。"))),
+      h("header", {}, h("div", {}, h("h1", {}, "我的 agent"), h("p", {}, "agent 就是幫你做事的 AI。把不同公司的 AI 加進來，每次開任務時再決定誰參加、誰當 leader。要找人一起工作，請到「組員」頁。")), button("加入 agent", () => agentDialog(), { class: "primary", icon: "plus" })),
+      h("section", {}, list.length ? h("div", { class: "agents" }, list.map(card)) : h("div", { class: "card" }, empty("還沒有 agent", "從下面選一家開始。"))),
       h("section", {}, h("div", { class: "cardhead", style: { "margin-bottom": "10px" } }, withHelp(h("h2", {}, "這台電腦上可用的 AI"), ["AgentHub 直接用你電腦上已經裝好、登入好的 Claude Code 和 Codex，不會看到你的密碼。", "剛安裝或剛登入，按「重新偵測」。同一家想用第二個帳號，按「加另一個帳號」，額度會分開算。"]), button("重新偵測", (e) => redetect(e.currentTarget), { class: "tiny", icon: "refresh", size: 14 })), h("div", { class: "providers" }, main.map(provCard))),
       h("section", {}, h("h2", {}, "用 API key 或本機模型"), h("div", { class: "card provlist" }, more.map(provRow))),
       h("section", {}, h("h2", {}, "其他"), h("div", { class: "card provlist" }, S.providers.filter((p) => ["custom", "demo"].includes(p.id)).map(provRow))));
@@ -125,7 +126,7 @@ export function teamView() {
     return h("article", { class: "card agentcard" }, h("div", { class: "row", style: { "flex-wrap": "nowrap", "align-items": "flex-start" } }, avatar(a, "l"), h("div", { class: "grow" }, h("h3", { class: "clip" }, a.name), h("small", {}, (p?.label || a.provider) + "・" + (p?.company || ""))),
       h("button", { type: "button", class: "bare", "aria-label": a.name + " 的選項", "aria-haspopup": "menu", onclick: (e) => menu(e.currentTarget, [
         { label: "編輯", icon: "edit", onclick: () => agentDialog(a) },
-        { label: "複製一位", note: "同樣設定，另取名稱", icon: "copy", onclick: () => copy(a) }, null,
+        { label: "複製一個", note: "同樣設定，另取名稱", icon: "copy", onclick: () => copy(a) }, null,
         { label: "移除", icon: "trash", danger: true, onclick: async () => {
           if (await confirmBox("移除 " + a.name + "？", "他不會再出現在新任務裡。過去的對話、檔案與用量都會保留。", "移除", { danger: true })) act(null, async () => { await api("DELETE", "agents/" + a.id); await refresh(); draw(); }, "已移除");
         } }]) }, icon("dots"))),
@@ -140,7 +141,7 @@ export function teamView() {
     if (b) { await refresh(); draw(); agentDialog(b); }
   }
 
-  const dropKey = (p) => p.has_key && button("刪除 key", async () => { if (await confirmBox("刪除 " + p.label + " 的 API key？", "用這家公司的成員會無法工作，直到你再填一次。", "刪除", { danger: true })) act(null, async () => { await api("DELETE", "secrets/" + p.id); await refresh(); draw(); }, "已刪除"); }, { class: "tiny" });
+  const dropKey = (p) => p.has_key && button("刪除 key", async () => { if (await confirmBox("刪除 " + p.label + " 的 API key？", "用這家公司的 agent 會無法工作，直到你再填一次。", "刪除", { danger: true })) act(null, async () => { await api("DELETE", "secrets/" + p.id); await refresh(); draw(); }, "已刪除"); }, { class: "tiny" });
   const provRow = (p) => h("div", {}, h("div", { class: "grow" }, h("b", {}, p.label), h("small", {}, { custom: "任何能讀提示、印出答案的指令", demo: "照劇本演出，免費" }[p.id] || (p.company === p.label ? "一個 key 使用多家模型" : p.company))),
     provState(p), dropKey(p), button("加入", () => agentDialog(null, p.id), { class: "tiny", icon: "plus", size: 14, aria: "加入 " + p.label }));
 
@@ -149,11 +150,11 @@ export function teamView() {
     return h("div", { class: "card prov" }, h("div", { class: "stack tight" }, h("div", { class: "row", style: { "justify-content": "space-between" } }, h("b", {}, p.label), provState(p)),
       h("small", { style: { "overflow-wrap": "anywhere" } }, [p.company !== p.label && p.company, p.version && "版本 " + p.version, p.detail && !off && p.login !== false && p.detail].filter(Boolean).join("・")),
       p.id === "antigravity" && h("small", {}, "依官方文件實作，還沒有在真實帳號上測過。"), cmd && [h("small", {}, "在終端機執行："), command(cmd)], accountRows(p, draw)),
-    h("div", { class: "row" }, off && p.install ? h("a", { class: "btn tiny", style: { "text-decoration": "none" }, href: p.install, target: "_blank", rel: "noopener noreferrer" }, "安裝說明") : button("加入成員", () => agentDialog(null, p.id), { class: "tiny", icon: "plus", size: 14, aria: "加入 " + p.label + " 成員" }),
+    h("div", { class: "row" }, off && p.install ? h("a", { class: "btn tiny", style: { "text-decoration": "none" }, href: p.install, target: "_blank", rel: "noopener noreferrer" }, "安裝說明") : button("加入 agent", () => agentDialog(null, p.id), { class: "tiny", icon: "plus", size: 14, aria: "加入 " + p.label + " agent" }),
       p.multi && p.installed && button("加另一個帳號", async () => { await accountDialog(p.id); draw(); }, { class: "tiny", aria: "加另一個 " + p.label + " 帳號" })));
   }
   draw();
-  return { el: page, title: "成員", on: (e) => { if (e.t === "boot") draw(); } };
+  return { el: page, title: "我的 agent", on: (e) => { if (e.t === "boot") draw(); } };
 }
 
 export function welcomeView() {
@@ -161,13 +162,14 @@ export function welcomeView() {
   const draw = () => {
     const main = S.providers.filter((p) => ["claude", "codex", "antigravity"].includes(p.id)), wait = main.some((p) => p.installed === null);
     const found = main.filter((p) => p.installed), on = found.filter((p) => !off.has(p.id) && !(p.login === false));
-    fill(page, h("header", {}, h("div", {}, h("h1", {}, "讓不同公司的 AI 一起工作"), h("p", {}, "你選一位當 leader，他會把工作分給其他 agent、收回成果再向你回報。用量全部算在同一張表裡，也能設上限。"))),
+    fill(page, h("header", {}, h("div", {}, h("h1", {}, "讓不同公司的 AI 一起工作"), h("p", {}, "你選一個當 leader，他會把工作分給其他 agent、收回成果再向你回報。用量全部算在同一張表裡，也能設上限。"))),
       h("section", { class: "card stack" }, h("div", { class: "cardhead", style: { margin: 0 } }, h("h2", {}, wait ? "正在找這台電腦上的 AI…" : found.length ? "在這台電腦上找到" : "這台電腦上還沒有找到 AI 程式"), !wait && button("重新偵測", (e) => redetect(e.currentTarget), { class: "tiny", icon: "refresh", size: 14 })),
         main.filter((p) => p.installed !== false).map((p) => h("div", { class: "stack tight" }, h("label", { class: "row" }, h("input", { type: "checkbox", checked: !off.has(p.id) && p.login !== false && p.installed, disabled: !p.installed || p.login === false, onchange: (e) => { if (e.target.checked) off.delete(p.id); else off.add(p.id); draw(); } }),
           h("b", {}, p.label), provState(p), h("small", {}, [p.company, p.version && "版本 " + p.version].filter(Boolean).join("・"))), p.login === false && [h("small", {}, "在終端機執行這行來登入，完成後按「重新偵測」："), command(loginCommand(p))])),
-        h("div", { class: "row" }, button(on.length ? "用這 " + on.length + " 位建立團隊" : "建立團隊", (e) => create(e.currentTarget, on), { class: "primary", disabled: !on.length }), button("自己設定", () => go("#/team")))),
-      h("section", { class: "card stack" }, h("div", {}, h("h2", {}, "想先看看怎麼運作？"), h("p", { class: "muted" }, "三位示範成員會照劇本合作一次。不連網，也不花任何額度。")), h("div", {}, button("用示範成員試試看", (e) => demo(e.currentTarget)))),
-      h("p", { class: "muted" }, "也能加入 Gemini、DeepSeek、Grok、OpenRouter 的 API，或 Ollama、LM Studio 的本機模型：", h("a", { href: "#/team" }, "前往成員頁")));
+        h("div", { class: "row" }, button(on.length ? "用這 " + on.length + " 個 agent 開始" : "請先勾選", (e) => create(e.currentTarget, on), { class: "primary", disabled: !on.length }), button("自己設定", () => go("#/team")))),
+      h("section", { class: "card stack" }, h("div", {}, h("h2", {}, "想先看看怎麼運作？"), h("p", { class: "muted" }, "三個示範 agent 會照劇本合作一次。不連網，也不花任何額度。")), h("div", {}, button("用示範 agent 試試看", (e) => demo(e.currentTarget)))),
+      h("section", { class: "card stack" }, h("div", {}, h("h2", {}, "有人邀請你嗎？"), h("p", { class: "muted" }, "把他傳給你的那段話貼上，就能加入他的團隊。")), h("div", {}, button("加入別人的團隊", () => joinDialog()))),
+      h("p", { class: "muted" }, "也能加入 Gemini、DeepSeek、Grok、OpenRouter 的 API，或 Ollama、LM Studio 的本機模型：", h("a", { href: "#/team" }, "自己設定")));
   };
   async function create(btn, ps) {
     const ok = await act(btn, async () => {
@@ -180,7 +182,7 @@ export function welcomeView() {
     const ok = await act(btn, async () => {
       for (const n of ["小林", "小陳", "小安"]) await api("POST", "agents", { name: n, provider: "demo", model: "demo" });
       await api("POST", "settings", { welcomed: true }); await refresh();
-      sessionStorage.newDraft ||= "整理一份週報：一位負責整理重點，另一位負責檢查。"; return true;
+      sessionStorage.newDraft ||= "整理一份週報：一個 agent 整理重點，另一個負責檢查。"; return true;
     });
     if (ok) go("#/new");
   }

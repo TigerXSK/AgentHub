@@ -128,7 +128,7 @@ class Codex(Adapter):
             a += ["-c", "model_reasoning_effort=" + t.effort]
         if not t.agent["config"].get("user_mcp"):
             a.append("--ignore-user-config")   # 不載入桌面版的外掛與 MCP；登入不受影響
-        if WINDOWS:       # 預設沿用使用者自己的沙箱設定；只有他在成員設定裡明確選了才換。
+        if WINDOWS:       # 預設沿用使用者自己的沙箱設定；只有他在 agent 設定裡明確選了才換。
             # 獨立帳號隔離（elevated）綁在原本的設定資料夾，在額外帳號裡重新設定會弄壞它，所以那邊固定用一般沙箱
             plain = t.home or t.agent["config"].get("user_sandbox")
             a += ["-c", "windows.sandbox=" + ("unelevated" if plain else self.windows_sandbox())]

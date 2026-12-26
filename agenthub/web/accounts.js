@@ -31,7 +31,7 @@ function twin(a) {
   return accountsOf(a.provider).find((x) => x.id !== a.id && who(x.id, x.detail) === me)?.name || "";
 }
 
-/** 成員設定裡的帳號選單；選「加入另一個帳號」會開對話框，完成後直接選起來。 */
+/** agent 設定裡的帳號選單；選「加入另一個帳號」會開對話框，完成後直接選起來。 */
 export function accountPicker(p, value, onchange) {
   const list = accountsOf(p.id), note = (login) => (login === false ? "（需要登入）" : "");
   return field("帳號", select([{ value: "", label: "原本的帳號" + note(p.login) }, ...list.map((a) => ({ value: a.id, label: a.name + note(a.login) })), { value: "+", label: "加入另一個帳號…" }], value || "", async (v) => {
@@ -93,7 +93,7 @@ export function accountDialog(provider, cur) {
   }, { sticky: true }).then((v) => { open = false; clearTimeout(timer); return v; });
 }
 
-/** 成員頁卡片裡的帳號清單。 */
+/** agent 頁卡片裡的帳號清單。 */
 export function accountRows(p, redraw) {
   const list = accountsOf(p.id);
   if (!p.multi || !p.installed) return null;

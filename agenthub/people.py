@@ -1,6 +1,6 @@
 """一起工作的人（開團隊的這一邊）。
 
-每位夥伴在自己的電腦上執行 AgentHub，用邀請碼連進來，並決定要提供哪些 agent、一天最多給團隊用多少。
+每位組員在自己的電腦上執行 AgentHub，用邀請碼連進來，並決定要提供哪些 agent、一天最多給團隊用多少。
 輪到他的 agent 工作時，這裡把提示交給他的電腦執行，再收回進度、用量、檔案與結果；
 帳號、登入與檔案都留在他自己的電腦上，這裡拿不到。
 """
@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import secrets
+import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta
@@ -21,12 +22,12 @@ from .db import new_id, now
 from .public import Public
 
 log = logging.getLogger("agenthub")
-POLL = 20                # 夥伴每次問「有沒有工作」最多等幾秒
+POLL = 20                # 組員每次問「有沒有工作」最多等幾秒
 OFFLINE = 40             # 這麼久沒有消息就算離線
 GIVE_UP = 600            # 做到一半斷線，等這麼久還沒回來就當作沒做完
 TELL_AFTER = 45          # 離線超過這麼久才通知 leader，短暫斷線不打擾
-EVENTS = {"session", "read", "live", "activity", "usage", "limits", "context", "compacted"}      # 夥伴能回報的進度種類
-CWD, HOME = "{{agenthub:cwd}}", "{{agenthub:dir}}"                       # 提示裡的資料夾，由夥伴的電腦換成實際位置
+EVENTS = {"session", "read", "live", "activity", "usage", "limits", "context", "compacted"}      # 組員能回報的進度種類
+CWD, HOME = "{{agenthub:cwd}}", "{{agenthub:dir}}"                       # 提示裡的資料夾，由組員的電腦換成實際位置
 
 
 def clean(v, n):
@@ -62,7 +63,7 @@ def new_range(permission, old, allow):
 
 
 class Gone(Exception):
-    """這一回合在這裡已經結束了，夥伴的電腦應該停手。"""
+    """這一回合在這裡已經結束了，組員的電腦應該停手。"""
 
 
 class Denied(RuntimeError):
@@ -74,7 +75,7 @@ class NeedName(Exception):
 
 
 class Job:
-    """交給夥伴電腦執行的一回合。"""
+    """交給組員電腦執行的一回合。"""
 
     def __init__(self, c, payload):
         self.c, self.turn, self.payload, self.pid = c, c.turn_id, payload, c.agent["owner"]
@@ -87,7 +88,7 @@ class Job:
 
 
 class State:
-    """一位夥伴目前的連線。只存在記憶體裡。"""
+    """一位組員目前的連線。只存在記憶體裡。"""
 
     def __init__(self):
         self.seen, self.boot, self.offered = 0.0, "", False
@@ -100,8 +101,8 @@ class People:
         self.hub, self.db = hub, hub.db
         self.cond = threading.Condition()
         self.states, self.jobs = {}, {}
-        self.looking = {}        # 夥伴 -> 目前開著幾個畫面
-        self.away = {}           # (任務, 成員) -> [開始等的時間, 通知過了沒]
+        self.looking = {}        # 組員 -> 目前開著幾個畫面
+        self.away = {}           # (任務, agent) -> [開始等的時間, 通知過了沒]
         self.told = set()        # 目前顯示為上線的人，用來偵測上線與離線
         self.server, self.error, self.serve, self.closer = None, "", None, None
         self.public = Public(lambda: hub.notify("people"))
@@ -135,9 +136,12 @@ class People:
             c["public"] = bool(d["public"])
         again = c.pop("restart", False)
         self.db.set_setting("people", c)
-        if "on" in d or again:
+        if not c["on"]:
+            self.error = ""
+        if again or bool(self.server) != c["on"]:       # 本來就開著的不重開，組員才不會斷線
             self.stop()
             if c["on"]:
+                self.closed(5)
                 self.start()
                 if self.error:
                     raise link.LinkError(self.error)
@@ -149,7 +153,7 @@ class People:
         self.hub.notify("people")
 
     def start(self):
-        """開始接受夥伴連線。serve 由 server.py 提供。"""
+        """開始接受組員連線。serve 由 server.py 提供。"""
         c = self.conf()
         if not c["on"] or self.server or not self.serve:
             return
@@ -205,12 +209,12 @@ class People:
             raise link.LinkError("請填你的名字，讓大家知道你是誰")
         others = [p["name"] for p in self.people() if p["id"] != pid] + ([self.my_name()] if pid else [])
         if name.lower() in [x.lower() for x in others]:
-            raise link.LinkError("團隊裡已經有人叫「%s」，請換一個名字" % name)
+            raise link.LinkError("團隊裡已經有人叫「%s」，請換一個名字。%s" % (name, "如果那就是你，請開團隊的人給你一個登入連結，就能用原本的身分進來。" if pid else ""))
         return name
 
     def invite(self, uses=1, days=7, readonly=False):
         if not self.server:
-            raise link.LinkError("請先開放夥伴加入")
+            raise link.LinkError("請先開放組員加入")
         return self._ticket(max(1, min(50, int(uses))), max(1, min(30, int(days))), readonly=readonly)
 
     def again(self, pid, days=7):
@@ -219,7 +223,7 @@ class People:
         if not p or p["removed"]:
             raise link.LinkError("找不到這個人")
         if not self.server:
-            raise link.LinkError("請先開放夥伴加入")
+            raise link.LinkError("請先開放組員加入")
         self.db.run("DELETE FROM invites WHERE person=? AND (left<1 OR expires<?)", pid, now())
         if self.db.val("SELECT count(*) FROM invites WHERE person=?", pid) >= 10:       # 只留最近的幾個
             self.db.run("DELETE FROM invites WHERE id=(SELECT id FROM invites WHERE person=? ORDER BY created LIMIT 1)", pid)
@@ -291,7 +295,7 @@ class People:
         return self.db.one("SELECT * FROM people WHERE token=? AND removed=0", hashed(token)) if token else None
 
     def remove(self, pid):
-        """移除夥伴：通行證立刻失效，正在做的工作停下來；過去的紀錄都留著。"""
+        """移除組員：通行證立刻失效，正在做的工作停下來；過去的紀錄都留著。"""
         p = self.person(pid)
         if not p or p["removed"]:
             raise link.LinkError("找不到這個人")
@@ -317,11 +321,16 @@ class People:
         return bool(s and s.offered and now() - s.seen < OFFLINE)
 
     def look(self, pid, n):
-        """夥伴打開（+1）或關掉（-1）了一個畫面。"""
+        """組員打開（+1）或關掉（-1）了一個畫面。"""
         with self.cond:
             left = self.looking[pid] = max(0, self.looking.get(pid, 0) + n)
         if n < 0:
-            self.db.update("people", {"id": pid}, seen=now())
+            try:
+                self.db.update("people", {"id": pid}, seen=now())
+            except sqlite3.ProgrammingError:      # 整個程式正在關閉，資料庫已經先關了
+                if not self.hub.closing:
+                    raise
+                return
         if left == (n > 0):
             self.hub.notify("people")
 
@@ -351,13 +360,13 @@ class People:
             self.hub.wake.set()
 
     def outdated(self, pid):
-        """夥伴的 AgentHub 太舊，還不會壓縮對話；可以就回傳空字串。"""
+        """組員的 AgentHub 太舊，還不會壓縮對話；可以就回傳空字串。"""
         r = self.db.one("SELECT info FROM people WHERE id=?", pid) if pid else None
         ver = [int(x) for x in re.findall(r"\d+", (json.loads(r["info"] or "{}").get("version") if r else "") or "0")][:2]
         return "%s 的 AgentHub 版本太舊，請他更新之後再試。" % self.name(pid) if r and ver < [1, 3] else ""
 
     def unavailable(self, mem):
-        """夥伴的 agent 現在不能開工的原因；可以就回傳空字串。"""
+        """組員的 agent 現在不能開工的原因；可以就回傳空字串。"""
         if not mem["owner"]:
             return ""
         who, r = self.name(mem["owner"]), mem["remote"]
@@ -370,7 +379,7 @@ class People:
         return r.get("why") or ""
 
     def wait(self, mission, mem, why):
-        """等夥伴回來；等得有點久了才告訴大家一次。"""
+        """等組員回來；等得有點久了才告訴大家一次。"""
         w = self.away.setdefault((mission["id"], mem["agent_id"]), [now(), False])
         if not w[1] and (now() - w[0] > TELL_AFTER or mem["archived"]):
             w[1] = True
@@ -384,9 +393,9 @@ class People:
         if w and w[1]:
             self.hub._system(mission["id"], "「%s」可以工作了，接著做。" % mem["name"])
 
-    # ---- 夥伴提供的 agent ----
+    # ---- 組員提供的 agent ----
     def offer(self, person, d):
-        """更新一位夥伴提供的 agent。每一項都來自別台電腦，所以逐一檢查並限制長度。"""
+        """更新一位組員提供的 agent。每一項都來自別台電腦，所以逐一檢查並限制長度。"""
         pid, skipped, changed = person["id"], [], False
         with self.cond:
             s = self._touch(pid)
@@ -448,13 +457,13 @@ class People:
         return out
 
     def _limits(self, pid, w, account=None):
-        """夥伴回報的訂閱額度，記在他自己的帳號名下。"""
+        """組員回報的訂閱額度，記在他自己的帳號名下。"""
         acc = "r:%s:%s" % (pid, clean(w.get("account"), 40)) if account is None else account
         self.hub.usage.set_limits(clean(w.get("source"), 30), [{"name": clean(w.get("win"), 12), "used": min(1000.0, max(0.0, float(w["used"]))),
                                                               "resets": float(w["resets"]) if w.get("resets") else None}],
                                   min(now(), float(w.get("ts") or now())), account=acc)
 
-    # ---- 把一回合交給夥伴 ----
+    # ---- 把一回合交給組員 ----
     def run(self, c, prompt, mates, leader):
         """阻塞到做完為止；回傳 (結果, 改過的檔案)。"""
         m = c.member
@@ -495,7 +504,7 @@ class People:
                 self.cond.notify_all()
 
     def poll(self, person, d):
-        """夥伴的電腦來問有沒有事要做；沒有的話最多等 POLL 秒。"""
+        """組員的電腦來問有沒有事要做；沒有的話最多等 POLL 秒。"""
         pid, boot = person["id"], str(d.get("boot"))
         running, ending = {int(t) for t in d.get("running") or []}, {int(t) for t in d.get("ending") or []}
         with self.cond:
@@ -539,8 +548,12 @@ class People:
 
     def events(self, person, turn, d):
         """一批進度。seq 讓重送的批次不會重複計算。"""
-        j = self.job(person, turn)
-        c, demo = j.c, j.c.agent["provider"] == "demo"
+        try:
+            j = self.job(person, turn)
+        except Gone:             # 這裡當掉重開過：這一回合不算了，但他真的用掉的量還是要記
+            self.hub.late_usage(int(turn), person["id"], [kw for kind, kw in (d.get("events") or [])[:500] if kind == "usage" and kw.get("key")], self._used)
+            raise
+        c = j.c
         with j.lock:
             if int(d["seq"]) <= j.seq:
                 return {"ok": True}
@@ -549,14 +562,7 @@ class People:
                 if kind not in EVENTS:
                     continue
                 if kind == "usage":
-                    # 單價一律用這裡的牌價算，所有人才能放在一起比；代號加上人，才不會蓋到別人的紀錄
-                    ev = {k: max(0, int(kw.get(k) or 0)) for k in ("i", "cr", "w5", "w1", "o", "r")}
-                    ev.update(model=clean(kw.get("model"), 80), key="p:%s:%s" % (person["id"], clean(kw.get("key"), 120)) if kw.get("key") else None)
-                    if demo:
-                        ev["cost"] = max(0.0, float(kw.get("cost") or 0))
-                    elif c.agent["provider"] in ("api-ollama", "api-lmstudio"):
-                        ev["free"] = True
-                    kw = ev
+                    kw = self._used(c.agent, kw)
                 elif kind == "limits":
                     self._limits(person["id"], kw, c.account)
                     self.hub.notify("usage")
@@ -574,8 +580,19 @@ class People:
                 self.hub._emit(c, kind, kw)
         return {"ok": True}
 
+    @staticmethod
+    def _used(agent, kw):
+        """組員回報的一筆用量。單價一律用這裡的牌價算，所有人才能放在一起比；代號加上人，才不會蓋到別人的紀錄。"""
+        ev = {k: max(0, int(kw.get(k) or 0)) for k in ("i", "cr", "w5", "w1", "o", "r")}
+        ev.update(model=clean(kw.get("model"), 80), key="p:%s:%s" % (agent["owner"], clean(kw.get("key"), 120)) if kw.get("key") else None)
+        if agent["provider"] == "demo":
+            ev["cost"] = max(0.0, float(kw.get("cost") or 0))
+        elif agent["provider"] in ("api-ollama", "api-lmstudio"):
+            ev["free"] = True
+        return ev
+
     def tool(self, person, turn, d):
-        """夥伴的 agent 使用指揮台工具。同一個編號只執行一次，斷線重試也不會重複指派或傳訊。"""
+        """組員的 agent 使用指揮台工具。同一個編號只執行一次，斷線重試也不會重複指派或傳訊。"""
         j, key = self.job(person, turn), str(d["call"])
         with j.lock:
             if key not in j.calls:
@@ -596,7 +613,7 @@ class People:
 
     # ---- 檔案 ----
     def inbox(self, person, turn, name=None):
-        """夥伴的 agent 收到的檔案。先放在這裡的收件匣，他的電腦在開工前拿走還沒有的。"""
+        """組員的 agent 收到的檔案。先放在這裡的收件匣，他的電腦在開工前拿走還沒有的。"""
         box = Path(self.job(person, turn).c.member["dir"]) / "inbox"
         if name is None:
             return [{"name": p.name, "size": p.stat().st_size} for p in sorted(box.iterdir()) if p.is_file()] if box.is_dir() else []
@@ -606,7 +623,7 @@ class People:
         return p
 
     def fetch(self, turn, rel):
-        """向夥伴的電腦拿某一回合改過的檔案；拿過就留一份。"""
+        """向組員的電腦拿某一回合改過的檔案；拿過就留一份。"""
         t = self.db.one("SELECT t.*, a.owner, m.dir FROM turns t JOIN agents a ON a.id=t.agent_id JOIN missions m ON m.id=t.mission_id WHERE t.id=?", turn)
         keep = Path(t["dir"]) / ".files" / ("turn-%d" % turn) / hashlib.sha256(rel.encode()).hexdigest()[:20]
         if keep.is_file():
@@ -644,7 +661,7 @@ class People:
             WHERE u.agent_id=? AND u.ts>=? AND m.team=1""", aid, day_start())
 
     def day_cap(self, a):
-        """(主人設定的每日上限或 None, 今天用掉的)。a 可以是 agent 或成員。"""
+        """(主人設定的每日上限或 None, 今天用掉的)。a 可以是 agent，也可以是任務裡的一筆。"""
         aid = a.get("agent_id") or a["id"]
         if a["owner"]:
             r = a["remote"]
@@ -668,7 +685,7 @@ class People:
 
     # ---- 給介面的資料 ----
     def listing(self):
-        """所有人（主持人的代號是空字串），任何成員都看得到。"""
+        """所有人（主持人的代號是空字串），任何 agent 都看得到。"""
         out = [{"id": "", "name": self.my_name(), "host": True, "online": True, "seen": now()}]
         for p in self.people():
             i = json.loads(p["info"] or "{}")
@@ -678,7 +695,7 @@ class People:
         return out
 
     def limits(self):
-        """團隊裡用得到的訂閱額度：夥伴回報的，加上主持人提供的那幾個帳號。"""
+        """團隊裡用得到的訂閱額度：組員回報的，加上主持人提供的那幾個帳號。"""
         mine = {(self.hub.adapters[a["provider"]].usage_source or "", a["config"].get("account", "")) for a in self.hub.agents()
                 if not a["owner"] and (a.get("share") or {}).get("on")}
         gone = {"r:" + p["id"] for p in self.db.all("SELECT id FROM people WHERE removed=1")}
@@ -691,7 +708,7 @@ class People:
                 "addrs": [link.show_address(a) for a in self.addrs()] if self.server else [], "people": self.listing(), "limits": self.limits(),
                 "invites": self.db.all("SELECT id, created, expires, uses, left, readonly FROM invites WHERE person='' AND left>0 AND expires>? ORDER BY created", now())}
 
-    # ---- 夥伴能看、能做的事 ----
+    # ---- 組員能看、能做的事 ----
     def visible(self, mid):
         return bool(self.db.val("SELECT team FROM missions WHERE id=?", mid))
 
@@ -704,19 +721,19 @@ class People:
         """改預算、換 leader、封存等，只有開這個任務的人和主持人可以。"""
         m = self._mission(mid)
         if m["creator"] != person["id"]:
-            raise Denied("只有開這個任務的 %s 或主持人 %s 可以改這個設定" % (self.name(m["creator"]), self.my_name()))
+            raise Denied("只有開這個任務的 %s 或開團隊的 %s 可以改這個設定" % (self.name(m["creator"]), self.my_name()))
         return m
 
     def check_member(self, pid, mid, aid, d):
-        """成員設定的權限；主持人（pid 為空字串）與夥伴用同一套規則。"""
+        """agent 設定的權限；主持人（pid 為空字串）與組員用同一套規則。"""
         mem, m = self.hub.member(mid, aid), self.hub.mission(mid)
         if not mem:
-            raise link.LinkError("找不到這個成員")
+            raise link.LinkError("找不到這個 agent")
         own, boss = mem["owner"] == pid, pid in ("", m["creator"])
         if d.get("action") == "resume" and mem["reason"] == "limit" and mem["state"] == "blocked" and not own:
             raise Denied("這是 %s 的訂閱額度，只有他本人可以決定要不要繼續用" % self.name(mem["owner"]))
         if any(k in d for k in ("cap_usd", "model", "effort", "reset_session", "compact")) and not (own or boss):
-            raise Denied("只有 %s、開任務的人或主持人可以改" % self.name(mem["owner"]))
+            raise Denied("只有 %s、開任務的人或開團隊的人可以改" % self.name(mem["owner"]))
 
     def readonly_note(self):
         return "你目前是唯讀，可以看進度，不能下指令。需要的話，請 %s 幫你打開。" % self.my_name()
@@ -732,7 +749,7 @@ class People:
         return False
 
     def guest(self, app, person, method, parts, q, body):
-        """夥伴透過自己的 AgentHub 看到的畫面。只開放列在這裡的功能，其他一律拒絕。"""
+        """組員透過自己的 AgentHub 看到的畫面。只開放列在這裡的功能，其他一律拒絕。"""
         h, pid = self.hub, person["id"]
         key, sub = (method, parts[0] if parts else "", len(parts)), parts[2] if len(parts) > 2 else ""
         if person["readonly"] and method != "GET" and not self._own_only(pid, key, parts):
@@ -747,7 +764,7 @@ class People:
         if key == ("POST", "missions", 1):
             ok = {a["id"] for a in h.agents() if a["owner"] or (a.get("share") or {}).get("on")}
             if not set(body.get("members") or []) <= ok:
-                raise Denied("有成員目前沒有提供給團隊使用")
+                raise Denied("有 agent 目前沒有提供給團隊使用")
             keep = ("title", "members", "leader_id", "leader_model", "budget_usd", "rules", "max_auto_turns", "peer_chat", "batch_reports", "caps")
             ups = app.take_uploads(body.get("uploads"))
             m = h.create_mission({k: body[k] for k in keep if k in body}, person=pid)
@@ -758,7 +775,7 @@ class People:
             self._manage(person, parts[1])
             ok = {a["id"] for a in h.agents() if a["owner"] or (a.get("share") or {}).get("on")}
             if not set(body.get("add_members") or []) <= ok:
-                raise Denied("有成員目前沒有提供給團隊使用")
+                raise Denied("有 agent 目前沒有提供給團隊使用")
             body.pop("team", None)
             h.update_mission(parts[1], body)
             return {"ok": True}

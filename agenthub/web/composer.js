@@ -18,7 +18,8 @@ export function composer(opt) {
   /** 指令沒有成功時把打過的字放回去。 */
   const command = async (c, arg) => { const was = area.value; set(""); if (!(await opt.run(c, arg)) && !area.value) set(was); };
   const slash = opt.commands && commandMenu(area, opt.commands, command);
-  const grow = () => { area.style.height = "auto"; area.style.height = area.scrollHeight + 2 + "px"; };
+  /** 跟著內容變高。量的時候先撐住外框，上面的對話才不會每打一個字就被推動。 */
+  const grow = () => { el.style.minHeight = el.offsetHeight + "px"; area.style.height = "auto"; area.style.height = area.scrollHeight + 2 + "px"; el.style.minHeight = ""; };
   const draw = () => {
     const up = files.filter((u) => u.id);
     if (up.length) sessionStorage[fkey] = JSON.stringify(up); else delete sessionStorage[fkey];

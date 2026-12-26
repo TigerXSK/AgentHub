@@ -73,7 +73,7 @@ class Usage:
                 source, account, str(w.get("name") or w.get("min") or "?"), float(w["used"]), w.get("resets"), ts, plan)
 
     def bind_session(self, source, sid, mission_id, agent_id):
-        """把 CLI 的對話編號綁到指揮台成員，之後掃到的用量就會歸到他名下。"""
+        """把 CLI 的對話編號綁到指揮台 agent，之後掃到的用量就會歸到他名下。"""
         self.db.run("""INSERT INTO sessions(source,sid,mission_id,agent_id) VALUES(?,?,?,?)
             ON CONFLICT(source,sid) DO UPDATE SET mission_id=excluded.mission_id, agent_id=excluded.agent_id""",
                     source, sid, mission_id, agent_id)
@@ -227,7 +227,7 @@ class Usage:
         """days：1=今天、7、30、0=全部。所有區塊用同一個範圍，數字才對得起來。"""
         today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
         since = (today - timedelta(days=days - 1)).timestamp() if days else 0
-        # 示範成員的數字是假的，不混進總量；夥伴的用量是他們自己帳號的，另外列在「夥伴」頁
+        # 示範 agent 的數字是假的，不混進總量；組員的用量是他們自己帳號的，另外列在「組員」頁
         where, args = "u.ts>=? AND u.source<>'demo' AND u.host NOT LIKE 'person:%'", [since]
         if source:
             where += " AND u.source=?"

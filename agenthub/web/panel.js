@@ -59,7 +59,7 @@ export function viewer(file, { back, browse } = {}) {
   return { el, close: () => blob && URL.revokeObjectURL(blob) };
 }
 
-/** 檔案分頁：資料夾樹、傳送過的檔案、成員改過的檔案。ctx：{id, data, mem, browse} */
+/** 檔案分頁：資料夾樹、傳送過的檔案、agent 改過的檔案。ctx：{id, data, mem, browse} */
 export function filesPane(ctx) {
   const el = h("div", { class: "p-body" }), tree = h("div", { class: "tree", role: "tree", "aria-label": "資料夾" }), lists = h("div", { class: "stack tight" }), top = h("div", { class: "row", style: { "flex-wrap": "nowrap" } });
   let who = null, open = new Set(), cache = {}, view = null, sig = "", again = 0, scroll = 0;
@@ -87,7 +87,7 @@ export function filesPane(ctx) {
       if (d.more) out.push(h("small", { class: "void" }, "項目太多，只列出前 2000 個"));
     };
     walk("", 0);
-    fill(tree, out.length ? out : h("small", { class: "void" }, cache[""]?.error || "資料夾是空的，成員開始工作後檔案會出現在這裡。"));
+    fill(tree, out.length ? out : h("small", { class: "void" }, cache[""]?.error || "資料夾是空的，agent 開始工作後檔案會出現在這裡。"));
     if (focus) tree.querySelector('[data-p="' + CSS.escape(focus) + '"]')?.focus();
   }
   const moveKey = (e) => {
@@ -124,10 +124,10 @@ export function filesPane(ctx) {
       if (!seen.has(k)) { seen.add(k); made.push({ p, t }); }
     }
     const card = (ic, name, onclick, down, note) => h("div", { class: "filerow" }, h("button", { type: "button", title: name, onclick }, icon(ic, 16), h("span", {}, h("span", { class: "clip" }, name), h("small", { class: "clip" }, note))), down && h("a", { class: "bare", href: down, download: base(name), "aria-label": "下載 " + name, title: "下載" }, icon("down2")));
-    fill(lists, !mine.length && !d.files.length && !made.length && empty("還沒有檔案", "成員互傳或改過的檔案會列在這裡，你也可以直接把檔案拖進對話。"),
+    fill(lists, !mine.length && !d.files.length && !made.length && empty("還沒有檔案", "agent 互傳或改過的檔案會列在這裡，你也可以直接把檔案拖進對話。"),
       d.files.length ? h("h3", {}, "傳送過的檔案") : null,
       d.files.map((f) => card("file", f.name, () => show(sent(f)), url("files/" + f.id), ctx.mem(f.sender).name + " → " + f.recipients.map((x) => ctx.mem(x).name).join("、") + "・" + (f.version > 1 ? "第 " + f.version + " 版・" : "") + bytes(f.size) + "・" + when(f.ts))),
-      made.length ? h("h3", {}, "成員改過的檔案") : null,
+      made.length ? h("h3", {}, "agent 改過的檔案") : null,
       made.slice(0, 100).map(({ p, t }) => card("edit", p, () => show(changed(p, t)), null, ctx.mem(t.agent_id).name + "・" + when(t.ended))));
     if (!view) compose();
   }
@@ -136,7 +136,7 @@ export function filesPane(ctx) {
   return { el, draw, show, sent, changed, refresh: () => { if (who !== null && Date.now() - again > 1500) { again = Date.now(); reload(); } }, close: () => view?.close() };
 }
 
-/** 瀏覽器分頁：看成員做的網頁、這台電腦上跑起來的網站，或其他網址。 */
+/** 瀏覽器分頁：看 agent 做的網頁、這台電腦上跑起來的網站，或其他網址。 */
 export function webPane(ctx) {
   const el = h("div", { class: "p-body fill" }), body = h("div", { class: "v-body" });
   let cur = null, past = [];
@@ -155,7 +155,7 @@ export function webPane(ctx) {
   }
   function open(p) {
     cur = p; past.push(p); addr.value = p.name;
-    // 沒有 allow-top-navigation：裡面的網頁不能把整個 AgentHub 換掉。成員做的網頁再少給 allow-same-origin，碰不到登入。
+    // 沒有 allow-top-navigation：裡面的網頁不能把整個 AgentHub 換掉。agent 做的網頁再少給 allow-same-origin，碰不到登入。
     const f = h("iframe", { title: p.name, src: p.src, sandbox: "allow-scripts allow-forms allow-popups allow-modals allow-downloads" + (p.out ? " allow-same-origin" : ""), referrerpolicy: "no-referrer" });
     fill(body, f); backBtn.disabled = false;
   }
@@ -171,16 +171,16 @@ export function webPane(ctx) {
       if (/\.html?$/i.test(p) && x && !x.owner && !seen.has(t.agent_id + p)) { seen.add(t.agent_id + p); pages.push({ who: t.agent_id, path: p, name: x.name }); }
     }
     const ports = h("div", { class: "starts" }, h("small", {}, "正在找…")), here = h("div", { class: "stack" },
-      pages.length ? h("div", { class: "starts" }, h("h3", {}, "成員做的網頁"), pages.slice(0, 12).map((p) => h("button", { type: "button", onclick: () => file(p) }, icon("file"), h("span", { class: "grow clip", title: p.path }, p.path), h("small", {}, p.name)))) : null,
+      pages.length ? h("div", { class: "starts" }, h("h3", {}, "agent 做的網頁"), pages.slice(0, 12).map((p) => h("button", { type: "button", onclick: () => file(p) }, icon("file"), h("span", { class: "grow clip", title: p.path }, p.path), h("small", {}, p.name)))) : null,
       h("div", { class: "starts" }, h("h3", {}, "這台電腦上正在執行的網站"), ports),
       h("small", {}, "有些網站不允許嵌在別的畫面裡。看到空白時，按右上角的按鈕改在瀏覽器開啟。"));
     fill(body, here);
-    api("GET", "ports").then((ps) => fill(ports, ps.length ? ps.map((p) => h("button", { type: "button", onclick: () => go("http://localhost:" + p) }, icon("globe"), h("span", { class: "grow" }, "localhost:" + p))) : h("small", {}, "目前沒有。成員啟動網站之後，按重新載入就會列出來。"))).catch(() => fill(ports));
+    api("GET", "ports").then((ps) => fill(ports, ps.length ? ps.map((p) => h("button", { type: "button", onclick: () => go("http://localhost:" + p) }, icon("globe"), h("span", { class: "grow" }, "localhost:" + p))) : h("small", {}, "目前沒有。agent 啟動網站之後，按重新載入就會列出來。"))).catch(() => fill(ports));
   }
   return { el, draw: () => { if (!body.firstChild) home(); }, file, refresh: () => { if (!cur && !body.contains(document.activeElement)) home(); }, close: () => {} };
 }
 
-/** 終端機分頁：開在成員或專案的資料夾。離開畫面後仍會繼續執行，回來會接上。 */
+/** 終端機分頁：開在 agent 或專案的資料夾。離開畫面後仍會繼續執行，回來會接上。 */
 export function termPane(ctx) {
   const el = h("div", { class: "p-body fill" }), tabs = h("div", { class: "t-tabs", role: "tablist", "aria-label": "終端機" }), stage = h("div", { style: { flex: 1, "min-height": 0, display: "flex", "flex-direction": "column" } });
   const all = [];
@@ -222,7 +222,7 @@ export function termPane(ctx) {
       h("button", { type: "button", class: "bare", "aria-label": "關閉這個終端機", title: "關閉", onclick: () => shut(t) }, icon("x", 13)))),
     all.length ? h("button", { type: "button", class: "bare", "aria-label": "開新的終端機", title: "開新的終端機", "aria-haspopup": "menu", onclick: plus }, icon("plus", 16)) : null);
     tabs.hidden = !all.length;
-    if (!all.length) fill(stage, empty("終端機", "在任務資料夾裡執行指令，看成員寫好的程式跑起來的樣子。", h("button", { type: "button", class: "btn primary", onclick: plus }, icon("plus"), "開啟終端機")));
+    if (!all.length) fill(stage, empty("終端機", "在任務資料夾裡執行指令，看 agent 寫好的程式跑起來的樣子。", h("button", { type: "button", class: "btn primary", onclick: plus }, icon("plus"), "開啟終端機")));
   }
   return { el, draw, focus: () => cur?.term?.focus(), openFirst: () => ready?.then(() => { if (!all.length) stage.querySelector("button")?.click(); }), refresh: () => {}, close: () => { for (const t of all) t.term?.close(); } };
 }

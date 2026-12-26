@@ -112,7 +112,7 @@ class App:
                 "teams": self.hub.teams.listing(), "stale": built() != self.built, "restarts": True}
 
     def people(self, method, rest, q, body):
-        """夥伴頁：開放加入、邀請、自己提供的 agent、團隊用量。"""
+        """組員頁：開放加入、邀請、自己提供的 agent、團隊用量。"""
         pl, key = self.hub.people, (method, rest[0] if rest else "", len(rest))
         if key == ("GET", "", 0):
             return pl.view()
@@ -246,13 +246,13 @@ class App:
 
     # ---- 右側面板：檔案、瀏覽器、終端機 ----
     def root(self, mid, who):
-        """任務裡某位成員的工作資料夾；共用專案時大家都是同一個。"""
+        """任務裡某個 agent 的工作資料夾；共用專案時大家都是同一個。"""
         m = self.hub.mission(mid)
         if m["project_dir"]:
             return Path(m["project_dir"]).resolve()
         x = self.hub.member(mid, who or m["leader_id"])
         if not x:
-            raise HubError("找不到這個成員")
+            raise HubError("找不到這個 agent")
         if x["owner"]:
             raise HubError("這個資料夾在 %s 的電腦上" % self.hub.people.name(x["owner"]))
         return Path(x["dir"]).resolve()
@@ -400,7 +400,7 @@ class App:
         if key == ("PATCH", "agents", 2):
             cur = h.agent(parts[1])
             if not cur:
-                raise HubError("找不到這個成員")
+                raise HubError("找不到這個 agent")
             if body.get("api_key"):
                 h.set_secret(cur["provider"], str(body["api_key"]).strip())
                 h.detect(cur["provider"])
@@ -413,7 +413,7 @@ class App:
             return {"ok": True}
         if key == ("POST", "agents", 3) and sub == "test":
             if not h.agent(parts[1]):
-                raise HubError("找不到這個成員")
+                raise HubError("找不到這個 agent")
             return h.test_agent(parts[1])
         if parts and parts[0] == "accounts":
             return self.account(method, parts[1:], body)
@@ -551,9 +551,14 @@ class Handler(BaseHTTPRequestHandler):
         if n > most:
             raise HubError("內容太大")
         self._unread = 0
-        raw = self.rfile.read(n) if n else b"{}"
-        d = json.loads(raw.decode("utf-8") or "{}")
-        return d
+        return json.loads(self._all(n).decode("utf-8")) if n > 0 else {}
+
+    def _all(self, n):
+        """讀完整的內容。對方送到一半斷線時不能當成空的處理，否則會把沒做完的事記成做完。"""
+        raw = self.rfile.read(n)
+        if len(raw) < n:
+            raise ConnectionResetError("內容沒有送完")
+        return raw
 
     # ---- 進入點 ----
     def do_GET(self):
@@ -650,7 +655,7 @@ class Handler(BaseHTTPRequestHandler):
         if n > (500 * 1024 * 1024 if upload else MAX_JSON):
             raise HubError("內容太大")
         self._unread = 0
-        body = None if upload or not n else self.rfile.read(n)
+        body = None if upload or not n else self._all(n)
         try:
             c = t.connect(timeout=90)
         except BROKEN:
@@ -815,7 +820,7 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         if n > 32 * 1024 * 1024:
             return self._error(413, "內容太大")
-        req = json.loads(self.rfile.read(n).decode("utf-8"))
+        req = json.loads(self._all(n).decode("utf-8"))
         out = [r for r in (mcp.handle(self.app.hub, ctx, x) for x in (req if isinstance(req, list) else [req])) if r]
         if not out:
             self._head(202, "application/json", 0)
@@ -836,7 +841,7 @@ class Limited:
 
 
 class GuestHandler(Handler):
-    """給夥伴用的入口（加密連線）。只有加入、領工作，以及 people.guest 允許的功能。"""
+    """給組員用的入口（加密連線）。只有加入、領工作，以及 people.guest 允許的功能。"""
     timeout = 75
 
     def setup(self):
@@ -862,7 +867,7 @@ class GuestHandler(Handler):
             return self._json({"app": "agenthub", "guest": True})
         if not path.startswith("/api/"):
             return self._static(path)
-        # 夥伴的 AgentHub 帶通行證；直接用瀏覽器進來的人帶 cookie，這時要檢查請求真的來自這個網頁
+        # 組員的 AgentHub 帶通行證；直接用瀏覽器進來的人帶 cookie，這時要檢查請求真的來自這個網頁
         origin, token = self.headers.get("Origin"), self._cookie()
         ours = not origin or urlsplit(origin).netloc.lower() == self.headers.get("Host", "").lower()
         if path == "/api/login" and self.command == "POST" and ours:
@@ -917,7 +922,7 @@ class GuestHandler(Handler):
         return "Set-Cookie", "agenthub_team=%s; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=%d" % (token, age)
 
     def _link(self, who, path, q):
-        """夥伴的 AgentHub 用的介面：回報自己提供什麼、領工作、送回進度。"""
+        """組員的 AgentHub 用的介面：回報自己提供什麼、領工作、送回進度。"""
         pl, cmd = self.app.hub.people, self.command
         if cmd == "PUT" and path == "fetch":
             uid, _ = self._receive()
@@ -950,7 +955,7 @@ class Server(ThreadingHTTPServer):
 
 
 class TeamServer(Server):
-    """給夥伴連的加密入口。每條連線在自己的執行緒裡握手，慢的人不會卡住別人。"""
+    """給組員連的加密入口。每條連線在自己的執行緒裡握手，慢的人不會卡住別人。"""
     tls = None
     room = threading.BoundedSemaphore(400)       # 入口可能開在公開網路上：同時的連線有上限，不會拖垮整台電腦
 
@@ -980,7 +985,7 @@ def serve_team(app, bind, port):
 def serve(app, port):
     """從 port 開始找第一個能用的埠。"""
     handler = type("H", (Handler,), {"app": app})
-    for p in [p for p in range(port, port + 20) if p == port or p != link.PORT] + [0]:      # 夥伴入口的埠要留著
+    for p in [p for p in range(port, port + 20) if p == port or p != link.PORT] + [0]:      # 組員入口的埠要留著
         try:
             return Server(("127.0.0.1", p), handler)
         except OSError:

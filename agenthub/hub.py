@@ -111,7 +111,7 @@ class Hub:
         self.wake = threading.Event()
         self.closing = False
         self.quota, self.quota_ts, self.asking = {}, 0, threading.Lock()      # (供應商, 帳號) -> 上次問訂閱額度的結果
-        self.checked = 0             # 上次檢查夥伴連線與每日額度的時間
+        self.checked = 0             # 上次檢查組員連線與每日額度的時間
         self._recover()
 
     # ---- 啟動與關閉 ----
@@ -189,7 +189,7 @@ class Hub:
         return self.providers()
 
     def read_quota(self, only=None, keys=None):
-        """問每個登入的帳號用掉多少訂閱額度。不花額度，也不用等成員跑過。"""
+        """問每個登入的帳號用掉多少訂閱額度。不花額度，也不用等 agent 跑過。"""
         def one(pid, acc):
             ad, d = self.adapters[pid], self.detected[pid]
             try:
@@ -274,7 +274,7 @@ class Hub:
         """要不要讓團隊使用自己的這個 agent、一天最多用多少、可以做到哪裡。"""
         a = self.agent(aid)
         if not a or a["owner"]:
-            raise HubError("找不到這個成員")
+            raise HubError("找不到這個 agent")
         a["config"]["share"] = {"on": bool(on), "cap": _money(cap), "allow": new_range(a["permission"], a["share"], allow)}
         self.db.update("agents", {"id": aid}, config=json.dumps(a["config"], ensure_ascii=False))
         self.notify("agents")
@@ -290,7 +290,7 @@ class Hub:
         if name.lower() in ("user", "all", "log", "使用者", "指揮台"):
             raise HubError("這個名稱是保留字，請換一個")
         if self.db.one("SELECT 1 FROM agents WHERE lower(name)=lower(?) AND archived=0 AND id<>?", name, aid or ""):
-            raise HubError("已經有叫「%s」的成員" % name)
+            raise HubError("已經有叫「%s」的 agent" % name)
         provider = cur["provider"] if cur else d.get("provider")
         if provider not in self.adapters:
             raise HubError("不認得的供應商")
@@ -337,7 +337,7 @@ class Hub:
 
     def archive_agent(self, aid):
         if (self.agent(aid) or {}).get("owner"):
-            raise HubError("這是夥伴的 agent。要請他離開團隊，請到「夥伴」頁")
+            raise HubError("這是組員的 agent。要請他離開團隊，請到「組員」頁")
         if self.db.one("SELECT 1 FROM missions WHERE leader_id=? AND archived=0", aid):
             raise HubError("他還是某個任務的 leader，請先在那個任務換人")
         if any(k[1] == aid for k in self.running):
@@ -373,7 +373,7 @@ class Hub:
 
     def _login_hint(self, a):
         acc = a["config"].get("account")     # 一般的登入指令只會登入原本的帳號
-        return "請到「團隊」頁登入「%s」這個帳號。" % self.accounts.name(acc) if acc else self.adapters[a["provider"]].login_hint
+        return "請到「我的 agent」頁登入「%s」這個帳號。" % self.accounts.name(acc) if acc else self.adapters[a["provider"]].login_hint
 
     # ---- 任務（mission）----
     def mission(self, mid):
@@ -404,14 +404,14 @@ class Hub:
         return next((m for m in self.members(mid) if m["agent_id"] == aid), None)
 
     def account_name(self, acc):
-        """帳號的顯示名稱；夥伴的帳號寫成「誰的帳號」。"""
+        """帳號的顯示名稱；組員的帳號寫成「誰的帳號」。"""
         return self.people.name(acc.split(":")[1]) + " 的帳號" if acc.startswith("r:") else self.accounts.name(acc)
 
     def create_mission(self, d, person=""):
         ids = [i for i in dict.fromkeys(d.get("members") or []) if self.agent(i)]
         leader = d.get("leader_id")
         if leader not in ids:
-            raise HubError("請選一位 leader")
+            raise HubError("請選一個 leader")
         project = str(d.get("project_dir") or "").strip()
         if project and not os.path.isdir(os.path.expanduser(project)):
             raise HubError("找不到資料夾：%s" % project)
@@ -470,7 +470,7 @@ class Hub:
         if not m["archived"]:
             raise HubError("請先封存這個任務，再永久刪除")
         if any(k[0] == mid for k in list(self.running)):
-            raise HubError("還有成員正在停下來，請過幾秒再試")
+            raise HubError("還有 agent 正在停下來，請過幾秒再試")
         d, trash = Path(m["dir"] or "."), None
         if files and d.is_dir():
             why = self._keep_folder(m)
@@ -521,22 +521,22 @@ class Hub:
             if k in d:
                 kw[k] = int(bool(d[k]))
         if "team" in d and not d["team"] and any(x["owner"] for x in self.members(mid)):
-            raise HubError("有夥伴的 agent 參加，不能改成只有自己看得到")
+            raise HubError("有組員的 agent 參加，不能改成只有自己看得到")
         if "max_auto_turns" in d:
             kw["max_auto_turns"] = max(1, min(1000, int(d["max_auto_turns"])))
         if "rules" in d and d["rules"].strip() != (m["rules"] or "").strip():
             kw["rules"], kw["rules_version"] = d["rules"].strip(), m["rules_version"] + 1
-            self._system(mid, "共用規則更新為第 %d 版，每位成員下次開工時會收到新版。" % kw["rules_version"])
+            self._system(mid, "共用規則更新為第 %d 版，每個 agent 下次開工時會收到新版。" % kw["rules_version"])
         for aid in d.get("add_members") or []:
             if self.agent(aid) and not self.member(mid, aid):
                 self._add_member(mid, aid)
                 if self.agent(aid)["owner"] and not m["team"]:
                     m["team"] = kw["team"] = 1
-                    self._system(mid, "這個任務有夥伴的 agent 參加，團隊裡的每個人現在都看得到內容。")
+                    self._system(mid, "這個任務有組員的 agent 參加，團隊裡的每個人現在都看得到內容。")
                 self._system(mid, "%s 加入團隊。" % self.agent(aid)["name"])
         if d.get("leader_id") and d["leader_id"] != m["leader_id"]:
             if not self.member(mid, d["leader_id"]):
-                raise HubError("新的 leader 必須先是成員")
+                raise HubError("新的 leader 必須先是 agent")
             if (mid, m["leader_id"]) in self.running:
                 raise HubError("現任 leader 正在工作，請先停止或等他做完再換")
             kw["leader_id"] = d["leader_id"]
@@ -613,7 +613,7 @@ class Hub:
             c.cancel.set()
 
     def _requeue(self, mid, aids, failed=()):
-        """重送因暫停而保留（held）的訊息；failed 裡的成員再加上最後失敗的那一回合。
+        """重送因暫停而保留（held）的訊息；failed 裡的 agent 再加上最後失敗的那一回合。
 
         使用者按停止的（stopped）與更早失敗的不動，要重做得由使用者按「重送」。
         """
@@ -839,7 +839,7 @@ class Hub:
         return ""
 
     def _limit_line(self, mem):
-        return (mem["remote"] or {}).get("limit_stop") or self.setting("limit_stop")     # 夥伴的額度用他自己設的保護線
+        return (mem["remote"] or {}).get("limit_stop") or self.setting("limit_stop")     # 組員的額度用他自己設的保護線
 
     def _limit_until(self, mem):
         src = self.adapters[mem["provider"]].usage_source
@@ -907,7 +907,7 @@ class Hub:
         return "", ""
 
     def _block(self, mission, mem, reason, text):
-        """暫停成員並通知；同一原因不重複通知。"""
+        """暫停 agent 並通知；同一原因不重複通知。"""
         if mem["state"] == "blocked" and mem["reason"] == reason:
             return
         mid, aid = mission["id"], mem["agent_id"]
@@ -920,7 +920,7 @@ class Hub:
             self._tell_leader(mission, mem, text + back)
 
     def _tell_leader(self, mission, mem, text):
-        """成員做不下去時讓 leader 知道，好改派或調配額；沒有未完成任務就不打擾。"""
+        """agent 做不下去時讓 leader 知道，好改派或調配額；沒有未完成任務就不打擾。"""
         open_ = self.db.all("SELECT * FROM tasks WHERE mission_id=? AND assignee=? AND status IN ('todo','doing')",
                             mission["id"], mem["agent_id"])
         if open_:
@@ -928,7 +928,7 @@ class Hub:
             self.db.run("UPDATE tasks SET status='blocked', note=?, updated=? WHERE mission_id=? AND assignee=? AND status IN ('todo','doing')",
                         text, now(), mission["id"], mem["agent_id"])
             self.post(mission["id"], "system", mission["leader_id"],
-                      "成員「%s」停下來了：%s 未完成的任務：%s。請決定要等、改派、調整配額或模型，或請使用者處理。" % (mem["name"], text, nums),
+                      "agent「%s」停下來了：%s 未完成的任務：%s。請決定要等、改派、調整配額或模型，或請使用者處理。" % (mem["name"], text, nums),
                       kind="notice")
 
     def _unblock_budget(self, mid):
@@ -951,10 +951,10 @@ class Hub:
 
     # ---- 一回合 ----
     def compact(self, mid, aid, focus=""):
-        """請成員把目前的對話整理成摘要。只在他沒有工作時做，才不會打斷思路。"""
+        """請 agent 把目前的對話整理成摘要。只在他沒有工作時做，才不會打斷思路。"""
         mission, mem = self.mission(mid), self.member(mid, aid)
         if not mem or mission["archived"]:
-            raise HubError("找不到這位成員")
+            raise HubError("找不到這個 agent")
         name, ad = mem["name"], self.adapters[mem["provider"]]
         if not ad.compacts:
             raise HubError("%s 不能壓縮對話，請改用「開始新的對話」。" % ad.label)
@@ -1022,7 +1022,7 @@ class Hub:
         ad = self.adapters[c.agent["provider"]]
         mid, aid = c.key
         cwd = c.mission["project_dir"] or c.member["dir"]
-        away = c.agent["owner"]      # 夥伴的 agent：在他的電腦上執行
+        away = c.agent["owner"]      # 組員的 agent：在他的電腦上執行
         try:
             before = None if away or c.job else filelib.snapshot(cwd)
             scratch = self.data / "sessions" / mid / aid
@@ -1076,7 +1076,7 @@ class Hub:
             return self._compacted(c, r)
         self.tried.discard(c.key)
         if r.kind == "lost" and max([m["resent"] for m in c.msgs] or [0]) < 3:
-            # 夥伴的電腦斷線或重開：訊息放回佇列，等他回來再做一次
+            # 組員的電腦斷線或重開：訊息放回佇列，等他回來再做一次
             self.db.run("UPDATE messages SET status='queued', resent=resent+1 WHERE turn_id=? AND status IN ('delivered','read')", c.turn_id)
             if self.member(mid, aid)["state"] == "running":
                 self._set_state(mid, aid, "idle")
@@ -1235,6 +1235,20 @@ class Hub:
             self.db.run("UPDATE usage SET cost=? WHERE key=?", fixed, key)
         self._refresh_spent(c)
 
+    def late_usage(self, turn, owner, items, clean):
+        """補記已經結束的一回合。代號相同的只算一次，重複回報也不會多算。"""
+        t = items and self.db.one("SELECT * FROM turns WHERE id=?", turn)
+        a = t and self.agent(t["agent_id"])
+        mem = a and a["owner"] == owner and self.member(t["mission_id"], a["id"])
+        if not mem or now() - t["started"] > 7 * 86400:
+            return
+        c = Ctx(self.mission(t["mission_id"]), mem, a, [])
+        c.turn_id = turn
+        for kw in items:
+            self._usage_event(c, self.adapters[a["provider"]].usage_source or a["provider"], clean(a, kw))
+        self.notify("usage")
+        self._changed(t["mission_id"])
+
     def _refresh_spent(self, c):
         mid, aid = c.key
         s = self.spent(mid, aid)
@@ -1330,7 +1344,7 @@ class Hub:
         return out
 
     def _quota(self, mission, m):
-        """一句話說明這位成員還能用多少，給 leader 分派時參考。"""
+        """一句話說明這個 agent 還能用多少，給 leader 分派時參考。"""
         out = []
         why = self.people.unavailable(m)
         if why:
@@ -1426,7 +1440,7 @@ class Hub:
     def _attach(self, c, paths, to, note=""):
         if isinstance(paths, str):
             paths = [paths]
-        if c.agent["owner"]:         # 檔案在夥伴的電腦上，他的 AgentHub 已經先傳過來了
+        if c.agent["owner"]:         # 檔案在組員的電腦上，他的 AgentHub 已經先傳過來了
             out = []
             for f in paths or []:
                 if not isinstance(f, dict) or not re.fullmatch(r"[0-9a-f]{32}", str(f.get("upload"))) or filelib.is_secret(str(f.get("name"))):
@@ -1441,7 +1455,7 @@ class Hub:
 
     def _tool_team_status(self, c, a):
         mid = c.mission["id"]
-        lines = ["成員："]
+        lines = ["agent："]
         for m in self.members(mid):
             cap, used = self._cap(m), self.usage.limit_used(self.adapters[m["provider"]].usage_source or "", m["account"])
             st = {"idle": "閒置", "running": "工作中", "paused": "已暫停", "blocked": "額度用完", "error": "發生錯誤"}.get(m["state"], m["state"])
@@ -1465,7 +1479,7 @@ class Hub:
         if a.get("expect_reply") and to[:1] and to[0]["agent_id"] == USER:
             raise HubError("需要使用者回答時請改用 ask_user")
         if not c.mission["peer_chat"] and not c.is_leader and any(m["agent_id"] not in (USER, c.mission["leader_id"]) for m in to):
-            raise HubError("使用者關閉了成員直接互傳，請改傳給 leader")
+            raise HubError("使用者關閉了 agent 直接互傳，請改傳給 leader")
         got = self._attach(c, a.get("files"), to)
         ids = [self.post(c.mission["id"], c.agent["id"], m["agent_id"], str(a["text"]), expect_reply=int(bool(a.get("expect_reply"))),
                          files=[_fref(f, m["agent_id"]) for f in got]) for m in to]

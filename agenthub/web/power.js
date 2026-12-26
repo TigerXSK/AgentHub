@@ -8,7 +8,7 @@ const working = () => S.missions.some((m) => m.running);
 
 export async function restart(why = "") {
   const busy = working();
-  if ((why || busy || S.team_on) && !await confirmBox("重新啟動 AgentHub？", [why, busy ? "正在工作的 agent 會先停下來，重新啟動後在任務裡按「繼續」就能接著做。" : "大約幾秒鐘，設定、任務和登入都會保留。", S.team_on && "夥伴會暫時斷線，之後自動連回來。"].filter(Boolean).join(""), "重新啟動")) return false;
+  if ((why || busy || S.team_on) && !await confirmBox("重新啟動 AgentHub？", [why, busy ? "正在工作的 agent 會先停下來，重新啟動後在任務裡按「繼續」就能接著做。" : "大約幾秒鐘，設定、任務和登入都會保留。", S.team_on && "組員會暫時斷線，之後自動連回來。"].filter(Boolean).join(""), "重新啟動")) return false;
   if (!S.restarts) {           // 執行中的還是沒有這個功能的舊版：只能先關掉
     if (await act(null, () => localApi("POST", "shutdown"))) full(h("h1", {}, "舊版已經關閉"), h("p", {}, HOW + "這次之後，就能直接在畫面裡重新啟動。"));
     return false;
@@ -26,7 +26,7 @@ export async function restart(why = "") {
 }
 
 export async function shutdown() {
-  if (!await confirmBox("關閉 AgentHub？", (working() ? "正在工作的 agent 會停止，下次打開後可以從停下來的地方繼續。" : "") + (S.team_on ? "夥伴會看不到任務，也不能請你的 agent 工作。" : "") + HOW, "關閉")) return;
+  if (!await confirmBox("關閉 AgentHub？", (working() ? "正在工作的 agent 會停止，下次打開後可以從停下來的地方繼續。" : "") + (S.team_on ? "組員會看不到任務，也不能請你的 agent 工作。" : "") + HOW, "關閉")) return;
   if (await act(null, () => localApi("POST", "shutdown"))) full(h("h1", {}, "AgentHub 已關閉"), h("p", {}, "可以關掉這個分頁。" + HOW));
 }
 

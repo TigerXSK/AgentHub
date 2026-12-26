@@ -1,6 +1,6 @@
-"""加入別人的團隊（夥伴自己電腦上的這一邊）。
+"""加入別人的團隊（組員自己電腦上的這一邊）。
 
-連線一律由這裡主動連出去，所以夥伴的電腦不用開放任何連接埠。收到工作後，用自己的登入在自己的資料夾
+連線一律由這裡主動連出去，所以組員的電腦不用開放任何連接埠。收到工作後，用自己的登入在自己的資料夾
 裡執行 agent，再把進度、用量與結果送回去。可以做什麼（權限）、一天最多用多少，都在這台電腦上把關，
 對方改不了。
 """
@@ -459,9 +459,12 @@ class Work:
         self.more.set()
         sender.join()
         try:
+            left = self.dead and [e for e in self.queue if e[0] == "usage"]
+            if left:             # 對方說這一回合已經結束，之後才算出來的用量還是要讓他記到
+                self.client.call("POST", "/link/turn/%d/events" % self.turn, {"seq": self.seq + 1, "events": left})
             if not self.dead:
                 self.ask(self.client, "POST", "done", {"ok": r.ok, "text": r.text, "error": r.error, "kind": r.kind, "changed": touched, "notes": notes})
-        except link.LinkError as e:
+        except (link.LinkError, *BROKEN) as e:
             log.info("team turn %s: %s", self.turn, e)
         finally:
             self.client.close()
@@ -628,7 +631,7 @@ class Teams:
             s = d["share"]
             a = self.hub.agent(str(s["agent"]))
             if not a or a["owner"]:
-                raise link.LinkError("找不到這個成員")
+                raise link.LinkError("找不到這個 agent")
             if s.get("on"):
                 cap = None if s.get("cap") in (None, "") else float(s["cap"])
                 if cap is not None and not 0 <= cap < 1e6:

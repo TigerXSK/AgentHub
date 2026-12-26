@@ -1,6 +1,6 @@
-"""從任何地方加入：給夥伴的入口一個固定的 https 網址。
+"""從任何地方加入：給組員的入口一個固定的 https 網址。
 
-用的是開團隊那台電腦上的 Tailscale（Funnel）。它把公開網址收到的連線轉給 127.0.0.1 上的夥伴入口，所以路由器
+用的是開團隊那台電腦上的 Tailscale（Funnel）。它把公開網址收到的連線轉給 127.0.0.1 上的組員入口，所以路由器
 不用設定，加入的人也不用裝 Tailscale、不用帳號。進不進得來仍然只看邀請與通行碼。只有使用者打開開關時才會執行。
 """
 import http.client
@@ -33,7 +33,7 @@ class Public:
         self.changed()
 
     def start(self, port):
-        """在背景向 Tailscale 要一個公開網址，指到夥伴入口。第一次要使用者到 Tailscale 的網頁按同意。"""
+        """在背景向 Tailscale 要一個公開網址，指到組員入口。第一次要使用者到 Tailscale 的網頁按同意。"""
         self.stop()
         with self.lock:
             self._set("starting")
@@ -51,7 +51,7 @@ class Public:
                 except (OSError, ValueError, subprocess.TimeoutExpired) as e:
                     self._put(job, "error", error=str(e) if type(e) is ValueError else "Tailscale 沒有回應，請確認它開著。")
                 wake.wait(RETRY)            # 開機時 Tailscale 可能比較晚好，或使用者正在安裝：過一會兒自己再試
-        for _ in range(40):                 # 第一次要申請憑證，先連一次，夥伴就不用等
+        for _ in range(40):                 # 第一次要申請憑證，先連一次，組員就不用等
             if job != self.at or self.ready:
                 return
             if self.ping(self.url):

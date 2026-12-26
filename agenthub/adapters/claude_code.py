@@ -111,7 +111,7 @@ class ClaudeCode(Adapter):
         return a
 
     def talk(self, t, prompt, on_line, *more):
-        """用這個成員的設定跑一次；壓縮和看長度也要用同一套工具設定，才吃得到提示快取。"""
+        """用這個 agent 的設定跑一次；壓縮和看長度也要用同一套工具設定，才吃得到提示快取。"""
         mcp_file = ""
         if t.mcp_url:
             mcp_file = os.path.join(t.scratch, "claude-mcp.json")

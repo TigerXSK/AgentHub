@@ -46,7 +46,7 @@ class Files:
         raise FileError("找不到檔案：%s" % path)
 
     def add(self, mission, src, sender, recipients, note="", name=None):
-        """recipients 是成員資料（含 dir，或直接指定 inbox）的列表。回傳檔案紀錄，deliveries 為各人收到的路徑。"""
+        """recipients 是 agent 資料（含 dir，或直接指定 inbox）的列表。回傳檔案紀錄，deliveries 為各人收到的路徑。"""
         src = Path(src)
         size = src.stat().st_size
         if size > MAX_BYTES:

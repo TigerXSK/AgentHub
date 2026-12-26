@@ -1,4 +1,4 @@
-// 用量：總量、每家公司、每個模型、每段對話、每位成員、每台電腦。
+// 用量：總量、每家公司、每個模型、每段對話、每個 agent、每台電腦。
 import { h, s, fill, refill, api, act, money, num, ago, day, clock, button, segments, select, empty, agentColor, brand, icon, withHelp } from "./ui.js";
 import { S, sourceName } from "./app.js";
 import { accountName, withAccount } from "./accounts.js";
@@ -91,7 +91,7 @@ export function usageView() {
           h("section", { class: "card" }, withHelp(h("h2", {}, "各家用量"), "表格裡的「其中子代理」，是 Claude Code 自己另外叫出來幫忙的小幫手用掉的，已經包含在總數裡。"), bars(d.sources, M, (r) => sourceName(r.id), (r) => srcColor(r.id)), table(open, "sources", d.sources, [["來源", (r) => sourceName(r.id)]], [["其中子代理", (r) => money(r.subcost), (r) => r.subcost]])),
           h("section", { class: "card" }, h("h2", {}, "各模型用量"), bars(d.models, M, (r) => r.id || "未知", (r) => srcColor(r.source)), table(open, "models", d.models, [["模型", (r) => r.id || "未知"]]))),
         accounts(M, open),
-        d.members.length ? h("section", { class: "card" }, withHelp(h("h2", {}, "AgentHub 成員"), "只算在 AgentHub 任務裡的用量。你自己直接開 Claude Code 或 Codex 用掉的，在下面「每段對話」裡。"), bars(d.members, M, (r) => r.name, (r) => agentColor(r)), table(open, "members", d.members, [["成員", (r) => r.name], ["來源", (r) => sourceName(r.provider)]], [["最後使用", (r) => day(r.last) + " " + clock(r.last), (r) => r.last]])) : null,
+        d.members.length ? h("section", { class: "card" }, withHelp(h("h2", {}, "AgentHub agent"), "只算在 AgentHub 任務裡的用量。你自己直接開 Claude Code 或 Codex 用掉的，在下面「每段對話」裡。"), bars(d.members, M, (r) => r.name, (r) => agentColor(r)), table(open, "members", d.members, [["agent", (r) => r.name], ["來源", (r) => sourceName(r.provider)]], [["最後使用", (r) => day(r.last) + " " + clock(r.last), (r) => r.last]])) : null,
         sessions(),
         d.hosts.length > 1 ? h("section", { class: "card" }, h("h2", {}, "各台電腦"), bars(d.hosts, M, (r) => hostName(r.id), () => "var(--ink)"), table(open, "hosts", d.hosts, [["電腦", (r) => hostName(r.id)]])) : null,
         t.unpriced ? h("p", { class: "note" }, icon("info"), h("span", {}, "有 " + num(t.unpriced) + " 次回應的模型沒有牌價，只計入 token，沒有算進費用。可以到", h("a", { href: "#/settings" }, "設定"), "填入價格。")) : null,
@@ -114,7 +114,7 @@ export function usageView() {
 
   function gauges() {
     const groups = quotaGroups(d.limits);
-    return groups.length ? h("section", {}, quotaTitle(h("h2", {}, "我的訂閱額度")), h("p", { class: "muted", style: { margin: "0 0 10px" } }, "這台電腦上登入的帳號。數字直接向各家讀取，在 AgentHub 之外用掉的也算在內。" + (S.people.length > 1 ? "夥伴的額度在「夥伴」頁。" : "")), quotaCards(groups)) : null;
+    return groups.length ? h("section", {}, quotaTitle(h("h2", {}, "我的訂閱額度")), h("p", { class: "muted", style: { margin: "0 0 10px" } }, "這台電腦上登入的帳號。數字直接向各家讀取，在 AgentHub 之外用掉的也算在內。" + (S.people.length > 1 ? "組員的額度在「組員」頁。" : "")), quotaCards(groups)) : null;
   }
 
   // ---- 堆疊長條圖 ----

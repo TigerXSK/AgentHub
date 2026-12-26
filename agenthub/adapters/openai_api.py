@@ -62,7 +62,7 @@ class OpenAICompatible(Adapter):
         self.secrets = secrets
         self.windows, self.last = {}, {}         # 模型 -> 上限；對話 -> 上次的長度
         self.local = self.company == "本機"
-        self.login_hint = "在「團隊」頁編輯這個成員，填入 API key。"
+        self.login_hint = "在「我的 agent」頁編輯這個 agent，填入 API key。"
 
     def key(self, config):
         return self.secrets.get(self.id) or os.environ.get(config.get("key_env") or self.key_env or "", "")

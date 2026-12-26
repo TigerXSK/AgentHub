@@ -167,11 +167,11 @@ dialog.search > input { border-color: transparent; background: var(--sunk); min-
 .modelpop, .pop { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); } .models { max-height: min(320px, 44dvh); overflow: auto; display: grid; margin: 0 -8px; } .models [aria-checked=true] { font-weight: 600; } .models small { font-weight: 400; }
 .effort { display: grid; gap: 6px; } .effort > span { font-size: 13px; color: var(--muted); } .effort .chips { gap: 4px; } .effort .chips button { min-height: 28px; padding: 2px 10px; font-size: 13px; }
 .modelpop form { flex-wrap: nowrap; }
-#toasts { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 60; display: grid; gap: 8px; justify-items: center; pointer-events: none; }
+#toasts { position: fixed; top: 56px; left: 0; right: 0; z-index: 60; display: grid; gap: 8px; justify-items: center; pointer-events: none; }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 9px; max-width: min(560px, calc(100vw - 24px)); padding: 9px 10px 9px 14px; border-radius: 10px; background: light-dark(#3a3833, #eceae2); color: light-dark(#faf9f5, #262624); box-shadow: var(--shadow); font-size: 14px; overflow-wrap: anywhere; white-space: pre-line; }
 .toast .bare { color: inherit; }
 .toast.bad { background: light-dark(#a0372b, #b84a3c); color: #fff; }
-.toast.offline { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 61; padding-right: 14px; }
+.toast.offline { order: -1; padding-right: 14px; }
 dialog > .toast { position: sticky; bottom: 60px; z-index: 5; align-self: center; }
 
 /* ---- 側欄 ---- */
@@ -228,7 +228,7 @@ section > h2 { margin-bottom: 10px; }
 .budget:hover { background: var(--hover); border-color: var(--line); }
 .views { display: flex; gap: 1px; } .views [aria-pressed=true] { background: var(--accent-bg); color: var(--accent); }
 .chat { min-height: 0; min-width: 0; display: flex; flex-direction: column; position: relative; grid-column: 1; }
-.log { flex: 1; min-height: 0; overflow: auto; padding: 8px 24px 16px; overflow-anchor: none; } .log:focus-visible { outline-offset: -2px; }
+.log { flex: 1; min-height: 0; overflow: auto; padding: 8px 24px 16px; overflow-anchor: none; contain: strict; /* 對話很長時，打字才不會每個字都重排整段對話 */ } .log:focus-visible { outline-offset: -2px; }
 .log > *, .dock > * { max-width: 760px; margin-inline: auto; }
 .day { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12.5px; margin-block: 14px 8px; }
 .msg { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 2px 11px; padding: 12px 0; } .msg > .avatar { --size: 26px; }
@@ -378,7 +378,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .radio input { margin-top: 4px; }
 .radio small { display: block; }
 
-/* ---- 成員、夥伴 ---- */
+/* ---- agent、組員 ---- */
 .providers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 10px; }
 .prov { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); align-content: space-between; padding: 14px 16px; }
 .accounts { display: grid; }
@@ -396,7 +396,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .dirs button:hover { background: var(--hover); }
 .dirs p { padding: 12px; }
 dialog .row > input:not([type=checkbox], [type=radio]) { flex: 1; }
-.people { display: grid; gap: 0; } .people > div { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line2); min-width: 0; } .people > div:first-child { border-top: 0; } .people b { font-weight: 600; } .people small { display: block; }
+.people { display: grid; gap: 0; } .people > div:has(.offers) { align-items: flex-start !important; } .people > div { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line2); min-width: 0; } .people > div:first-child { border-top: 0; } .people b { font-weight: 600; } .people small { display: block; }
 .shareline { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line2); flex-wrap: wrap; } .shareline .grow { min-width: 180px; } .shareline .money { width: 116px; } .shareline small { display: block; }
 .can { display: inline-flex; flex-wrap: wrap; gap: 2px 10px; font-size: 13px; color: var(--ink2); } .can > span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; } .can .ico { color: var(--good); }
 .can .no { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--ctl); } .can .no .ico { color: var(--muted); } .can .all { color: var(--warn); white-space: normal; } .can .all .ico { color: inherit; } .shareline .can { margin-top: 3px; }
@@ -436,14 +436,21 @@ dialog .row > input:not([type=checkbox], [type=radio]) { flex: 1; }
 .alloc { display: grid; grid-template-columns: minmax(0, 1fr) 90px 128px; gap: 10px 14px; align-items: center; }
 .alloc > .h { font-size: 13px; color: var(--muted); font-weight: 600; }
 
-.howto { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px 22px; counter-reset: n; } .howto li { counter-increment: n; display: grid; gap: 2px; align-content: start; font-size: 13.5px; color: var(--muted); }
-.howto b { color: var(--ink); font-size: 14px; } .howto b::before { content: counter(n) ". "; color: var(--accent); }
+/* 第一次使用：團隊首頁、例子、導覽 */
+.going { display: grid; gap: 2px; margin: 0 -10px; } .going a { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: var(--r2); color: inherit; text-decoration: none; min-width: 0; } .going a:hover { background: var(--hover); } .going .ico { color: var(--muted); flex: none; } .going small { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); } .going .good { color: var(--good); } .going .warn { color: var(--warn); } .going .bad { color: var(--bad); }
+.goings { display: none; } .goings.wide { display: grid; } .goings[hidden] { display: none !important; } .goings h2 { font-size: 13px; font-weight: 600; color: var(--muted); }
+.able .mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--sunk); color: var(--muted); flex: none; } .able .mark.yes { color: var(--good); } .able > div { align-items: flex-start !important; } .able .btn { align-self: center; } .able small { display: block; }
+.plain { border: 0; padding: 0; margin: 0; min-width: 0; } .plain legend { font-weight: 600; font-size: 14px; margin-bottom: 6px; padding: 0; }
+.ring { position: fixed; z-index: 44; pointer-events: none; border: 2px solid var(--accent); border-radius: 14px; box-shadow: 0 0 0 100vmax rgb(35 32 24 / 28%); transition: left .18s, top .18s, width .18s, height .18s; }
+.coach { position: fixed; z-index: 45; width: min(320px, calc(100vw - 16px)); padding: 14px 16px 12px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); display: grid; gap: 4px; font-size: 14px; } .coach b { font-size: 15px; } .coach p { color: var(--ink2); } .coach .row { margin-top: 8px; }
 
 .inline { display: flex; flex-wrap: wrap; gap: 8px; } .inline > input { flex: 1 1 130px; width: auto; min-width: 0; }
 
 .prices { display: grid; grid-template-columns: minmax(120px, 2fr) repeat(3, minmax(64px, 1fr)) auto; gap: 8px; }
 
 /* ---- 窄螢幕 ---- */
+@media (max-width: 860px) { .goings { display: grid; } }
+@media (max-width: 560px) { .opt { display: none; } .going small { max-width: 46%; } }
 @media (max-width: 1100px) { .budget .meter { display: none; } }
 @media (max-width: 860px) {
   body, body.folded { grid-template-columns: minmax(0, 1fr); }

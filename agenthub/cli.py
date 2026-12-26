@@ -187,7 +187,7 @@ def join(hub, a):
 
 
 def share(hub, t, pid, cap, model="", permission=None):
-    """提供一個 agent。沒有這家的成員就建立一個；已經有的沿用，只改有指定的部分。"""
+    """提供一個 agent。沒有這家的 agent 就建立一個；已經有的沿用，只改有指定的部分。"""
     b = hub.boot()
     mine = [x for x in b["agents"] if not x.get("owner") and not x["archived"]]
     x = next((x for x in mine if x["name"].lower() == pid.lower()), None) or next((x for x in mine if x["provider"] == pid), None)
@@ -241,7 +241,7 @@ def main(argv):
     p.add_argument("--cap", help="每個 agent 每天最多給團隊用多少美元；不限填 none")
     p.add_argument("--permission", choices=list(PERMISSION), help="團隊最多能請他們做到哪裡：read 看檔案、edit 改檔案、auto 執行指令")
     p = sub.add_parser("share", help="開始或停止提供 agent，或改允許範圍、每天上限、模型")
-    p.add_argument("agent", help="claude、codex，或成員的名字")
+    p.add_argument("agent", help="claude、codex，或 agent 的名字")
     p.add_argument("--cap", help="每天最多幾美元；不限填 none")
     p.add_argument("--model")
     p.add_argument("--permission", choices=list(PERMISSION))

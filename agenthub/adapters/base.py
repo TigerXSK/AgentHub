@@ -88,7 +88,7 @@ class Adapter:
 
     def compact(self, turn):
         """壓縮 turn.session_id 這段對話；turn.prompt 是要保留的重點，可能是空的。成功時 emit("compacted", before, after)。"""
-        return Result(False, error="這種成員沒有壓縮功能", kind="error")
+        return Result(False, error="這種 agent 沒有壓縮功能", kind="error")
 
 
 # ---- 子程序 ----

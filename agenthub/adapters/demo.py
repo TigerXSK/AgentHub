@@ -1,4 +1,4 @@
-"""示範成員：不連網、不花額度，用固定規則演出一次協作，讓人先熟悉介面；自動測試也用它。"""
+"""示範 agent：不連網、不花額度，用固定規則演出一次協作，讓人先熟悉介面；自動測試也用它。"""
 import re
 import time
 from pathlib import Path
@@ -8,7 +8,7 @@ from .base import Adapter, Result
 
 class Demo(Adapter):
     id = "demo"
-    label = "示範成員"
+    label = "示範 agent"
     company = "不耗用額度"
 
     def detect(self):

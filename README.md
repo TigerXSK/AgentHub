@@ -53,3 +53,11 @@ The full guide is in [MANUAL.md](MANUAL.md).
 ## Before you run it
 
 AgentHub runs AI agents on your computer and lets your teammates give them work. Only join teams of people you trust. If you're not sure how far to let your agents go, stop at "Edit files" and set a daily limit.
+
+## References
+
+- [Claude Code](https://code.claude.com/docs/en/overview) and [Codex](https://developers.openai.com/codex): the official documentation for how the agents are started, how they report usage and how plan limits are read
+- [Model Context Protocol](https://modelcontextprotocol.io): how agents use AgentHub's tools
+- [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) and [OpenAI](https://developers.openai.com/api/docs/pricing) price lists: the built-in prices
+- [Tailscale Funnel](https://tailscale.com/kb/1223/funnel): "Join from anywhere"
+- The program and its documentation were written with the help of Claude (Anthropic).

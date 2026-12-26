@@ -34,7 +34,7 @@ Talk to the user in the language they use. Version 1.9.1 prints its messages in 
    git clone --depth 1 https://github.com/TigerXSK/AgentHub-plugin ~/.agenthub/app
    ```
 
-   If the folder already exists, use `git -C ~/.agenthub/app pull --ff-only` instead. Without git, download `https://github.com/TigerXSK/AgentHub-plugin/archive/refs/heads/main.zip` and unpack it to the same place.
+   If the folder already exists, use `git -C ~/.agenthub/app pull --ff-only` instead. If git refuses because the histories differ, run `git -C ~/.agenthub/app fetch` and then `git -C ~/.agenthub/app reset --hard origin/main`; the folder holds only the program, the user's data is elsewhere. Without git, download `https://github.com/TigerXSK/AgentHub-plugin/archive/refs/heads/main.zip` and unpack it to the same place.
 
 2. Run it once without options. It shows whose team this is and which agents this computer has, and does **not** join yet:
 

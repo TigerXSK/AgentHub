@@ -9,6 +9,7 @@ import { tr } from "./words.js";
 /** 還不能工作的原因；可以就回傳空字串。 */
 export function ready(a) {
   if (a.owner) return !online(a.owner) ? tr("{0} 的電腦離線中", ownerName(a.owner)) : a.remote?.why || "";
+  if (a.away) return a.away;
   const p = providerOf(a.provider);
   if (!p || p.installed === null) return "";
   if (!p.installed) return tr("{0} 沒有安裝或沒有啟動", p.label);
@@ -27,14 +28,15 @@ export function newView() {
     return { el: page, title: tr("新任務"), on: (e) => { if (e.t === "boot" && active().length) go("#/new"); } };
   }
   const saved = JSON.parse(localStorage.lastCrew || "{}"), all = active;
-  const own = all().filter((a) => a.owner === S.me.id || !a.owner && S.me.host), real = own.filter((a) => a.provider !== "demo"), base = real.length ? real : own.length ? own : all();
+  const own = all().filter((a) => (a.owner === S.me.id || !a.owner && S.me.host) && a.provider !== "live"), real = own.filter((a) => a.provider !== "demo"), base = real.length ? real : own.length ? own : all();
   // 沿用上次的組合；但上次只是示範、現在有真的 agent 時，改選真的
   let known = (saved.members || []).filter((i) => all().some((a) => a.id === i));
   if (real.length && !known.some((i) => real.some((a) => a.id === i))) known = [];
-  const st = { members: new Set(known.length ? known : base.map((a) => a.id)), leader: null, over: {}, budget: saved.budget === undefined ? 5 : saved.budget, even: !!saved.even, project: "", team: saved.team ?? true, peer: true, turns: 40, title: "", rules: "" };
+  const st = { members: new Set(known.length ? known : base.map((a) => a.id)), leader: null, over: {}, budget: saved.budget === undefined ? 5 : saved.budget, even: !!saved.even, project: "", git: null, split: saved.split ?? null, team: saved.team ?? true, peer: true, turns: 40, title: "", rules: "" };
   st.leader = st.members.has(saved.leader) ? saved.leader : [...st.members][0];
   const lead = () => all().find((a) => a.id === st.leader), crewList = () => all().filter((a) => st.members.has(a.id));
   const others = () => crewList().some((a) => (a.owner || "") !== S.me.id);
+  const priv = () => crewList().some((a) => a.provider === "live"), open = () => !priv() && (st.team || others());        // 自己開的對話只能用在只有自己看得到的任務
 
   const who = h("span", { style: { display: "flex", "min-width": 0 } }), brain = h("span", { style: { display: "flex", "min-width": 0 } }), roster = h("div", { class: "roster" }), pills = h("div", { class: "pills" }), notes = h("div", { class: "stack tight" });
   const send = h("button", { type: "button", class: "btn primary send", "aria-label": tr("開始"), title: tr("開始（Enter）"), onclick: () => start() }, icon("send"));
@@ -76,10 +78,17 @@ export function newView() {
 
   // ---- 其他 ----
   function folderMenu(btn) {
-    const use = (p) => { st.project = p; drawPills(); };
+    const use = async (p) => { st.project = p; st.git = null; drawPills(); if (p) { const g = await api("GET", "git?path=" + encodeURIComponent(p)).catch(() => null); if (st.project === p) { st.git = g; drawPills(); } } };
     menu(btn, [{ label: tr("每個 agent 各用自己的資料夾"), note: tr("成果用傳檔案交換，不會互相覆蓋"), icon: "team", checked: !st.project, onclick: () => use("") }, null,
       ...[...new Set([st.project, ...recent()].filter(Boolean))].slice(0, 6).map((p) => ({ label: p.split(/[\\/]/).filter(Boolean).pop() || p, note: p, icon: "folder", checked: st.project === p, onclick: () => use(p) })),
-      { label: tr("選擇專案資料夾…"), note: tr("大家一起讀寫同一個資料夾，建議先備份或用 git"), icon: "folder", onclick: async () => { const p = await pickFolder(st.project || recent()[0]); if (p) use(p); } }]);
+      { label: tr("選擇專案資料夾…"), note: tr("agent 直接在你的專案裡工作；git 專案可以讓每個 agent 各用自己的分支"), icon: "folder", onclick: async () => { const p = await pickFolder(st.project || recent()[0]); if (p) use(p); } }]);
+  }
+  /** 用 git 專案時，每個 agent 各用自己的分支；兩個以上 agent 時預設這樣。 */
+  const split = () => !!(st.project && st.git?.git) && (st.split ?? st.members.size > 1);
+  function splitMenu(btn) {
+    const use = (v) => { st.split = v; drawPills(); };
+    menu(btn, [{ label: tr("各用自己的分支"), note: tr("改同一個檔案也不會互相覆蓋。做完由你決定合併回專案"), icon: "branch", checked: split(), onclick: () => use(true) },
+      { label: tr("共用同一份"), note: tr("大家直接改專案裡的檔案，馬上看得到"), icon: "folder", checked: !split(), onclick: () => use(false) }]);
   }
   function more() {
     dialog(tr("更多選項"), (close) => {
@@ -96,17 +105,18 @@ export function newView() {
   function drawPills() {
     const dir = st.project.split(/[\\/]/).filter(Boolean).pop(), extra = [st.title, st.rules.trim(), !st.peer, st.turns !== 40].filter(Boolean).length;
     refill(pills, S.me.host && pill("folder", dir || tr("各自的資料夾"), folderMenu, tr("在哪裡工作{0}", (st.project ? tr("：{0}", st.project) : ""))),
+      st.git?.git && pill(split() ? "branch" : "folder", split() ? tr("各用自己的分支") : tr("共用同一份"), splitMenu, tr("agent 怎麼改專案裡的檔案")),
       pill("gauge", st.budget === null ? tr("不限額度") : tr("最多 {0}{1}", money(st.budget), (st.even && st.members.size > 1 ? tr("，平均分") : "")), budgetPop, tr("額度"), "dialog"),
-      S.me.host && shared() && pill(st.team || others() ? "people" : "lock", st.team || others() ? tr("團隊都看得到") : tr("只有我看得到"), (b) => menu(b, [{ label: tr("團隊都看得到"), note: tr("組員可以看內容、傳訊息、一起決定"), icon: "people", checked: st.team || others(), onclick: () => { st.team = true; drawPills(); } }, { label: tr("只有我看得到"), note: others() ? tr("用了組員的 agent，不能設成只有自己") : "", icon: "lock", disabled: others(), checked: !st.team && !others(), onclick: () => { st.team = false; drawPills(); } }]), tr("誰看得到這個任務")),
+      S.me.host && shared() && pill(open() ? "people" : "lock", open() ? tr("團隊都看得到") : tr("只有我看得到"), (b) => menu(b, [{ label: tr("團隊都看得到"), note: tr("組員可以看內容、傳訊息、一起決定"), icon: "people", checked: open(), disabled: priv(), onclick: () => { st.team = true; drawPills(); } }, { label: tr("只有我看得到"), note: others() ? tr("用了組員的 agent，不能設成只有自己") : "", icon: "lock", disabled: others(), checked: !st.team && !others(), onclick: () => { st.team = false; drawPills(); } }]), tr("誰看得到這個任務")),
       pill("gear", tr("更多{0}", (extra ? tr("（{0}）", extra) : "")), more, tr("任務名稱、規則、連續回合數"), "dialog"),
       help([tr("這一排是這次任務的設定，不改也能直接開始。"), tr("資料夾：agent 在哪裡工作。最多多少：這個任務的花費上限，用完會停下來問你。"), tr("輸入框左下角選誰參加、誰當 leader；右下角選 leader 用的模型。")], tr("任務設定")));
-    fill(notes, crewList().filter(ready).length ? h("p", { class: "note warn" }, icon("alert"), h("span", {}, tr("{0}。", crewList().filter(ready).map((a) => tr("{0}：{1}", a.name, ready(a))).join(tr("；"))), S.me.host && crewList().some((a) => !a.owner && ready(a)) && h("a", { href: "#/team" }, tr("前往處理")))) : null);
+    fill(notes, split() && st.git.dirty ? h("p", { class: "note" }, icon("info"), h("span", {}, tr("專案裡有 {0} 個檔案改了還沒 commit，agent 看不到這些修改。要他們看得到，先 commit 再開始。", st.git.dirty))) : null, crewList().filter(ready).length ? h("p", { class: "note warn" }, icon("alert"), h("span", {}, tr("{0}。", crewList().filter(ready).map((a) => tr("{0}：{1}", a.name, ready(a))).join(tr("；"))), S.me.host && crewList().some((a) => !a.owner && ready(a)) && h("a", { href: "#/team" }, tr("前往處理")))) : null);
   }
   /** 這次會用到的每個 agent：誰的 agent、什麼模型、思考強度。 */
   function drawRoster() {
     const l = lead(), list = [l, ...crewList().filter((a) => a !== l)].filter(Boolean);
     refill(roster, list.slice(0, 6).map((a) => {
-      const p = modelsOf(a), over = a === l && st.over.model, model = over ? st.over.model : a.model, effort = over ? st.over.effort : a.effort, plain = ["demo", "custom"].includes(a.provider);
+      const p = modelsOf(a), over = a === l && st.over.model, model = over ? st.over.model : a.model, effort = over ? st.over.effort : a.effort, plain = ["demo", "custom", "live"].includes(a.provider);
       return h("button", { type: "button", class: "who", title: tr("換 agent 或 leader"), "aria-haspopup": "dialog", onclick: (e) => crewPop(e.currentTarget) }, avatar(a, "s"), h("b", {}, a.name), a === l && list.length > 1 && h("span", { class: "tag lead" }, "leader"),
         h("span", { class: "muted" }, [shared() && !a.name.startsWith(ownerName(a.owner)) && ownerName(a.owner), !plain && modelName(p, model), !plain && (effort ? tr("思考強度{0}", effortName(effort)) : tr("思考強度用預設"))].filter(Boolean).join("・")));
     }), list.length > 6 && h("small", {}, tr("還有 {0} 個 agent", (list.length - 6))));
@@ -116,7 +126,7 @@ export function newView() {
     refill(who, h("button", { type: "button", class: "bare", "aria-haspopup": "dialog", title: tr("選擇 agent 與 leader"), onclick: (e) => crewPop(e.currentTarget) },
       l ? [h("span", { class: "stackup" }, [l, ...rest].slice(0, 5).map((a) => avatar(a, "s"))), h("span", { class: "clip" }, l.name + (rest.length ? tr(" 帶領 {0}", (rest.length === 1 ? rest[0].name : tr("{0} 個 agent", rest.length))) : tr(" 自己做")))] : tr("選擇 agent"), icon("down", 14)));
     const p = l && modelsOf(l), cur = { model: st.over.model || l?.model, effort: st.over.model ? st.over.effort : l?.effort };
-    refill(brain, l && !["demo", "custom"].includes(l.provider) && h("button", { type: "button", class: "bare", "aria-haspopup": "dialog", title: tr("leader 這次用的模型"), onclick: (e) => modelPop(e.currentTarget, p, cur, (v) => { st.over = v; Object.assign(cur, v); fill(e0, label()); drawRoster(); }, { title: tr("leader 這次用的模型"), right: true, note: tr("其他 agent 用各自的預設，開始後也能隨時更換。") }) }, null));
+    refill(brain, l && !["demo", "custom", "live"].includes(l.provider) && h("button", { type: "button", class: "bare", "aria-haspopup": "dialog", title: tr("leader 這次用的模型"), onclick: (e) => modelPop(e.currentTarget, p, cur, (v) => { st.over = v; Object.assign(cur, v); fill(e0, label()); drawRoster(); }, { title: tr("leader 這次用的模型"), right: true, note: tr("其他 agent 用各自的預設，開始後也能隨時更換。") }) }, null));
     const e0 = brain.firstChild, label = () => [h("span", { class: "clip" }, modelName(p, cur.model)), cur.effort && h("span", { class: "muted word" }, effortName(cur.effort)), icon("down", 14)];
     if (e0) fill(e0, label());
     drawRoster();
@@ -130,10 +140,10 @@ export function newView() {
     const over = st.over.model && (st.over.model !== l.model || st.over.effort !== l.effort) ? st.over : null, first = box.area.value.trim().split("\n")[0];
     const caps = st.even && n > 1 && st.budget !== null ? Object.fromEntries([...st.members].map((i) => [i, Math.floor(st.budget / n * 100) / 100])) : {};
     const m = await act(send, () => api("POST", "missions", { text: box.area.value, title: st.title.trim() || (first.length > 28 ? first.slice(0, 28) + "…" : first) || box.uploads[0].name, members: [...st.members], leader_id: st.leader, leader_model: over, caps,
-      budget_usd: st.budget, project_dir: st.project, team: shared() && (st.team || others()), rules: st.rules.trim(), max_auto_turns: st.turns, peer_chat: st.peer, uploads: box.uploads }));
+      budget_usd: st.budget, project_dir: st.project, split: split(), team: shared() && open(), rules: st.rules.trim(), max_auto_turns: st.turns, peer_chat: st.peer, uploads: box.uploads }));
     if (!m) return;
     localStorage.started = 1;
-    localStorage.lastCrew = JSON.stringify({ members: [...st.members], leader: st.leader, budget: st.budget, even: st.even, team: st.team });
+    localStorage.lastCrew = JSON.stringify({ members: [...st.members], leader: st.leader, budget: st.budget, even: st.even, team: st.team, split: st.split });
     if (st.project) localStorage.recentDirs = JSON.stringify([st.project, ...recent().filter((x) => x !== st.project)].slice(0, 6));
     box.clear();
     S.missions = await api("GET", "missions").catch(() => S.missions);

@@ -18,7 +18,7 @@ def handle(hub, ctx, req):
     elif method == "ping":
         result = {}
     elif method == "tools/list":
-        result = {"tools": tools.visible(ctx.is_leader)}
+        result = {"tools": tools.visible(ctx.is_leader, getattr(ctx, "split", False))}
     elif method == "tools/call":
         # 替別人的團隊工作時，工具由那邊的指揮台執行
         call = getattr(ctx, "call_tool", None) or (lambda n, a: hub.call_tool(ctx, n, a))

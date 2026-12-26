@@ -4,6 +4,7 @@
 裡執行 agent，再把進度、用量與結果送回去。可以做什麼（權限）、一天最多用多少，都在這台電腦上把關，
 對方改不了。
 """
+import base64
 import http.client
 import json
 import logging
@@ -23,6 +24,7 @@ from urllib.parse import quote
 from . import __version__, files as filelib, link, tools
 from .adapters.base import Result, Turn
 from .db import now
+from .docs import DocError, disk_read, disk_write
 from .paths import WINDOWS, default_workspace, safe_filename, slug, write_private
 from .people import GIVE_UP, POLL, allowed, clean, day_start, fill_paths, new_range
 from .i18n import lang, tr
@@ -37,6 +39,10 @@ class Out(link.LinkError):
 
 class Over(link.LinkError):
     """這一回合在對方那邊已經結束。"""
+
+
+class Wait(link.LinkError):
+    """已經申請加入，等主持人同意。"""
 
 
 class Refused(link.LinkError):
@@ -86,7 +92,7 @@ class Client:
         if r.status == 200:
             return d
         msg = str(d.get("error") or tr("對方回應錯誤（%d）") % r.status)
-        raise {401: Out, 410: Over}.get(r.status, Refused)(msg)
+        raise {401: Out, 410: Over, 423: Wait}.get(r.status, Refused)(msg)
 
 
 class Team:
@@ -95,7 +101,7 @@ class Team:
     def __init__(self, owner, row):
         self.owner, self.hub, self.row, self.id = owner, owner.hub, row, row["id"]
         self.boot = secrets.token_hex(8)
-        self.online, self.error, self.out = False, "", False
+        self.online, self.error, self.out, self.waiting = False, "", False, False
         self.addr, self.works, self.stop = None, {}, threading.Event()
         self.sent, self.sent_at, self.ids = "", 0, {}
         self.offering = threading.Lock()           # 依序送出，舊的內容才不會蓋掉新的
@@ -123,6 +129,7 @@ class Team:
         while not self.stop.is_set():
             try:
                 self.offer()
+                self.waiting = False
                 self._state(True)
                 r = self.client.call("POST", "/link/poll", {"boot": self.boot, "running": list(self.works),
                                                             "ending": [t for t, w in self.works.items() if w.cancel.is_set()]}, timeout=POLL + 15)
@@ -142,10 +149,16 @@ class Team:
                     threading.Thread(target=self._fetch, args=(f,), daemon=True).start()
             except Out as e:
                 self.out = True
-                self._state(False, tr("你已經不在這個團隊裡了。"))
+                self._state(False, tr("對方沒有同意你加入。") if self.waiting else tr("你已經不在這個團隊裡了。"))
                 for w in list(self.works.values()):
                     w.halt()
                 return
+            except Wait as e:
+                self.waiting = True
+                self._state(False, str(e))
+                self.sent = ""
+                if self.stop.wait(3):
+                    return
             except (link.LinkError, *BROKEN) as e:
                 self._state(False, str(e) if isinstance(e, link.LinkError) else tr("連線中斷，正在重試。"))
                 self.sent = ""            # 下次先真的連上再說「已連線」
@@ -223,9 +236,44 @@ class Team:
             threading.Thread(target=go, daemon=True).start()
 
     # ---- 對方想看某一回合改過的檔案 ----
+    def _desk(self, f):
+        """對方要看我的 agent 在他們任務裡的資料夾。只限為這個任務建立的那一個，而且這個 agent 還有提供給他們。"""
+        root = self.row["dirs"].get("%s:%s" % (f.get("mission"), f.get("agent")))
+        if not root or f.get("agent") not in self.row["shares"] or not os.path.isdir(root):
+            raise filelib.FileError(tr("他還沒有在這個任務裡做過事，所以沒有資料夾。"))
+        if f["do"] == "tree":
+            return filelib.listing(root, f.get("path"), True)
+        p = filelib.within(root, f.get("path"), True)
+        if f["do"] not in ("file", "read", "save") or not p.is_file():
+            raise LookupError
+        if f["do"] == "read":
+            return disk_read(p, f.get("same") or "")
+        if f["do"] == "save":
+            a = self.hub.agent(f["agent"])
+            if not a or allowed(a["permission"], self.row["shares"][f["agent"]].get("allow")) == "read":
+                raise filelib.FileError(tr("「%s」的主人只開放看檔案，不能改。") % (a or {}).get("name", ""))
+            return disk_write(p, base64.b64decode(f["raw"]), f["was"])
+        if p.stat().st_size > filelib.MAX_BYTES:
+            raise filelib.FileError(tr("檔案超過 500 MB：%s") % p.name)
+        return p
+
     def _fetch(self, f):
         c = Client(self)
         try:
+            if f.get("do"):
+                try:
+                    got = self._desk(f)
+                except LookupError:
+                    raise filelib.FileError(tr("找不到這個檔案"))
+                except DocError as e:
+                    raise filelib.FileError(str(e))
+                except (OSError, ValueError, TypeError) as e:
+                    raise filelib.FileError(isinstance(e, OSError) and filelib.trouble(e) or tr("找不到這個檔案"))
+                if isinstance(got, dict):
+                    c.call("POST", "/link/fetch", {"id": f["id"], "data": got})
+                else:
+                    c.call("PUT", "/link/fetch?id=" + f["id"], file=got, timeout=120)
+                return
             row = self.hub.db.one("SELECT * FROM shared_turns WHERE team=? AND turn=?", self.id, int(f["turn"]))
             if not row or f["path"] not in json.loads(row["changed"]):
                 raise filelib.FileError(tr("找不到這個檔案"))
@@ -694,7 +742,7 @@ class Teams:
 
     def describe(self, t):
         r = t.row
-        return {"id": t.id, "team": r["team"], "me": r["me"], "online": t.online, "error": t.error, "out": t.out, "folders": r["folders"], "manual": r["manual"], "passcode": r.get("pass", ""),
+        return {"id": t.id, "team": r["team"], "me": r["me"], "online": t.online, "error": t.error, "out": t.out, "waiting": t.waiting, "folders": r["folders"], "manual": r["manual"], "passcode": r.get("pass", ""),
                 "shares": {a: dict(s, used=t.used_today(a), permission=allowed((self.hub.agent(a) or {}).get("permission") or "read", s.get("allow"))) for a, s in r["shares"].items()}, "working": len(t.works),
                 "ids": {v: k for k, v in t.ids.items()}}
 

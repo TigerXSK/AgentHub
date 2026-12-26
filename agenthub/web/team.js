@@ -47,7 +47,7 @@ export function agentDialog(cur, preset) {
     async function save(btn, test) {
       const body = { name: c.name, provider: c.provider, model: c.model, effort: c.effort, role: c.role, permission: c.permission, config: c.config };
       if (c.api_key) body.api_key = c.api_key;
-      const full = c.permission === "full" && cur?.permission !== "full" && !["demo", "custom"].includes(c.provider) && !c.provider.startsWith("api-");
+      const full = c.permission === "full" && cur?.permission !== "full" && !["demo", "custom", "live"].includes(c.provider) && !c.provider.startsWith("api-");
       if (full && !await confirmBox(tr("讓 {0} 完全放行？", c.name), tr("他能在這台電腦上執行任何指令、刪改任何檔案，而且不會再問你。確定的話請按「我了解，完全放行」。"), tr("我了解，完全放行"), { danger: true })) return;
       const a = await act(btn, () => (cur ? api("PATCH", "agents/" + cur.id, body) : api("POST", "agents", body)));
       if (!a) return;
@@ -59,10 +59,10 @@ export function agentDialog(cur, preset) {
     }
     function draw() {
       const p = providerOf(c.provider), apiKind = p?.api, group = (label, ps) => ps.length ? h("optgroup", { label }, ps.map((x) => h("option", { value: x.id, selected: x.id === c.provider }, x.label + (x.installed === false ? tr("（{0}）", (x.api ? tr("沒有啟動") : tr("沒有安裝"))) : x.login === false && !x.api ? tr("（需要登入）") : "")))) : null;
-      const cli = S.providers.filter((x) => ["claude", "codex", "antigravity"].includes(x.id)), apis = S.providers.filter((x) => x.api), rest = S.providers.filter((x) => !cli.includes(x) && !apis.includes(x));
+      const cli = S.providers.filter((x) => ["claude", "codex", "antigravity"].includes(x.id)), apis = S.providers.filter((x) => x.api), rest = S.providers.filter((x) => !cli.includes(x) && !apis.includes(x) && (cur || x.id !== "live"));
       const perms = apiKind ? ["read", "edit"] : ["read", "edit", "auto", "full"];
       const key = apiKind && !["api-ollama", "api-lmstudio"].includes(p.id);
-      const picker = p && p.id !== "demo" && p.id !== "custom" ? modelPicker(p, c.model, c.effort, (v) => Object.assign(c, v)) : null;
+      const picker = p && !["demo", "custom", "live"].includes(p.id) ? modelPicker(p, c.model, c.effort, (v) => Object.assign(c, v)) : null;
       fill(form,
         field(tr("用哪家的 AI"), h("select", { disabled: !!cur, onchange: (e) => { setProvider(e.target.value); draw(); } }, !c.provider && h("option", { value: "" }, tr("請選擇…")), group(tr("這台電腦上的程式"), cli), group(tr("API 與本機模型"), apis), group(tr("其他"), rest)),
           p && (p.id === "antigravity" ? tr("依官方文件實作，還沒有在真實帳號上測過。") : apiKind ? tr("由 AgentHub 提供讀寫檔案與團隊溝通的工具，費用依該公司的 API 計價。") : p.id === "custom" ? tr("任何能從標準輸入讀提示、把答案印出來的指令。沒有對話記憶。") : p.id === "demo" ? tr("照固定劇本演出，不連網、不花額度。") : tr("使用你在這台電腦上登入的帳號與訂閱方案。"))),
@@ -86,7 +86,7 @@ export function agentDialog(cur, preset) {
           picker,
           field(tr("專長與分工"), h("div", { class: "stack tight" }, h("textarea", { rows: 2, value: c.role, placeholder: tr("例如：負責檢查程式的正確性。可省略"), oninput: (e) => { c.role = e.target.value; } }),
             h("div", { class: "row" }, ROLES.map(([n, t]) => button(n, () => { c.role = t; form.querySelector("textarea").value = t; }, { class: "tiny" })))), tr("leader 會參考這段文字來分派工作。"), tr("寫清楚擅長什麼、不要做什麼，leader 會分得更準。例如「負責寫程式，不要改測試」。")),
-          ["demo", "custom"].includes(p.id) ? (p.id === "custom" ? h("p", { class: "note" }, icon("info"), tr("自訂指令能做什麼由它自己決定，AgentHub 無法限制。")) : null)
+          ["demo", "custom", "live"].includes(p.id) ? (p.id === "custom" ? h("p", { class: "note" }, icon("info"), tr("自訂指令能做什麼由它自己決定，AgentHub 無法限制。")) : null)
             : h("fieldset", { style: { border: 0, padding: 0, margin: 0 } }, h("legend", { style: { "font-weight": 600, "font-size": "14px", "margin-bottom": "5px" } }, withHelp(h("span", {}, tr("權限")), tr("決定他能不能改檔案、執行指令。不確定時先選中間的，不夠用再放寬。"))), h("div", { class: "radio" }, perms.map((k) => h("label", {}, h("input", { type: "radio", name: "perm", checked: (apiKind && c.permission !== "read" ? "edit" : c.permission) === k, onchange: () => { c.permission = k; } }), h("span", {}, PERM[k][0], h("small", {}, (p.id === "codex" && PERM_CODEX[k]) || PERM[k][1])))))),
           ["claude", "codex"].includes(p.id) && toggle(tr("載入我自己的 MCP 與外掛設定"), !!c.config.user_mcp, (v) => { c.config.user_mcp = v; }, tr("預設關閉。開啟後每回合會多用一些 token。")),
           p.sandbox === "elevated" && !c.config.account && toggle(tr("可以執行裝在我個人資料夾的程式，例如 Python"), !!c.config.user_sandbox, (v) => { c.config.user_sandbox = v; }, tr("你的 Codex 用獨立帳號隔離，比較安全，但那個帳號執行不了裝在個人資料夾的程式。開啟後，這個 agent 改用 Codex 的一般沙箱，隔離較弱。")),
@@ -98,6 +98,15 @@ export function agentDialog(cur, preset) {
     draw();
     return form;
   });
+}
+
+/** 把使用者自己開的對話加進來：複製一段話，貼到那個對話。 */
+async function liveDialog() {
+  const r = await act(null, () => api("GET", "live/invite"));
+  if (r) dialog(tr("加入你自己開的對話"), (close) => h("div", { class: "stack" },
+    h("p", {}, tr("複製下面這段話，貼到這台電腦上任何一個 Claude Code 或 Codex 對話。它會自己加入，出現在「我的 agent」。")), command(r.text),
+    h("ul", {}, [tr("你和其他 agent 可以在 AgentHub 裡找它做事，它也能請其他 agent 幫忙。"), tr("它在原本的對話裡工作，用原本的權限；AgentHub 管不到它的權限，也算不出它在某個任務花了多少。"), tr("它只能參加只有你看得到的任務，組員不能指揮它。"), tr("關掉那個對話，它就不在了；重新打開後說「繼續等 AgentHub 的工作」。")].map((x) => h("li", {}, x))),
+    h("footer", {}, h("button", { type: "button", class: "btn primary", onclick: () => close() }, tr("完成")))), { class: "small" });
 }
 
 async function runTest(a, box, btn) {
@@ -119,7 +128,7 @@ export function teamView() {
       h("section", {}, list.length ? h("div", { class: "agents" }, list.map(card)) : h("div", { class: "card" }, empty(tr("還沒有 agent"), tr("從下面選一家開始。")))),
       h("section", {}, h("div", { class: "cardhead", style: { "margin-bottom": "10px" } }, withHelp(h("h2", {}, tr("這台電腦上可用的 AI")), [tr("AgentHub 直接用你電腦上已經裝好、登入好的 Claude Code 和 Codex，不會看到你的密碼。"), tr("剛安裝或剛登入，按「重新偵測」。同一家想用第二個帳號，按「加另一個帳號」，額度會分開算。")]), button(tr("重新偵測"), (e) => redetect(e.currentTarget), { class: "tiny", icon: "refresh", size: 14 })), h("div", { class: "providers" }, main.map(provCard))),
       h("section", {}, h("h2", {}, tr("用 API key 或本機模型")), h("div", { class: "card provlist" }, more.map(provRow))),
-      h("section", {}, h("h2", {}, tr("其他")), h("div", { class: "card provlist" }, S.providers.filter((p) => ["custom", "demo"].includes(p.id)).map(provRow))));
+      h("section", {}, h("h2", {}, tr("其他")), h("div", { class: "card provlist" }, S.providers.filter((p) => ["custom", "demo"].includes(p.id)).map(provRow), liveRow())));
   };
 
   function card(a) {
@@ -131,8 +140,8 @@ export function teamView() {
         { label: tr("移除"), icon: "trash", danger: true, onclick: async () => {
           if (await confirmBox(tr("移除 {0}？", a.name), tr("他不會再出現在新任務裡。過去的對話、檔案與用量都會保留。"), tr("移除"), { danger: true })) act(null, async () => { await api("DELETE", "agents/" + a.id); await refresh(); draw(); }, tr("已移除"));
         } }]) }, icon("dots"))),
-      h("dl", {}, accountName(a.provider, a.config.account) && [h("dt", {}, tr("帳號")), h("dd", {}, accountName(a.provider, a.config.account))], h("dt", {}, tr("模型")), h("dd", {}, modelName(p, a.model) + (a.effort ? tr("，思考強度{0}", effortName(a.effort)) : "")), a.provider !== "demo" && a.provider !== "custom" && [h("dt", {}, tr("權限")), h("dd", {}, PERM[a.permission][0])], a.role && [h("dt", {}, tr("專長")), h("dd", {}, a.role)]),
-      bad && h("p", { class: "status bad" }, icon("alert", 15), bad), result,
+      h("dl", {}, accountName(a.provider, a.config.account) && [h("dt", {}, tr("帳號")), h("dd", {}, accountName(a.provider, a.config.account))], a.provider === "live" ? [h("dt", {}, tr("資料夾")), h("dd", {}, a.config.folder || "—")] : [h("dt", {}, tr("模型")), h("dd", {}, modelName(p, a.model) + (a.effort ? tr("，思考強度{0}", effortName(a.effort)) : ""))], !["demo", "custom", "live"].includes(a.provider) && [h("dt", {}, tr("權限")), h("dd", {}, PERM[a.permission][0])], a.role && [h("dt", {}, tr("專長")), h("dd", {}, a.role)]),
+      bad ? h("p", { class: "status bad" }, icon("alert", 15), bad) : a.provider === "live" && h("p", { class: "status" }, icon("check", 15), tr("在等工作")), result,
       h("div", { class: "row" }, button(tr("編輯"), () => agentDialog(a), { class: "tiny" }), button(tr("測試連線"), (e) => runTest(a, result, e.currentTarget), { class: "tiny" })));
   }
 
@@ -143,6 +152,8 @@ export function teamView() {
   }
 
   const dropKey = (p) => p.has_key && button(tr("刪除 key"), async () => { if (await confirmBox(tr("刪除 {0} 的 API key？", p.label), tr("用這家公司的 agent 會無法工作，直到你再填一次。"), tr("刪除"), { danger: true })) act(null, async () => { await api("DELETE", "secrets/" + p.id); await refresh(); draw(); }, tr("已刪除")); }, { class: "tiny" });
+  const liveRow = () => h("div", {}, h("div", { class: "grow" }, h("b", {}, tr("你自己開的對話")), h("small", {}, tr("讓你在終端機或編輯器裡開的 Claude Code、Codex 也一起工作"))), button(tr("加入"), () => liveDialog(), { class: "tiny", icon: "plus", size: 14, aria: tr("加入你自己開的對話") }));
+
   const provRow = (p) => h("div", {}, h("div", { class: "grow" }, h("b", {}, p.label), h("small", {}, { custom: tr("任何能讀提示、印出答案的指令"), demo: tr("照劇本演出，免費") }[p.id] || (p.company === p.label ? tr("一個 key 使用多家模型") : p.company))),
     provState(p), dropKey(p), button(tr("新增"), () => agentDialog(null, p.id), { class: "tiny", icon: "plus", size: 14, aria: tr("加入 {0}", p.label) }));
 

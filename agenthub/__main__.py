@@ -199,6 +199,7 @@ def main():
     while not stop.wait(1):
         pass
     print(tr("  正在停止…"), flush=True)
+    app.pages.cancel()
     hub.close()
     httpd.shutdown()
     httpd.server_close()

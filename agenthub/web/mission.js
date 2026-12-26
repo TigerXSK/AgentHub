@@ -6,6 +6,7 @@ import { S, SPACE_HOME, active, agentOf, canManage, archiveMission, deleteMissio
 import { accountDialog, accountName, accountOf, loginCommand, withAccount } from "./accounts.js";
 import { composer as inputBox, touch } from "./composer.js";
 import { CONTEXT, askCompact, commandHelp, fullness, longness, parseCommand, whom } from "./compact.js";
+import { branchPane } from "./branches.js";
 import { filesPane, termPane, webPane } from "./panel.js";
 import { mustRestart } from "./power.js";
 import { tour } from "./home.js";
@@ -13,13 +14,13 @@ import { LANG, tr } from "./words.js";
 
 const TASK = { todo: [tr("待開始"), ""], doing: [tr("進行中"), ""], blocked: [tr("卡住"), "bad"], review: [tr("待驗收"), "warn"], done: [tr("完成"), "good"], cancelled: [tr("取消"), ""] };
 const STATUS = { queued: [tr("排隊中"), "clock"], delivered: [tr("已送達"), "check"], read: [tr("處理中"), "clock"], done: [tr("已處理"), "check"], failed: [tr("沒有完成"), "alert"], stopped: [tr("已停止"), "stop"], held: [tr("暫停，等待繼續"), "pause"] };
-const TABS = () => [["members", tr("agent"), "team"], ["tasks", tr("分工"), "list"], ["files", tr("檔案"), "folder"], S.me.host && ["web", tr("瀏覽器"), "globe"], S.me.host && ["term", tr("終端機"), "term"]].filter(Boolean);
+const TABS = (split) => [["members", tr("agent"), "team"], ["tasks", tr("分工"), "list"], ["files", tr("檔案"), "folder"], S.me.host && split && ["branches", tr("分支"), "branch"], S.me.host && ["web", tr("瀏覽器"), "globe"], S.me.host && ["term", tr("終端機"), "term"]].filter(Boolean);
 export const face = (name, size = "s") => h("span", { class: "face " + size, "aria-hidden": "true" }, [...(name || "?")][0].toUpperCase());
 
 export function missionView(id) {
   let d = null, limit = 200, to = null, closed = false, busy = false, again = false, box = null;
   let showInner = localStorage.inner !== "0", first = true;
-  let tab = TABS().some((x) => x[0] === localStorage.panelTab) ? localStorage.panelTab : "members", open = localStorage.panel !== "0" && innerWidth > 1000;
+  let tab = TABS(true).some((x) => x[0] === localStorage.panelTab) ? localStorage.panelTab : "members", open = localStorage.panel !== "0" && innerWidth > 1000;
   const live = {};
   const head = h("div", { class: "m-head" }), log = h("div", { class: "log", tabindex: 0, role: "log", "aria-label": tr("對話") });
   const notices = h("div"), typing = h("div"), hint = h("div", { class: "hint" });
@@ -63,6 +64,7 @@ export function missionView(id) {
   }
   function on(e) {
     if (e.t === "mission" && e.id === id || e.t === "reconnect" || e.t === "boot") load();
+    if (e.t === "doc" && e.id === id || e.t === "reconnect") panes.files.on(e);
     if (e.t === "live" && e.id === id) {
       live[e.agent] = e.text;
       const el = log.querySelector('[data-live="' + e.agent + '"]');
@@ -109,7 +111,7 @@ export function missionView(id) {
         shared() && h("span", { class: "tag word", title: m.team ? tr("團隊裡的每個人都看得到這個任務") : tr("只有你看得到這個任務") }, icon(m.team ? "people" : "lock", 13), m.team ? tr("團隊") : tr("只有我"))),
       h("button", { type: "button", class: "budget", title: tr("約當費用。按一下可以分配額度"), onclick: allocate }, h("span", { class: "num" }, money(m.spent)), h("span", { class: "muted" }, m.budget_usd === null ? tr("不限") : "/ " + money(m.budget_usd)),
         m.budget_usd !== null && meter(m.budget_usd ? m.spent / m.budget_usd : 1, { label: tr("任務預算已用") })),
-      h("div", { class: "views", role: "group", "aria-label": tr("右側面板") }, h("button", { type: "button", class: "bare", "aria-pressed": String(open), "aria-label": tr("右側面板"), title: open ? tr("收起右側面板") : tr("打開右側面板：{0}", TABS().map((x) => x[1]).join(tr("、"))), onclick: () => toggleOpen(!open) }, h("span", { style: { transform: "scaleX(-1)", display: "grid" } }, icon("side", 20)))),
+      h("div", { class: "views", role: "group", "aria-label": tr("右側面板") }, h("button", { type: "button", class: "bare", "aria-pressed": String(open), "aria-label": tr("右側面板"), title: open ? tr("收起右側面板") : tr("打開右側面板：{0}", TABS(m.split).map((x) => x[1]).join(tr("、"))), onclick: () => toggleOpen(!open) }, h("span", { style: { transform: "scaleX(-1)", display: "grid" } }, icon("side", 20)))),
     ]);
   }
 
@@ -396,7 +398,7 @@ export function missionView(id) {
     const p = providerOf(x.provider), resume = (label) => (mayAct() || mayEdit(x)) && button(label, (e) => act(e.currentTarget, () => patchMember(x.agent_id, { action: "resume" })), { class: "tiny primary" });
     const err = Object.values(d.turns).filter((t) => t.agent_id === x.agent_id && t.error).sort((a, b) => b.id - a.id)[0]?.error || "";
     const full = d.mission.budget_usd !== null && d.mission.spent >= d.mission.budget_usd;
-    const mine = (x.owner || "") === S.me.id, whose = mine ? "" : ownerName(x.owner), swap = mayEdit(x) && !["demo", "custom"].includes(x.provider) && button(tr("換模型"), (e) => pickModel(e.currentTarget, x), { class: "tiny", icon: "down", size: 13 });
+    const mine = (x.owner || "") === S.me.id, whose = mine ? "" : ownerName(x.owner), swap = mayEdit(x) && !["demo", "custom", "live"].includes(x.provider) && button(tr("換模型"), (e) => pickModel(e.currentTarget, x), { class: "tiny", icon: "down", size: 13 });
     let text, more, btns;
     const back = x.reason === "limit" && x.until ? tr("約 {0} 重置，到時會自動接著做。", when(x.until)) : "";
     if (x.reason === "share") {
@@ -460,7 +462,7 @@ export function missionView(id) {
       ...d.members.filter((y) => y.agent_id !== m.leader_id).map((y) => ({ label: y.name, note: ofWhom(y) + tr("・直接交給他，不經過 leader").slice(shared() ? 0 : 1), avatar: y, checked: to === y.agent_id, onclick: () => { to = y.agent_id; drawBar(); box.area.focus(); } })),
       d.members.length > 1 && { label: tr("所有人"), note: tr("每個人都會各自處理，用量也會變多"), icon: "team", checked: to === "all", onclick: () => { to = "all"; drawBar(); box.area.focus(); } },
     ]) }, x ? avatar(x, "s") : icon("team"), h("span", { class: "clip" }, x ? x.name : tr("所有人")), x && !to && h("span", { class: "muted word" }, "leader"), icon("down", 14)));
-    part(brain, [x?.agent_id, x?.use_model, x?.use_effort, x && mayEdit(x), p?.models?.length], () => !x || ["demo", "custom"].includes(x.provider) ? [] : h("button", { type: "button", class: "bare", disabled: !mayEdit(x), title: tr("{0} 用的模型與思考強度", x.name), "aria-haspopup": "dialog", onclick: (e) => pickModel(e.currentTarget, mem(x.agent_id), true) },
+    part(brain, [x?.agent_id, x?.use_model, x?.use_effort, x && mayEdit(x), p?.models?.length], () => !x || ["demo", "custom", "live"].includes(x.provider) ? [] : h("button", { type: "button", class: "bare", disabled: !mayEdit(x), title: tr("{0} 用的模型與思考強度", x.name), "aria-haspopup": "dialog", onclick: (e) => pickModel(e.currentTarget, mem(x.agent_id), true) },
       h("span", { class: "clip" }, modelName(p, x.use_model)), x.use_effort && h("span", { class: "muted word" }, effortName(x.use_effort)), icon("down", 14)));
     part(sendBox, [stop], () => stop ? h("button", { type: "button", class: "btn send", "aria-label": tr("全部暫停"), title: tr("全部暫停"), onclick: (e) => act(e.currentTarget, () => api("POST", "missions/" + id + "/pause")) }, icon("stop"))
       : h("button", { type: "button", class: "btn primary send", "aria-label": tr("送出"), title: tr("送出（Enter）"), onclick: submit }, icon("send")));
@@ -493,7 +495,7 @@ export function missionView(id) {
   const panes = {
     members: plain(membersPanel, () => [S.me.readonly, d.members.map((x) => ({ ...x, live: 0, last_event: 0, last_activity: 0, brief: 0, turn_id: 0 })), d.mission.leader_id, d.mission.spent, d.mission.budget_usd, S.people.map((x) => [x.name, x.online])]),
     tasks: plain(tasksPanel, () => [d.tasks, d.members.map((x) => x.name), d.files.length]),
-    files: filesPane(ctx), web: webPane(ctx), term: termPane(ctx),
+    files: filesPane(ctx), web: webPane(ctx), term: termPane(ctx), branches: branchPane(ctx),
   };
   const tabBar = h("div", { class: "p-tabs", role: "tablist", "aria-label": tr("右側面板"), onkeydown: (e) => {
     const all = [...tabBar.children], i = all.indexOf(document.activeElement), n = { ArrowRight: i + 1, ArrowLeft: i - 1 }[e.key];
@@ -527,9 +529,10 @@ export function missionView(id) {
   function drawPanel() {
     root.classList.toggle("open", open);
     if (!open) return;
+    if (tab === "branches" && !d.mission.split) tab = "files";
     size();
     const count = { tasks: d.tasks.filter((t) => !["done", "cancelled"].includes(t.status)).length, files: d.files.length };
-    part(tabBar, [tab, count, S.me.host], () => TABS().map(([v, label, ic]) => h("button", { type: "button", role: "tab", "aria-selected": String(v === tab), tabindex: v === tab ? 0 : -1, onclick: () => show(v) }, label, count[v] ? h("small", { class: "num" }, count[v]) : null)));
+    part(tabBar, [tab, count, S.me.host], () => TABS(d.mission.split).map(([v, label, ic]) => h("button", { type: "button", role: "tab", "aria-selected": String(v === tab), tabindex: v === tab ? 0 : -1, onclick: () => show(v) }, label, count[v] ? h("small", { class: "num" }, count[v]) : null)));
     tabBar.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     const p = panes[tab], fresh = p.el.parentNode !== stage;
     if (fresh) fill(stage, p.el);
@@ -577,7 +580,7 @@ export function missionView(id) {
       (mayAct() || edit) && x.state === "running" && { label: tr("停止這一回合"), icon: "stop", onclick: () => doit({ action: "stop" }) },
       (mayAct() || edit) && (["paused", "blocked", "error"].includes(x.state) ? { label: tr("恢復工作"), icon: "play", onclick: () => doit({ action: "resume" }) } : { label: tr("暫停他"), note: tr("先不要派工作給他"), icon: "pause", onclick: () => doit({ action: "pause" }) }),
       edit && null,
-      edit && !["demo", "custom"].includes(x.provider) && { label: tr("模型與思考強度"), note: tr("只影響這個任務"), icon: "gear", onclick: () => pickModel(btn, x) },
+      edit && !["demo", "custom", "live"].includes(x.provider) && { label: tr("模型與思考強度"), note: tr("只影響這個任務"), icon: "gear", onclick: () => pickModel(btn, x) },
       edit && { label: tr("分配額度"), icon: "gauge", onclick: allocate },
       boss() && !lead && { label: tr("改由他當 leader"), icon: "crown", onclick: async () => {
         if (await confirmBox(tr("改由 {0} 當 leader？", x.name), tr("還沒驗收的任務會一起交給他。新的 leader 看不到前任的對話，建議接著用一兩句話說明目前的狀況。"), tr("換 leader"))) act(null, () => patch({ leader_id: x.agent_id }), tr("leader 換成 {0}", x.name));

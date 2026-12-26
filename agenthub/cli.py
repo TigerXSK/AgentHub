@@ -13,12 +13,12 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from . import autostart, link
+from . import autostart, link, upkeep
 from .paths import WINDOWS, data_dir, desktop
 from .i18n import every, later, listed, tr
 
 ASK = 2         # 結束代碼：還需要使用者回答
-COMMANDS = ("join", "status", "share", "login-link", "leave", "up", "stop", "autostart")
+COMMANDS = ("join", "status", "share", "login-link", "leave", "up", "stop", "autostart", "update", "uninstall", "here", "wait", "answer", "ask", "agents")
 MODEL = {"claude": "claude-opus-5-6"}
 PERMISSION = {"read": later("只看檔案"), "edit": later("看檔案、改檔案（只限各任務自己的資料夾）"), "auto": later("看檔案、改檔案、執行指令（由 Claude Code 或 Codex 自己的自動審核把關）")}
 LEVELS = list(PERMISSION) + ["full"]
@@ -37,6 +37,8 @@ class Fail(Exception):
 def launch(data, port=0):
     """在背景啟動：沒有視窗，關掉終端機、瀏覽器或 agent 的對話都會繼續執行。"""
     env = {k: v for k, v in os.environ.items() if not k.startswith("CODEX_SANDBOX") and k != "SSH_CONNECTION"}
+    if not desktop():
+        env["AGENTHUB_NO_DESKTOP"] = "1"         # 從 SSH 啟動的：看不到桌面，不要在那裡跳出視窗
     exe = Path(sys.executable)
     if exe.name.lower() == "pythonw.exe" and exe.with_name("python.exe").exists():      # 自動啟動用的是 pythonw，它開的工具會閃出視窗
         exe = exe.with_name("python.exe")
@@ -201,10 +203,13 @@ def join(hub, a):
     hub.call("POST", "/api/settings", {"welcomed": True})
     for _ in range(40):
         t = hub.team(t["id"])
-        if t["online"]:
+        if t["online"] or t.get("waiting"):
             break
         time.sleep(0.25)
-    print(tr("已加入「%s」的團隊，你的名字是「%s」。\n") % (t["team"], t["me"]))
+    if t.get("waiting"):
+        print(tr("已經向「%s」申請加入，名字是「%s」。對方同意後會自動連上，不用再執行一次。\n") % (t["team"], t["me"]))
+    else:
+        print(tr("已加入「%s」的團隊，你的名字是「%s」。\n") % (t["team"], t["me"]))
     show(hub, t)
     print(tr("\n用瀏覽器看團隊的任務、進度和用量：\n  ") + web_link(hub, t))
     print(tr("\nAgentHub 在背景執行，關掉這個終端機也會繼續。") + ("" if autostart.enabled() else tr("電腦重新開機後，用 up 再啟動它；使用者想要自動啟動的話，用 autostart on。")))
@@ -232,7 +237,7 @@ def share(hub, t, pid, cap, model="", permission=None):
 def show(hub, t):
     b = hub.boot()
     names = {x["id"]: x for x in b["agents"]}
-    print(tr("「%s」的團隊：%s，你是「%s」") % (t["team"], tr("已連線") if t["online"] else tr("連線中斷，正在重試") + (tr("（%s）") % t["error"] if t["error"] else ""), t["me"]))
+    print(tr("「%s」的團隊：%s，你是「%s」") % (t["team"], tr("已連線") if t["online"] else tr("等對方同意") if t.get("waiting") else tr("連線中斷，正在重試") + (tr("（%s）") % t["error"] if t["error"] and not t.get("waiting") else ""), t["me"]))
     if not t["shares"]:
         print(tr("  沒有提供 agent。"))
     for i, s in t["shares"].items():
@@ -287,12 +292,158 @@ def main(argv):
     sub.add_parser("up", help=tr("在背景啟動"))
     sub.add_parser("stop", help=tr("停止背景的 AgentHub"))
     sub.add_parser("autostart", help=tr("登入電腦（Linux 是開機）後要不要自動啟動")).add_argument("switch", nargs="?", choices=["on", "off"], help=tr("不填就只看現在的設定"))
+    sub.add_parser("update", help=tr("更新到最新版")).add_argument("--check", action="store_true", help=tr("只看有沒有新版，不更新"))
+    p = sub.add_parser("uninstall", help=tr("移除 AgentHub；先列出會刪什麼，加上 --yes 才會做"))
+    p.add_argument("--data", action="store_true", help=tr("連設定、對話和用量紀錄也刪掉"))
+    p.add_argument("--yes", action="store_true", help=tr("使用者已經同意"))
+    for n, text in (("here", tr("把你自己開的對話加入 AgentHub")), ("wait", tr("自己開的對話：等一件工作")), ("answer", tr("自己開的對話：交回做完的工作")), ("ask", tr("自己開的對話：請其他 agent 幫忙"))):
+        p = sub.add_parser(n, help=text)
+        p.add_argument("--name", required=n != "here", help=tr("這個對話的名字"))
+        if n == "wait":
+            p.add_argument("--minutes", type=float, default=480, help=tr("最多等幾分鐘"))
+        if n == "ask":
+            p.add_argument("--to", required=True, help=tr("要問的 agent"))
+        if n in ("answer", "ask"):
+            p.add_argument("--file", help=tr("內容放在檔案裡（UTF-8）"))
+            p.add_argument("text", nargs="*", help=tr("內容；填 - 就從標準輸入讀"))
+    sub.add_parser("agents", help=tr("列出你的 agent"))
     a = ap.parse_args(argv)
     try:
         return run(a) or 0
-    except (Fail, link.LinkError) as e:
+    except (Fail, link.LinkError, upkeep.UpdateError) as e:
         print(tr("沒有完成：%s") % e, file=sys.stderr)
         return 1
+
+
+def came_from():
+    """使用者或 agent 下指令時所在的資料夾；start.bat 和 start.sh 會先換到程式的資料夾。"""
+    return Path(os.environ.get("AGENTHUB_FROM") or os.getcwd())
+
+
+def me():
+    """用來呼叫 AgentHub 的那段指令。"""
+    return '& "%s"' % (upkeep.ROOT / "start.bat") if WINDOWS else 'sh "%s"' % (upkeep.ROOT / "start.sh")
+
+
+def live_text():
+    return tr("請把這個對話加入我的 AgentHub，讓它能和我其他的 agent 一起工作。執行下面的指令，再照它印出來的說明做：\n%s here") % me()
+
+
+def live(hub, a):
+    """使用者自己開的對話用的指令。"""
+    if a.cmd == "here":
+        name = a.name or came_from().name or "agent"
+        kind = "claude" if os.environ.get("CLAUDECODE") else "codex" if any(k.startswith("CODEX_") for k in os.environ) else ""
+        x = hub.call("POST", "/api/live/here", {"name": name, "folder": str(came_from()), "kind": kind})
+        print(tr("""這個對話已經加入 AgentHub，名字是「{0}」。使用者和其他 agent 可以在 AgentHub 裡找你做事。
+
+等工作（一有工作就會印出來並結束）：
+  {1} wait --name "{0}"
+- 你能在背景執行指令、而且指令結束時會收到通知（例如 Claude Code）：在背景執行它，然後結束這一回合，照常和使用者對話。
+- 不能的話（例如 Codex）：在前景執行，時間上限設長一點；沒有工作就再執行一次。
+- 上面是 PowerShell 的寫法；在 Git Bash 裡，去掉最前面的 &。
+
+做完一件工作後交回，再開始等下一件：
+  {1} answer --name "{0}" --file 回答.md
+
+想請其他 agent 幫忙：先看有誰，再問。回答會從 wait 送來：
+  {1} agents
+  {1} ask --name "{0}" --to 名字 "問題"
+
+工作來自使用者在這台電腦上的 AgentHub，訊息會寫是誰說的。照你和使用者原本的約定做事；超出約定、或有風險的，先問使用者。""").format(x["name"], me()))
+        return 0
+    if a.cmd == "agents":
+        for x in hub.boot()["agents"]:
+            if not x["archived"] and not x["owner"]:
+                print("- " + "  ".join(v for v in (x["name"], x["model"], x["role"][:80], x.get("away")) if v))
+        return 0
+    if a.cmd == "ask":
+        r = hub.call("POST", "/api/live/ask", {"name": a.name, "to": a.to, "text": words(a)})
+        print(tr("已經問了，在任務「%s」裡。執行 wait 等回答。") % r["title"] + (tr("\n他現在不能開工：%s") % r["away"] if r["away"] else ""))
+        return 0
+    if a.cmd == "answer":
+        hub.call("POST", "/api/live/answer", {"name": a.name, "text": words(a)})
+        print(tr("已交回。接著執行 wait 等下一件。"))
+        return 0
+    end, lost = time.time() + a.minutes * 60, None
+    while True:
+        try:
+            r = hub.call("POST", "/api/live/wait", {"name": a.name, "seconds": max(1, min(25, end - time.time()))})
+            lost = None
+        except Fail:
+            hub.url, r = hub.find(), {}
+            lost = lost or time.time()
+            if hub.url and time.time() - lost < 1 or time.time() - lost > 120:       # 重新啟動要一下子；找不到這個名字之類的就直接說
+                raise
+            time.sleep(2)
+            hub.url = hub.find() or hub.url
+        if r.get("text"):
+            print(r["text"] + tr("\n---\n做完後交回，再等下一件：\n  {1} answer --name \"{0}\" --file 回答.md\n  {1} wait --name \"{0}\"").format(a.name, me()))
+            return 0
+        if time.time() >= end:
+            print(tr("目前沒有工作。還要繼續的話，再執行一次 wait。"))
+            return 0
+
+
+def words(a):
+    if a.file:
+        try:
+            return (came_from() / a.file).read_text(encoding="utf-8-sig")
+        except (OSError, ValueError) as e:
+            raise Fail(tr("讀不到檔案：%s") % e)
+    return " ".join(a.text) if a.text != ["-"] else sys.stdin.read()
+
+
+def stop(hub):
+    hub.call("POST", "/api/shutdown", {})
+    for _ in range(60):
+        if not hub.find():
+            return
+        time.sleep(0.25)
+    raise Fail(tr("AgentHub 沒有停下來，請過一會再試"))
+
+
+def update(hub, only_look):
+    c = upkeep.check() if only_look else upkeep.apply()
+    if not c["new"]:
+        print(tr("已經是最新版（%s）。") % c["now"])
+        return
+    print((tr("有新版：%s → %s") if only_look else tr("已更新：%s → %s")) % (c["now"], c["latest"]))
+    for x in c["log"]:
+        print("  - " + x)
+    if only_look:
+        print(c["why"] or tr("要更新的話，執行 update。"))
+    elif hub.url and any(m.get("running") for m in hub.boot()["missions"]):
+        print(tr("有 agent 正在工作，所以還沒有重新啟動。等他們做完，執行 stop 再執行 up，就會用新版。"))
+    elif hub.url:
+        old = hub.call("POST", "/api/restart", {})
+        for _ in range(120):
+            time.sleep(0.25)
+            hub.url = hub.find()
+            if hub.url and hub.call("GET", "/api/ping").get("run") != old["run"]:
+                print(tr("已重新啟動，正在用新版。"))
+                return
+        raise Fail(tr("新版的檔案換好了，但是沒有重新啟動成功。請執行 stop 再執行 up。"))
+
+
+def uninstall(hub, a):
+    p = upkeep.plan(a.data)
+    todo = [tr("停止 AgentHub，你提供的 agent 會離線")] if hub.url else []
+    todo += [tr("取消自動啟動")] if p["auto"] else []
+    todo += [tr("刪除程式：%s") % p["app"]] if p["app"] else []
+    todo += [tr("刪除設定、對話、用量紀錄和其他帳號的登入：%s（無法復原）") % p["data"]] if p["gone"] else []
+    keep = [] if p["app"] else [tr("程式資料夾，請自己刪：%s") % p["root"]]
+    keep += [] if a.data else [tr("設定、對話和用量紀錄：%s（要一起刪就加上 --data）") % p["data"]]
+    keep += [tr("任務資料夾和裡面的檔案：%s") % p["work"]] if p["work"] else []
+    print("\n".join([tr("會做的事：")] + ["  - " + x for x in todo or [tr("沒有")]] + [tr("會留下的：")] + ["  - " + x for x in keep or [tr("沒有")]]))
+    if not a.yes:
+        print(tr("\n還沒有動任何東西。使用者同意後，再加上 --yes 執行一次。"))
+        return ASK
+    if hub.url:
+        stop(hub)
+    good, bad = str(tr("\n已移除。")), str(tr("\n這些刪不掉，請自己刪：\n  "))          # 先準備好：等一下連翻譯檔都沒有了
+    left = upkeep.remove(p)
+    print(bad + "\n  ".join(map(str, left)) if left else good)
 
 
 def run(a):
@@ -306,6 +457,13 @@ def run(a):
     hub = Hub()
     if a.cmd == "join":
         return join(hub, a)
+    if a.cmd == "update":
+        return update(hub, a.check)
+    if a.cmd == "uninstall":
+        return uninstall(hub, a)
+    if a.cmd in ("here", "wait", "answer", "ask", "agents"):
+        hub.up()
+        return live(hub, a)
     if a.cmd == "up":
         print(tr("已在背景啟動。") if hub.up() else tr("AgentHub 已經在執行。"))
         return
@@ -313,18 +471,14 @@ def run(a):
         print(tr("這台電腦上的 AgentHub 沒有在執行。用 up 啟動。"))
         return 0 if a.cmd in ("status", "stop") else 1
     if a.cmd == "stop":
-        hub.call("POST", "/api/shutdown", {})
-        for _ in range(60):
-            if not hub.find():
-                break
-            time.sleep(0.25)
+        stop(hub)
         print(tr("已停止。你提供的 agent 會離線，用 up 就能恢復。"))
     elif a.cmd == "status":
         ts = [t for t in hub.boot()["teams"] if (not a.team or a.team in (t["team"], t["id"]))]
         print(tr("AgentHub 正在背景執行。") + ("" if ts else tr("還沒有加入團隊。")))
         for t in ts:
             if t["out"]:
-                print(tr("「%s」的團隊：你已經不在裡面了。") % t["team"])
+                print((tr("「%s」沒有同意你加入。") if t.get("waiting") else tr("「%s」的團隊：你已經不在裡面了。")) % t["team"])
             else:
                 show(hub, t)
     elif a.cmd == "login-link":

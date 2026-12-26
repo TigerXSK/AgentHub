@@ -310,6 +310,9 @@ button.chip:hover { border-color: var(--ctl); background: var(--sunk); } .chip s
 .filerow { display: flex; align-items: center; border-radius: 8px; } .filerow:hover { background: var(--hover); } .filerow > button { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; border: 0; background: none; padding: 5px 8px; text-align: left; font-size: 13.5px; border-radius: 8px; }
 .filerow > button > span { min-width: 0; display: grid; } .filerow .ico { color: var(--muted); }
 .tree .ico { color: var(--muted); } .tree .twist { transition: rotate .12s; } .tree [aria-expanded=true] > .twist { rotate: 90deg; } .tree small { margin-left: auto; white-space: nowrap; } .tree .void { padding: 3px 8px; }
+.d-count, .filerow > button > .d-count { display: inline-flex; gap: 6px; font-size: 12px; flex: none; } .d-count .plus { color: var(--good); } .d-count .minus { color: var(--bad); } .clashes { margin: 0; padding-left: 20px; overflow-wrap: anywhere; }
+dialog.patchbox { width: min(960px, calc(100vw - 32px)); } .patch { margin: 0; max-height: 64vh; overflow: auto; background: var(--sunk); border-radius: var(--r2); padding: 8px 0; font-size: 12.5px; line-height: 1.55; }
+.patch > * { display: block; width: max-content; min-width: 100%; padding: 0 12px; white-space: pre; } .patch .d-file { position: sticky; left: 0; padding-top: 10px; padding-bottom: 4px; } .patch .d-at { color: var(--muted); } .patch .d-add { background: var(--good-bg); } .patch .d-del { background: var(--bad-bg); }
 .viewer { flex: 1; min-height: 0; display: flex; flex-direction: column; } .v-bar { display: flex; align-items: center; gap: 2px; padding: 2px 8px 6px; min-width: 0; border-bottom: 1px solid var(--line2); } .v-bar b { font-weight: 600; font-size: 14px; } .v-bar input { min-height: 32px; padding: 4px 12px; border-radius: 16px; border-color: var(--line); font-size: 13px; }
 .v-body { flex: 1; min-height: 0; overflow: auto; background: var(--bg); } .v-body > .md { padding: 16px 20px 40px; } .v-body > iframe { width: 100%; height: 100%; border: 0; display: block; background: #fff; } .v-body > .pic { min-height: 100%; display: grid; place-items: center; padding: 16px; background: repeating-conic-gradient(light-dark(#eeebe0, #2b2b29) 0 25%, transparent 0 50%) 0 0 / 18px 18px; } .pic img { max-width: 100%; }
 .v-body:has(> iframe) { overflow: hidden; } .v-body table { font-size: 13px; } .v-body > .tablewrap { padding: 8px 14px 30px; } .v-body > .stack { padding: 16px; }
@@ -477,3 +480,14 @@ dialog .row > input:not([type=checkbox], [type=radio]) { flex: 1; }
 .examples { display: grid; grid-template-columns: minmax(0, 1fr); border-top: 1px solid var(--line); padding-top: 16px; } .examples h2 { font-size: 13px; font-weight: 500; color: var(--muted); padding: 0 10px 6px; }
 .examples button { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 36px; padding: 5px 10px; border: 0; border-radius: var(--r2); background: none; text-align: left; font-size: 14px; }
 .examples button:hover { background: var(--hover); } .examples b { font-weight: 500; white-space: nowrap; } .examples .ico, .examples span { color: var(--muted); } .examples span { flex: 1; min-width: 0; }
+
+/* 一起編輯檔案：看得到的字在底下那層（可以上色、放別人的游標），上面是透明字的輸入框 */
+.ed { position: relative; min-height: 100%; font: 13px/1.6 "Cascadia Mono", Consolas, "SF Mono", Menlo, "Noto Sans Mono CJK TC", monospace; }
+.ed > pre, .ed > textarea { margin: 0; padding: 12px 16px 40px; border: 0; font: inherit; letter-spacing: normal; tab-size: 4; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
+.ed > textarea { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; resize: none; overflow: hidden; background: none; color: transparent; caret-color: var(--ink); outline: 0; box-shadow: none; border-radius: 0; }
+.ed > textarea::selection { color: transparent; background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.ed.typing > textarea { color: var(--ink); } .ed.typing > pre { visibility: hidden; }
+.ed-marks { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.ed-mark { position: absolute; width: 2px; background: var(--c); } .ed-mark.still i { opacity: 0; } .ed-mark i { transition: opacity .3s; position: absolute; left: 0; bottom: 100%; padding: 0 5px; border-radius: 4px 4px 4px 0; background: var(--c); color: #fff; font: 600 11px/1.5 system-ui, sans-serif; white-space: nowrap; }
+.ed-state { display: flex; align-items: center; gap: 8px; margin-right: 6px; } .ed-state small.bad { color: var(--bad); max-width: 260px; }
+.ed-who { display: flex; gap: 4px; } .ed-who span { padding: 1px 8px; border-radius: 9px; font-size: 12px; background: color-mix(in srgb, var(--c) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 45%, transparent); }

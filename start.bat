@@ -1,6 +1,7 @@
 @echo off
 chcp 65001 >nul
 title AgentHub
+set "AGENTHUB_FROM=%CD%"
 cd /d "%~dp0"
 where py >nul 2>nul && (py -3 -m agenthub %* & goto end)
 where python >nul 2>nul && (python -m agenthub %* & goto end)

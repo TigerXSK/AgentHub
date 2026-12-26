@@ -3,11 +3,12 @@ import { h, fill, act, localApi, icon, button, dialog, field, moneyInput } from 
 import { tr } from "./words.js";
 
 const RANK = ["read", "edit", "auto", "full"];
-const CAN = [["read", tr("看檔案"), tr("讀檔與搜尋。這項一定會有。")], ["edit", tr("改檔案"), tr("只能改任務的工作資料夾。")], ["auto", tr("執行指令"), tr("由 Claude Code 或 Codex 自己的自動審核把關，有風險的動作會被擋下。")]];
+const CAN = [["read", tr("看檔案"), tr("讀檔與搜尋；任務資料夾裡的檔案，能下指令的組員也看得到。這項一定會有。")], ["edit", tr("改檔案"), tr("只能改任務的工作資料夾。")], ["auto", tr("執行指令"), tr("由 Claude Code 或 Codex 自己的自動審核把關，有風險的動作會被擋下。")]];
 const reach = (perm) => Math.max(0, RANK.indexOf(perm));
 
 /** 打勾的清單，例如「✓ 看檔案　✓ 改檔案　✗ 執行指令」。 */
 export function ticks(a, perm) {
+  if (a.provider === "live") return h("span", { class: "can" }, h("span", {}, icon("info", 13), tr("自己開的對話，能做什麼由那個對話決定")));
   if (a.provider === "custom") return h("span", { class: "can" }, h("span", {}, icon("info", 13), tr("自訂指令，能做什麼由它自己決定")));
   if (perm === "full") return h("span", { class: "can" }, h("span", { class: "all" }, icon("alert", 13), tr("完全放行：能改任何檔案、執行任何指令")));
   return h("span", { class: "can" }, CAN.map(([k, label], i) => h("span", { class: i <= reach(perm) ? "" : "no", title: (i <= reach(perm) ? tr("可以") : tr("不可以")) + label }, icon(i <= reach(perm) ? "check" : "x", 13), h("span", { class: "sr" }, i <= reach(perm) ? tr("可以") : tr("不可以")), label)));

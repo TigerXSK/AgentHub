@@ -1,6 +1,7 @@
 // 右側面板裡的檔案、瀏覽器、終端機。
 import { h, fill, api, act, url, icon, bytes, when, markdown, highlight, button, menu, select, empty, toast } from "./ui.js";
 import { S } from "./app.js";
+import { editor } from "./editor.js";
 import { terminal, termSize } from "./term.js";
 import { tr } from "./words.js";
 
@@ -22,14 +23,15 @@ export function csv(text, sep) {
   return rows.filter((r) => r.length > 1 || r[0]);
 }
 
-/** 檔案內容。文字一律當純文字處理，不會執行。file：{name, url, sub, sha, web} */
-export function viewer(file, { back, browse } = {}) {
+/** 檔案內容。文字一律當純文字處理，不會執行。file：{name, url, sub, sha, web, edit} */
+export function viewer(file, { back, browse, doc } = {}) {
   const kind = ext(file.name), join = file.url.includes("?") ? "&" : "?", body = h("div", { class: "v-body", tabindex: 0 }), tools = h("span", { class: "views" });
-  let raw = false, wrap = localStorage.wrap !== "0", text = null, blob = "";
+  let raw = false, wrap = localStorage.wrap !== "0", text = null, blob = "", part = false, ed = null;
   const nice = /^(md|markdown|csv|tsv|svg)$/.test(kind);
   const flip = (ic, label, on, fn) => h("button", { type: "button", class: "bare", "aria-pressed": String(on), "aria-label": label, title: label, onclick: () => { fn(); show(); } }, icon(ic));
   function show() {
-    fill(tools, text !== null && nice && flip("file", raw ? tr("看排版後的樣子") : tr("看原始文字"), raw, () => { raw = !raw; }), text !== null && (raw || !nice) && flip("menu", tr("太長的行自動換行"), wrap, () => { wrap = !wrap; localStorage.wrap = wrap ? "1" : "0"; }));
+    if (ed) return fill(tools, ed.state, button(tr("完成"), finish, { class: "tiny" }));
+    fill(tools, text !== null && file.edit && doc && button(tr("編輯"), write, { class: "tiny", icon: "edit", size: 14 }), text !== null && nice && flip("file", raw ? tr("看排版後的樣子") : tr("看原始文字"), raw, () => { raw = !raw; }), text !== null && (raw || !nice) && flip("menu", tr("太長的行自動換行"), wrap, () => { wrap = !wrap; localStorage.wrap = wrap ? "1" : "0"; }));
     if (text === null) return;
     if (!text) return fill(body, empty(tr("空白檔案")));
     if (nice && !raw) {
@@ -43,6 +45,11 @@ export function viewer(file, { back, browse } = {}) {
     const lines = text.replace(/\n$/, "").split("\n").length;
     fill(body, h("div", { class: "source" + (wrap ? " wrap" : "") }, !wrap && h("div", { class: "no", "aria-hidden": "true" }, Array.from({ length: Math.min(lines, 20000) }, (_, i) => i + 1).join("\n")), h("pre", { style: wrap ? { "grid-column": "1 / -1", "padding-left": "16px" } : null }, highlight(text, kind))));
   }
+  async function write(e) {
+    ed = await act(e.currentTarget, () => editor(doc, file.edit, kind));
+    if (ed) { fill(body, ed.el); show(); ed.focus(); }
+  }
+  async function finish() { const t = ed.text(); await ed.close(); ed = null; text = t; part = false; show(); }
   const web = file.web && /^html?$/.test(kind) && browse;
   const el = h("div", { class: "viewer" }, h("div", { class: "v-bar" }, back && h("button", { type: "button", class: "bare", "aria-label": tr("回到檔案清單"), title: tr("回到檔案清單"), onclick: back }, icon("left")),
     h("b", { class: "grow clip", title: file.name }, base(file.name)), tools, web && button(tr("預覽網頁"), () => browse(file.web), { class: "tiny", icon: "globe", size: 14 }),
@@ -54,18 +61,26 @@ export function viewer(file, { back, browse } = {}) {
     const type = r.headers.get("Content-Type");
     if (type.startsWith("image/")) return fill(body, h("div", { class: "pic" }, h("img", { src: file.url + join + "preview=1", alt: file.name })));
     if (type === "application/pdf") return fill(body, h("iframe", { src: file.url + join + "preview=1#navpanes=0&view=FitH", title: file.name }));
-    text = await r.text(); show();
-    if (r.headers.get("X-Truncated") === "1") body.append(h("p", { class: "v-foot" }, tr("檔案很大，只顯示前 200 KB。下載後可以看全部。")));
+    text = await r.text(); part = r.headers.get("X-Truncated") === "1"; show();
+    if (part) body.append(h("p", { class: "v-foot" }, tr("檔案很大，只顯示前 200 KB。下載後可以看全部。")));
   }).catch((e) => fill(body, empty(tr("沒辦法在這裡顯示"), e.message, h("a", { class: "btn", href: file.url, download: base(file.name) }, icon("down2"), tr("下載")))));
-  return { el, close: () => blob && URL.revokeObjectURL(blob) };
+  return { el, on: (e) => ed?.on(e), close: () => { ed?.close(); if (blob) URL.revokeObjectURL(blob); } };
 }
 
 /** 檔案分頁：資料夾樹、傳送過的檔案、agent 改過的檔案。ctx：{id, data, mem, browse} */
 export function filesPane(ctx) {
   const el = h("div", { class: "p-body" }), tree = h("div", { class: "tree", role: "tree", "aria-label": tr("資料夾") }), lists = h("div", { class: "stack tight" }), top = h("div", { class: "row", style: { "flex-wrap": "nowrap" } });
   let who = null, open = new Set(), cache = {}, view = null, sig = "", again = 0, scroll = 0;
-  const local = () => (S.me.host ? ctx.data().members.filter((x) => !x.owner) : []);
-  const file = (path, size) => ({ name: path, url: url("missions/" + ctx.id + "/file?who=" + who + "&path=" + encodeURIComponent(path)), sub: size === undefined ? "" : bytes(size), web: { who, path } });
+  const may = (id) => !S.me.readonly && !ctx.data().mission.archived && ctx.data().members.some((x) => x.agent_id === id && ((x.owner || "") === S.me.id || x.permission !== "read"));
+  // 看得到資料夾的人：主持人，和能下指令的組員。共用同一個專案的 agent 只列一次
+  const mem = () => ctx.data().members.find((x) => x.agent_id === who), here = (x = mem()) => S.me.host && !!x && !x.owner;
+  const proj = () => { const m = ctx.data().mission; return m.split ? "" : m.project_dir; }, shared = () => !!proj() || !S.me.host && ctx.data().mission.shared_dir;
+  function places() {
+    if (S.me.readonly) return [];
+    const all = ctx.data().members, own = all.filter((x) => !x.owner), lead = own.find((x) => x.agent_id === ctx.data().mission.leader_id) || own[0];
+    return [...(shared() ? [lead].filter(Boolean) : own), ...all.filter((x) => x.owner)].map((x) => ({ value: x.agent_id, label: shared() && !x.owner ? proj() ? base(proj()) : tr("專案資料夾") : tr("{0} 的資料夾", x.name) }));
+  }
+  const file = (path, size) => ({ name: path, url: url("missions/" + ctx.id + "/file?who=" + who + "&path=" + encodeURIComponent(path)), sub: size === undefined ? "" : bytes(size), web: here() ? { who, path } : null, edit: may(who) ? { who, path } : null });
 
   async function load(path) {
     try { cache[path] = await api("GET", "missions/" + ctx.id + "/tree?who=" + who + "&path=" + encodeURIComponent(path)); } catch (e) { if (path) { open.delete(path); delete cache[path]; } else cache[""] = { entries: [], error: e.message }; }
@@ -103,7 +118,7 @@ export function filesPane(ctx) {
   function show(f) {
     if (!view) scroll = el.scrollTop;
     view?.close();
-    view = viewer(f, { back: () => { hide(); if (who !== null) reload(); }, browse: S.me.host && ctx.browse });
+    view = viewer(f, { back: () => { hide(); if (who !== null) reload(); }, browse: S.me.host && ctx.browse, doc: ctx.id });
     el.classList.add("fill");
     fill(el, view.el);
   }
@@ -111,17 +126,17 @@ export function filesPane(ctx) {
   function compose() { fill(el, who !== null && [top, tree], lists); }
 
   function draw() {
-    const d = ctx.data(), mine = local(), proj = d.mission.project_dir;
-    if (mine.length && (who === null || !mine.some((x) => x.agent_id === who))) { who = (mine.find((x) => x.agent_id === d.mission.leader_id) || mine[0]).agent_id; open = new Set(); cache = {}; reload(); }
-    const now = JSON.stringify([d.files.length, d.files[0]?.id, Object.values(d.turns).map((t) => [t.id, t.changed]), mine.map((x) => x.name), who, proj]);
+    const d = ctx.data(), mine = places(), one = shared();
+    if (mine.length && (who === null || !mine.some((x) => x.value === who))) { who = (mine.find((x) => x.value === d.mission.leader_id) || mine[0]).value; open = new Set(); cache = {}; reload(); }
+    const now = JSON.stringify([d.files.length, d.files[0]?.id, Object.values(d.turns).map((t) => [t.id, t.changed]), mine, who]);
     if (now === sig) return;
     sig = now;
-    fill(top, h("span", { class: "grow" }, proj ? h("b", { class: "clip", style: { display: "block" }, title: proj }, base(proj)) : select(mine.map((x) => ({ value: x.agent_id, label: tr("{0} 的資料夾", x.name) })), who, (v) => { who = v; open = new Set(); cache = {}; sig = ""; reload(); draw(); }, { "aria-label": tr("看誰的資料夾") })),
+    fill(top, h("span", { class: "grow" }, mine.length === 1 ? h("b", { class: "clip", style: { display: "block" }, title: proj() || null }, mine[0].label) : select(mine, who, (v) => { who = v; open = new Set(); cache = {}; sig = ""; reload(); draw(); }, { "aria-label": tr("看誰的資料夾") })),
       h("button", { type: "button", class: "bare", "aria-label": tr("重新整理"), title: tr("重新整理"), onclick: (e) => act(e.currentTarget, reload) }, icon("refresh")),
-      h("button", { type: "button", class: "bare", "aria-label": tr("用檔案總管打開"), title: tr("用檔案總管打開"), onclick: (e) => act(e.currentTarget, () => api("POST", "missions/" + ctx.id + "/reveal", { project: !!proj })) }, icon("open")));
+      here() && h("button", { type: "button", class: "bare", "aria-label": tr("用檔案總管打開"), title: tr("用檔案總管打開"), onclick: (e) => act(e.currentTarget, () => api("POST", "missions/" + ctx.id + "/reveal", { project: !!proj() })) }, icon("open")));
     const seen = new Set(), made = [];
     for (const t of Object.values(d.turns).sort((a, b) => b.id - a.id)) for (const p of JSON.parse(t.changed || "[]")) {
-      const k = (proj ? "" : t.agent_id) + p;
+      const k = (one && !d.members.some((x) => x.agent_id === t.agent_id && x.owner) ? "" : t.agent_id) + p;
       if (!seen.has(k)) { seen.add(k); made.push({ p, t }); }
     }
     const card = (ic, name, onclick, down, note) => h("div", { class: "filerow" }, h("button", { type: "button", title: name, onclick }, icon(ic, 16), h("span", {}, h("span", { class: "clip" }, name), h("small", { class: "clip" }, note))), down && h("a", { class: "bare", href: down, download: base(name), "aria-label": tr("下載 {0}", name), title: tr("下載") }, icon("down2")));
@@ -133,8 +148,8 @@ export function filesPane(ctx) {
     if (!view) compose();
   }
   const sent = (f) => ({ name: f.name, url: url("files/" + f.id), sub: tr("第 {0} 版・{1}", f.version, bytes(f.size)), sha: f.sha256 });
-  const changed = (p, t) => ({ name: p, url: url("turns/" + t.id + "/file?path=" + encodeURIComponent(p)), sub: tr("{0} 改過", ctx.mem(t.agent_id).name), web: ctx.data().members.some((x) => x.agent_id === t.agent_id && !x.owner) ? { who: t.agent_id, path: p } : null });
-  return { el, draw, show, sent, changed, refresh: () => { if (who !== null && Date.now() - again > 1500) { again = Date.now(); reload(); } }, close: () => view?.close() };
+  const changed = (p, t) => ({ name: p, url: url("turns/" + t.id + "/file?path=" + encodeURIComponent(p)), sub: tr("{0} 改過", ctx.mem(t.agent_id).name), web: ctx.data().members.some((x) => x.agent_id === t.agent_id && !x.owner) ? { who: t.agent_id, path: p } : null, edit: may(t.agent_id) ? { who: t.agent_id, path: p } : null });
+  return { el, on: (e) => view?.on(e), draw, show, sent, changed, refresh: () => { if (who !== null && Date.now() - again > (here() ? 1500 : 5000)) { again = Date.now(); reload(); } }, close: () => view?.close() };
 }
 
 /** 瀏覽器分頁：看 agent 做的網頁、這台電腦上跑起來的網站，或其他網址。 */
@@ -201,7 +216,7 @@ export function termPane(ctx) {
   }
   function plus(e) {
     const d = ctx.data(), mine = d.members.filter((x) => !x.owner);
-    if (d.mission.project_dir || mine.length < 2) return make(mine[0]?.agent_id);
+    if (d.mission.project_dir && !d.mission.split || mine.length < 2) return make(mine[0]?.agent_id);
     menu(e.currentTarget, mine.map((x) => ({ label: tr("在 {0} 的資料夾開啟", x.name), avatar: x, onclick: () => make(x.agent_id) })));
   }
   function pick(t) {
@@ -218,7 +233,7 @@ export function termPane(ctx) {
   }
   function draw() {
     if (!started) { ready = start(); return; }
-    const mine = ctx.data().members.filter((x) => !x.owner), name = (t) => ctx.data().mission.project_dir ? t.info.shell : mine.find((x) => x.dir && t.info.cwd.toLowerCase() === x.dir.toLowerCase())?.name || t.info.shell;
+    const mine = ctx.data().members.filter((x) => !x.owner), name = (t) => ctx.data().mission.project_dir && !ctx.data().mission.split ? t.info.shell : mine.find((x) => x.dir && (t.info.cwd.toLowerCase() + "/").replaceAll("\\", "/").startsWith(x.dir.toLowerCase().replaceAll("\\", "/") + "/"))?.name || t.info.shell;
     fill(tabs, all.map((t) => h("span", { class: "t-tab" + (t === cur ? " on" : "") }, h("button", { type: "button", role: "tab", "aria-selected": String(t === cur), title: t.info.shell + "\n" + t.info.cwd, onclick: () => pick(t) }, icon("term", 15), name(t) + (t.dead ? tr("（已結束）") : "")),
       h("button", { type: "button", class: "bare", "aria-label": tr("關閉這個終端機"), title: tr("關閉"), onclick: () => shut(t) }, icon("x", 13)))),
     all.length ? h("button", { type: "button", class: "bare", "aria-label": tr("開新的終端機"), title: tr("開新的終端機"), "aria-haspopup": "menu", onclick: plus }, icon("plus", 16)) : null);

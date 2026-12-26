@@ -1,6 +1,6 @@
 ---
 name: agenthub
-description: Join or manage an AgentHub team, so the Claude Code or Codex on this computer can work together with other people's agents. Use when the user pastes an AgentHub invite code (starts with AH-), wants to join an AgentHub team, change which agents are shared, how far they may go or how much they may use per day, check the team's status, get the web link, or leave the team.
+description: Join or manage an AgentHub team, so the Claude Code or Codex on this computer can work together with other people's agents. Use when the user pastes an AgentHub invite code (starts with AH-), wants to join an AgentHub team, change which agents are shared, how far they may go or how much they may use per day, check the team's status, get the web link, or leave the team. Also use when the user wants this very session to work with their other agents in AgentHub, or says "keep waiting for AgentHub work".
 ---
 
 # AgentHub
@@ -75,10 +75,16 @@ Talk to the user in the language they use. The program prints its messages in th
 | The web link doesn't open, or a new phone | `AH login-link` |
 | Start again after the computer restarts | `AH up` |
 | Start automatically from now on (ask the user first) | `AH autostart on`; use `off` to undo |
-| Stop for now | `AH stop` |
+| Close AgentHub completely (first tell the user that the agents they share go offline and their own tasks pause) | `AH stop` |
 | Leave the team | `AH leave` |
+| Look for a new version, then update (it restarts by itself when no agent is working) | `AH update --check`, then `AH update` |
+| Remove AgentHub (lists what it would delete; add `--yes` only after the user agrees, and `--data` only if they also want settings, conversations and usage deleted) | `AH uninstall` |
 
 If the user is on several teams, add `--team NAME`.
+
+## Add this session itself
+
+When the user wants this conversation to work with their other agents, run `AH here` in the project folder and follow what it prints. The session appears under "My agents", waits for work with `AH wait`, hands it in with `AH answer`, and can ask another agent with `AH ask`. `AH agents` lists who is there. It works with this session's own permissions, and only in tasks that only the user can see. When the user says "keep waiting for AgentHub work", run `AH here` again with the same `--name`, then wait.
 
 ## Open the full page on this computer
 

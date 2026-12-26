@@ -17,12 +17,14 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
+from . import branches
 from . import files as filelib
 from . import tools
 from .accounts import Accounts, homes
 from .adapters import build
 from .adapters.base import Result, Turn, short
 from .db import new_id, now
+from .docs import Docs
 from .paths import WINDOWS, default_workspace, slug, write_private
 from .people import CWD, HOME, PERMISSIONS, Denied, People, allowed, new_range
 from .teams import Teams
@@ -39,7 +41,7 @@ DEFAULT_RULES = later("""1. 只改自己工作資料夾裡的檔案；要給別�
 4. 不讀取也不傳送密碼、金鑰與登入檔。
 5. 節省額度：訊息簡短，不重複做別人已經在做的事。""")
 DEFAULTS = {"max_parallel": 4, "stall_minutes": 10, "idle_kill_minutes": 60, "limit_warn": 80, "limit_stop": 95,
-            "scan_seconds": 60, "remote_minutes": 30, "auto_compact": 0}
+            "scan_seconds": 60, "remote_minutes": 30, "auto_compact": 0, "ask_on_close": 1}
 # 對話到這個程度就提醒壓縮：佔上限的幾成，或每次回應都要重讀這麼多 token
 CTX_PART, CTX_LONG = 0.7, 200_000
 RETRY = (60, 300, 900, 1800)          # 暫時連不上時，隔多久自動再試（秒）
@@ -68,6 +70,8 @@ class Ctx:
         self.read = self.stalled = False
         self.waiting = False         # 這回合問了使用者或隊友，任務還沒做完
         self.base = (0, 0, 0, 0)
+        self.split = bool(mission["split"]) and not agent["owner"]          # 他有自己的 git 分支
+        self.cwd = mission["project_dir"] or member["dir"]        # 用分支時，開工前會換成他自己的那一份
         self.job = self.focus = ""   # job="compact"：這一回合只壓縮對話，focus 是要保留的重點
         self.packed = None           # 這一回合壓縮過：{before, after}
         self.was = ("idle", "")      # 壓縮前的狀態，做完要還原
@@ -101,6 +105,7 @@ class Hub:
         self.people = People(self)
         self.teams = Teams(self)
         self.terminals = Terminals()
+        self.docs = Docs(notify)
         usage.homes = lambda: homes(db, self.data)
         self.detected = {}
         self.base_url = ""
@@ -148,6 +153,7 @@ class Hub:
 
     def close(self):
         self.closing = True
+        self.docs.close()
         self.terminals.close()
         self.teams.close()
         self.people.stop()
@@ -272,13 +278,18 @@ class Hub:
         return a and _agent(a)
 
     def agents(self, archived=False):
-        return [_agent(a) for a in self.db.all("SELECT * FROM agents WHERE archived=0 OR ? ORDER BY ord, created", int(archived))]
+        rows = [_agent(a) for a in self.db.all("SELECT * FROM agents WHERE archived=0 OR ? ORDER BY ord, created", int(archived))]
+        for a in rows:
+            a["away"] = self.adapters["live"].away(a["id"]) if a["provider"] == "live" else ""
+        return rows
 
     def share(self, aid, on, cap=None, allow=None):
         """要不要讓團隊使用自己的這個 agent、一天最多用多少、可以做到哪裡。"""
         a = self.agent(aid)
         if not a or a["owner"]:
             raise HubError(tr("找不到這個 agent"))
+        if on and a["provider"] == "live":
+            raise HubError(tr("自己開的對話不能提供給團隊：它的權限由那個對話決定，AgentHub 限制不了。"))
         a["config"]["share"] = {"on": bool(on), "cap": _money(cap), "allow": new_range(a["permission"], a["share"], allow)}
         self.db.update("agents", {"id": aid}, config=json.dumps(a["config"], ensure_ascii=False))
         self.notify("agents")
@@ -317,7 +328,7 @@ class Hub:
         if permission not in PERMISSIONS:
             raise HubError(tr("不認得的權限"))
         cfg = dict(cur["config"] if cur else {})
-        for k in ("path", "command", "base_url", "key_env"):
+        for k in ("path", "command", "base_url", "key_env", "folder", "kind"):
             if k in d.get("config", {}):
                 cfg[k] = str(d["config"][k]).strip()
         for k in ("user_mcp", "user_sandbox"):
@@ -375,6 +386,8 @@ class Hub:
             if kind == "usage":
                 got["usage"] = kw
         ad = self.adapters[a["provider"]]
+        if ad.away(aid):
+            return {"ok": False, "kind": "error", "error": ad.away(aid), "text": "", "seconds": 0}
         with tempfile.TemporaryDirectory(prefix="agenthub-") as tmp:
             t = Turn(agent=a, prompt=tr("這是連線測試。請只回覆：OK"), cwd=tmp, model=a["model"], effort=a["effort"],
                      permission="read", scratch=tmp, emit=emit, home=self.accounts.home(a["config"].get("account", "")))
@@ -434,13 +447,17 @@ class Hub:
         project = str(d.get("project_dir") or "").strip()
         if project and not os.path.isdir(os.path.expanduser(project)):
             raise HubError(tr("找不到資料夾：%s") % project)
+        split = bool(project and d.get("split"))
+        start = self._git(branches.base, os.path.expanduser(project)) if split else ""
         mid = new_id()
         team = bool(person or d.get("team") or any(self.agent(i)["owner"] for i in ids))
+        if team:
+            self._no_live(ids)
         title = str(d.get("title") or "").strip()[:80] or tr("新任務 ") + datetime.now().strftime("%m-%d %H:%M")
         base = Path(self.db.get_setting("workspace") or default_workspace()).expanduser()
         folder = base / ("%s-%s-%s" % (datetime.now().strftime("%Y%m%d"), slug(title, 30), mid[:4]))
         folder.mkdir(parents=True)
-        self.db.insert("missions", id=mid, title=title, status="active", team=int(team), creator=person, leader_id=leader, dir=str(folder),
+        self.db.insert("missions", id=mid, title=title, status="active", team=int(team), creator=person, leader_id=leader, dir=str(folder), split=int(split), base=start,
                        project_dir=str(Path(project).expanduser().resolve()) if project else "",
                        rules=str(d.get("rules") or self.db.get_setting("rules") or DEFAULT_RULES),
                        budget_usd=_money(d.get("budget_usd")), created=now(), updated=now(),
@@ -455,6 +472,140 @@ class Hub:
         self.notify("missions")
         return self.mission(mid)
 
+    # ---- 使用者自己開的對話 ----
+    def _no_live(self, ids):
+        """組員也能在團隊任務裡下指令，所以不讓自己開的對話參加：它的權限由那個對話決定。"""
+        names = [self.agent(i)["name"] for i in ids if self.agent(i)["provider"] == "live"]
+        if names:
+            raise HubError(tr("「%s」是你自己開的對話，只能用在只有你看得到的任務") % listed(names))
+
+    def here(self, name, folder, kind=""):
+        """一個對話來報到：同名的沿用，沒有就新增。"""
+        live, a = self.adapters["live"], next((x for x in self.agents() if x["name"].lower() == name.strip().lower()), None)
+        if a and (a["provider"] != "live" or live.desk(a["id"]).waiting):
+            raise HubError(tr("已經有叫「%s」的 agent，請換一個名字") % name)
+        d = {"name": name, "provider": "live", "model": "live", "config": {"folder": folder, "kind": kind}}
+        a = self.save_agent(d, a["id"] if a else None)
+        live.desk(a["id"]).seen = now()
+        self.db.run("UPDATE members SET session_id=NULL, rules_ack=0, brief=NULL WHERE agent_id=?", a["id"])       # 可能是新的對話，身分和規則重新交代
+        self.notify("agents")
+        return self.agent(a["id"])
+
+    def live(self, name):
+        a = next((x for x in self.agents() if x["provider"] == "live" and x["name"].lower() == str(name).strip().lower()), None)
+        if not a:
+            raise HubError(tr("沒有叫「%s」的對話，請先用 here 加入") % name)
+        return a
+
+    def ask(self, name, to, text):
+        """自己開的對話主動請別的 agent 幫忙；同一個對話都在同一個任務裡問。"""
+        me = self.live(name)
+        other = next((x for x in self.agents() if not x["owner"] and x["id"] != me["id"] and x["name"].lower() == to.strip().lstrip("@").lower()), None)
+        if not other:
+            raise HubError(tr("沒有叫「%s」的 agent。可用：%s") % (to, listed(x["name"] for x in self.agents() if not x["owner"] and x["id"] != me["id"]) or tr("（沒有其他人）")))
+        key = "talk:" + me["id"]
+        m = self.db.one("SELECT * FROM missions WHERE id=? AND archived=0", self.db.get_setting(key) or "")
+        if not m:
+            m = self.create_mission({"title": tr("%s 找人幫忙") % me["name"], "members": [me["id"], other["id"]], "leader_id": me["id"], "budget_usd": 5})
+            self.db.set_setting(key, m["id"])
+        elif not self.member(m["id"], other["id"]):
+            self.update_mission(m["id"], {"add_members": [other["id"]]})
+        self.db.update("missions", {"id": m["id"]}, auto_turns=0)
+        if m["status"] == "paused":
+            self.resume(m["id"])
+        self.post(m["id"], me["id"], other["id"], text, expect_reply=1)
+        return {"mission": m["id"], "title": m["title"], "away": self.people.unavailable(self.member(m["id"], other["id"]))}
+
+    # ---- 各用自己的 git 分支 ----
+    @staticmethod
+    def _git(fn, *args):
+        try:
+            return fn(*args)
+        except branches.Conflict as e:
+            raise HubError(tr("分支上還有 %d 個檔案的衝突沒解完：%s") % (len(e.files), listed(e.files[:8])))
+        except branches.BranchError as e:
+            raise HubError(str(e))
+
+    def workdir(self, m, x):
+        """agent 實際工作的資料夾：自己的、共用的專案，或專案裡自己那個分支。"""
+        if not m["project_dir"]:
+            home = (self.agent(x["agent_id"])["config"] or {}).get("folder") if x["provider"] == "live" else ""
+            return home if home and os.path.isdir(home) else x["dir"]          # 自己開的對話，在它原本的資料夾工作
+        if not m["split"]:
+            return m["project_dir"]
+        d, branch = self._git(branches.ensure, m, x, x["name"])
+        if branch != x["branch"]:
+            self.db.update("members", {"mission_id": m["id"], "agent_id": x["agent_id"]}, branch=branch)
+            x["branch"] = branch
+        return str(d)
+
+    def _keep_work(self, m, x, text):
+        """回合結束：把他改的東西 commit 到他的分支。"""
+        try:
+            branches.save(self.workdir(m, x), text)
+        except branches.Conflict as e:
+            self._system(m["id"], tr("%s 的分支還有衝突沒解完：%s。先不存成新的 commit，等他改好。") % (x["name"], listed(e.files[:8])), "warn")
+        except (HubError, branches.BranchError, OSError) as e:
+            self._system(m["id"], tr("%s 改的檔案沒有存進他的分支：%s") % (x["name"], e), "warn")
+
+    def branch_view(self, mid):
+        """每個 agent 的分支改了什麼。"""
+        m = self.mission(mid)
+        if not m["split"]:
+            raise HubError(tr("這個任務沒有使用分支"))
+        rows = [dict(self._git(branches.status, m["project_dir"], m["base"], x["branch"]), agent_id=x["agent_id"], name=x["name"], branch=x["branch"],
+                     leader=x["agent_id"] == m["leader_id"], running=(mid, x["agent_id"]) in self.running) for x in self.members(mid) if x["branch"]]
+        return {"project": dict(branches.info(m["project_dir"]), dir=m["project_dir"]), "rows": rows}
+
+    def branch_patch(self, mid, aid, path=""):
+        m, x = self.mission(mid), self.member(mid, aid)
+        if not x or not x["branch"]:
+            raise LookupError
+        return self._git(branches.patch, m["project_dir"], m["base"], x["branch"], path)
+
+    def land(self, mid, aid):
+        """使用者按了「合併進專案」。"""
+        m, x = self.mission(mid), self.member(mid, aid)
+        if not x or not x["branch"]:
+            raise LookupError
+        if (mid, aid) in self.running:
+            raise HubError(tr("%s 還在工作，等這一回合結束再合併") % x["name"])
+        self._git(branches.save, self.workdir(m, x), m["title"])
+        try:
+            new = branches.land(m["project_dir"], x["branch"], m["title"])
+        except branches.Conflict as e:
+            return {"conflict": e.files}
+        except branches.BranchError as e:
+            raise HubError(str(e))
+        if not new:
+            raise HubError(tr("沒有新的內容要合併"))
+        self._system(mid, tr("%s 的分支已經合併進專案。") % x["name"])
+        self._changed(mid)
+        return {"ok": True}
+
+    def _tool_merge_work(self, c, a):
+        m, who = c.mission, str(a["from"]).strip()
+        me = self.member(*c.key)
+        if c.agent["owner"]:
+            raise HubError(tr("你不在這台電腦上，不能合併分支"))
+        d = self.workdir(m, me)
+        self._git(branches.save, d, m["title"])
+        if who.lower() in ("project", *map(str.lower, every("專案"))):
+            todo = [(tr("專案"), self._git(branches.git, m["project_dir"], "rev-parse", "HEAD"))]
+        else:
+            todo = [(x["name"], self.member(m["id"], x["agent_id"])["branch"]) for x in self._who(c, who, True) if x["agent_id"] != USER]
+        out = []
+        for name, ref in todo:
+            try:
+                new = bool(ref) and branches.merge(d, ref, tr("合併 %s 的成果") % name)
+                out.append((tr("已合併 %s 的成果。") if new else tr("%s 沒有新的內容。")) % name)
+            except branches.Conflict as e:
+                out.append(tr("合併 %s 時有衝突，這些檔案兩邊都改了：%s。請打開它們，把 <<<<<<< 到 >>>>>>> 之間改成正確的內容並刪掉記號；改完後再合併下一個，或直接結束這一回合，AgentHub 會存好。") % (name, listed(e.files)))
+                break
+            except branches.BranchError as e:
+                raise HubError(str(e))
+        return "\n".join(out)
+
     # ---- 永久刪除 ----
     def mission_folder(self, mid):
         """刪除前給使用者看的：任務資料夾裡有什麼、能不能一起刪。"""
@@ -468,7 +619,7 @@ class Hub:
                         n += 1
                     except OSError:
                         pass
-        return {"dir": m["dir"], "project_dir": m["project_dir"], "files": n, "size": size, "exists": bool(m["dir"]) and d.is_dir(), "why": self._keep_folder(m)}
+        return {"dir": m["dir"], "project_dir": m["project_dir"], "split": m["split"], "files": n, "size": size, "exists": bool(m["dir"]) and d.is_dir(), "why": self._keep_folder(m)}
 
     def _keep_folder(self, m):
         """不能刪資料夾的理由；空字串代表可以。只刪 AgentHub 自己為這個任務建立的那一個。"""
@@ -490,7 +641,7 @@ class Hub:
             raise HubError(tr("請先封存這個任務，再永久刪除"))
         if any(k[0] == mid for k in list(self.running)):
             raise HubError(tr("還有 agent 正在停下來，請過幾秒再試"))
-        d, trash = Path(m["dir"] or "."), None
+        d, trash, mine = Path(m["dir"] or "."), None, [x["branch"] for x in self.members(mid) if x["branch"]]
         if files and d.is_dir():
             why = self._keep_folder(m)
             if why:
@@ -515,6 +666,8 @@ class Hub:
         left = ""
         if trash:
             _rmtree(trash)
+            if m["split"]:
+                branches.forget(m["project_dir"], mine)
             left = str(trash) if trash.exists() else ""
         self.notify("missions")
         self._changed(mid)
@@ -539,6 +692,9 @@ class Hub:
         for k in ("batch_reports", "peer_chat", "archived", "team"):
             if k in d:
                 kw[k] = int(bool(d[k]))
+        crew = [x["agent_id"] for x in self.members(mid)] + [i for i in d.get("add_members") or [] if self.agent(i)]
+        if d.get("team", m["team"]) or any(self.agent(i)["owner"] for i in crew):
+            self._no_live(crew)
         if "team" in d and not d["team"] and any(x["owner"] for x in self.members(mid)):
             raise HubError(tr("有組員的 agent 參加，不能改成只有自己看得到"))
         if "max_auto_turns" in d:
@@ -758,7 +914,9 @@ class Hub:
         a = self.agent(aid)
         owner = a["owner"] if a else ""
         most = (a["remote"].get("parallel") or 4) if owner else self.setting("max_parallel")
-        return sum(1 for c in list(self.running.values()) if c.agent["owner"] == owner) >= most
+        if a and a["provider"] == "live":           # 不是 AgentHub 開的程式，不占名額
+            return False
+        return sum(1 for c in list(self.running.values()) if c.agent["owner"] == owner and c.agent["provider"] != "live") >= most
 
     def _nudge(self, mid):
         """沒有人在工作、也沒有訊息在排隊，卻還有任務沒結案：提醒 leader 一次，免得悄悄停在半路。"""
@@ -819,7 +977,7 @@ class Hub:
                 self._system(mid, tr("團隊已連續自動進行 %d 回合，先停下來讓你確認方向。") % mission["auto_turns"], "warn")
                 return
             self.db.update("missions", {"id": mid}, auto_turns=mission["auto_turns"] + 1)
-        if mem["owner"]:
+        if mem["owner"] or mem["provider"] == "live":
             self.people.back(mission, mem)
         self._start(mission, mem, msgs)
 
@@ -843,6 +1001,8 @@ class Hub:
     def _watchdog(self):
         stall, kill = self.setting("stall_minutes") * 60, self.setting("idle_kill_minutes") * 60
         for c in list(self.running.values()):
+            if c.agent["provider"] == "live":       # 看不到它在做什麼；可能正在和使用者討論
+                continue
             idle = now() - c.last_event
             if kill and idle > kill:
                 c.stop_reason = c.stop_reason or "idle"
@@ -1071,7 +1231,7 @@ class Hub:
 
     def _folders(self, c):
         """開工前確認資料夾還在。專案資料夾是使用者的，不替他重建；自己的工作資料夾不見了就補一個空的，並說清楚。"""
-        project, own = c.mission["project_dir"], Path(c.member["dir"])
+        project, own = c.mission["project_dir"], Path(c.member["dir"])          # 用分支時，下一步的 workdir 會補上
         if project and not os.path.isdir(project):
             raise HubError(tr("找不到專案資料夾「%s」。請放回原來的位置再按「重試」，或開一個新任務重新選資料夾。") % project)
         if own.is_dir():
@@ -1082,17 +1242,18 @@ class Hub:
     def _run(self, c):
         ad = self.adapters[c.agent["provider"]]
         mid, aid = c.key
-        cwd = c.mission["project_dir"] or c.member["dir"]
+        cwd = ""
         away = c.agent["owner"]      # 組員的 agent：在他的電腦上執行
         try:
             if not away:
                 self._folders(c)
+                cwd = c.cwd = self.workdir(c.mission, c.member)
             before = None if away or c.job else filelib.snapshot(cwd)
             scratch = self.data / "sessions" / mid / aid
             scratch.mkdir(parents=True, exist_ok=True)
             mates = self.members(mid)
             leader = next((m["name"] for m in mates if m["agent_id"] == c.mission["leader_id"]), "")
-            agent = dict(c.agent, is_leader=c.is_leader, hub_tools=tools.visible(c.is_leader),
+            agent = dict(c.agent, is_leader=c.is_leader, hub_tools=tools.visible(c.is_leader, c.split),
                          teammates=[m["name"] for m in mates if m["agent_id"] != aid],
                          leader_name="" if c.is_leader else leader)
             prompt, brief = (c.focus, None) if c.job else self._prompt(c, ad)
@@ -1113,6 +1274,8 @@ class Hub:
                                rules_ack=0 if c.packed or c.job else c.mission["rules_version"], brief=None if c.packed or c.job else brief)
             if not away and not c.job:
                 touched = filelib.changed(before, filelib.snapshot(cwd))
+            if c.split:
+                self._keep_work(c.mission, c.member, "%s: %s" % (c.agent["name"], c.mission["title"]))
         except HubError as e:
             r, touched = Result(False, error=str(e), kind="error"), []
         except Exception as e:
@@ -1290,7 +1453,7 @@ class Hub:
         mid, aid = c.key
         key = kw.get("key") or "hub:%d:%s" % (c.turn_id, secrets.token_hex(4))
         self.usage.ingest([{"k": key, "s": src, "sid": c.member["session_id"] or "", "th": "", "sub": 0,
-                            "cwd": c.mission["project_dir"] or c.member["dir"], "m": kw["model"], "t": now(), "i": kw["i"],
+                            "cwd": c.cwd, "m": kw["model"], "t": now(), "i": kw["i"],
                             "cr": kw["cr"], "w5": kw["w5"], "w1": kw["w1"], "o": kw["o"], "r": kw["r"],
                             "mission": mid, "agent": aid}], account=c.account)
         fixed = kw.get("cost") if "cost" in kw else 0 if kw.get("free") else None
@@ -1377,10 +1540,13 @@ class Hub:
         if spread:
             lines.append(tr("隊友分屬不同的人，各自用自己的帳號與額度。") + (tr("分派時讓大家的用量平均一點，優先找剩餘額度多、目前在線的人；有人離線或額度用完就改派別人。") if c.is_leader else ""))
         away = c.agent["owner"]
-        lines += ["", tr("## 資料夾"), tr("- 工作資料夾：%s") % (CWD if away else c.mission["project_dir"] or c.member["dir"])]
+        lines += ["", tr("## 資料夾"), tr("- 工作資料夾：%s") % (CWD if away else c.cwd)]
         if spread:
             lines.append(tr("  不同電腦的資料夾互不相通。要給別人看的檔案一定要用 send_files 傳過去，只說檔案路徑對方打不開。"))
-        if c.mission["project_dir"] and not away:
+        if c.split:
+            lines.append(tr("  這是專案的一份獨立副本，在你自己的 git 分支「%s」上，隊友也各有自己的分支，所以不會互相覆蓋。不要切換分支，也不用自己 commit：每一回合結束時 AgentHub 會替你存好。") % c.member["branch"])
+            lines.append(tr("  隊友完成的東西在他的分支上，要用 merge_work 合併過來才看得到。") + (tr("大家都交件後，把成果合併到你的分支並確認可以用；使用者會從你的分支合併回專案。分派時不必要求隊友 commit。") if c.is_leader else ""))
+        elif c.mission["project_dir"] and not away:
             lines.append(tr("  這是全隊共用的專案資料夾，修改前先確認沒有隊友正在改同一個檔案。"))
         lines.append(tr("- 收件匣（別人傳來的檔案）：%s") % (HOME + "/inbox" if away else os.path.join(c.member["dir"], "inbox")))
         if c.member["remote"]["os"] == "windows" if away else WINDOWS:
@@ -1389,7 +1555,7 @@ class Hub:
         if ad.mcp or ad.id.startswith("api-"):
             lines.append(tr("用 agenthub 的工具傳訊息（send_message）、傳檔案（send_files）、問使用者（ask_user）、看狀態（team_status）。"))
         else:
-            lines.append(tools.protocol(c.is_leader))
+            lines.append(tools.protocol(c.is_leader, c.split))
         if c.is_leader:
             lines.append(tr("要交付給使用者的檔案，用 send_files 傳給「使用者」") + (tr("；已經放在專案資料夾裡的不用傳。") if c.mission["project_dir"] else tr("。")))
         lines.append(tr("請用使用者的語言回答。"))
@@ -1476,6 +1642,8 @@ class Hub:
         try:
             if not spec:
                 raise HubError(tr("沒有這個工具：%s") % name)
+            if spec["split"] and not c.mission["split"]:
+                raise HubError(tr("這個任務沒有使用分支"))
             if spec["leader"] and not c.is_leader:
                 raise HubError(tr("只有 leader 能用這個工具"))
             if c.cancel.is_set():
@@ -1514,7 +1682,7 @@ class Hub:
                 out.append(self.files.add(c.mission, p, c.agent["id"], to, note, name=str(f["name"])))
                 p.unlink()
             return out
-        roots = [c.mission["project_dir"] or c.member["dir"], c.member["dir"]]
+        roots = [c.cwd, c.member["dir"]]
         src = [self.files.resolve(p, roots) for p in paths or []]
         return [self.files.add(c.mission, p, c.agent["id"], to, note) for p in src]
 
@@ -1717,7 +1885,7 @@ class Hub:
             x["job"] = c.job if c else ""
             x["compact_focus"] = self.adapters[x["provider"]].focus
             x["compacts"], x["ctx_need"] = self.adapters[x["provider"]].compacts, self.needs_compact(x)
-            x["priced"] = x["provider"] in ("demo", "api-ollama", "api-lmstudio") or bool(_priced(x["use_model"]))
+            x["priced"] = x["provider"] in ("demo", "live", "api-ollama", "api-lmstudio") or bool(_priced(x["use_model"]))
         msgs = self.db.all("SELECT * FROM (SELECT * FROM messages WHERE mission_id=? ORDER BY id DESC LIMIT ?) ORDER BY id", mid, limit)
         turns = self.db.all("SELECT * FROM turns WHERE mission_id=? ORDER BY id DESC LIMIT 200", mid)
         ids = [t["id"] for t in turns if t["status"] == "running"]

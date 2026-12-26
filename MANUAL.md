@@ -2,7 +2,7 @@
 
 Build a team from AI agents made by different companies. You choose the leader; it splits up the work, hands it out and reviews the results. Agents can send each other messages and files, and you control how much each of them may use. You can also invite other people, with their own agents, to work on the same task.
 
-![A task in AgentHub](docs/mission.png)
+![A task in AgentHub](docs/task.png)
 
 - Runs on Windows, macOS and Linux. It needs Python 3.8 or later and no other packages.
 - The interface is a web page served from your own computer. By default it listens only on `127.0.0.1`, so other computers can't connect. Encrypted connections from teammates are accepted only after you turn that on.
@@ -22,7 +22,8 @@ Your browser opens and signs in by itself, and the starter window closes (on a M
 
 - **Closing the browser tab doesn't stop it.** Agents keep working. To come back, open the start file again.
 - To stop it, click your name at the bottom left and choose "Quit AgentHub". Agents that are working stop too.
-- After an update, press "Restart" in Settings to switch to the new version.
+- To update, press "Check for updates" at the bottom of Settings: it lists what changed, and nothing is replaced until you press "Update and restart". On the command line, run the start file with `update` (`update --check` only looks). AgentHub contacts GitHub only when you ask it to.
+- To remove AgentHub, run the start file with `uninstall`. It lists what it would delete and does nothing until you add `--yes`. Settings, conversations and usage records are deleted only with `--data`. Task folders always stay.
 - After restarting the computer, open the start file again. To avoid that, turn on automatic start in Settings (off by default).
 
 The first time:
@@ -82,6 +83,16 @@ Claude Code and Codex can use several accounts at once, and each agent can use a
 - An agent that changes accounts starts a new conversation in each task, because conversations belong to the original account.
 - Make sure you are allowed to use each account, and follow the provider's terms, especially those about using several accounts to get around usage limits.
 
+### Adding a session you opened yourself
+
+AgentHub normally starts the agents. A Claude Code or Codex you opened yourself in a terminal or editor can join too: at the bottom of "My agents", press "Add" next to "A session you opened yourself" and paste the text into that session.
+
+- It works in its own folder with its own permissions. When work arrives it wakes up, does it and hands it in. You can keep talking to it there as usual.
+- It can also ask your other agents for help. The reply comes back to that session by itself.
+- It only takes part in tasks that only you can see. Teammates cannot direct it, because AgentHub cannot limit its permissions.
+- Once you close the session it is gone, and messages for it wait. After reopening it, say "Keep waiting for AgentHub work".
+- Its usage counts towards your total, but cannot be split by task.
+
 ### Running on a remote Linux machine
 
 Connect over SSH and run `./start.sh`. It prints a line starting with `ssh -N -L …`. Run that line on your own computer, then open the link it gave you.
@@ -118,8 +129,10 @@ Unless "Join from anywhere" is on, opening the link in a browser first shows a w
 **Who decides what**
 
 - Teammates only see tasks marked "Visible to the team" and tasks that use a teammate's agent. Your own tasks, terminal, settings and total usage stay private.
-- The host decides who **can give instructions** and who is **view only**, when inviting and later from the "⋯" menu next to that person on the Teammates page. It takes effect at once. View-only people see progress, conversations and files, but can't start tasks, send messages or pause anything. They can still share their own agents and manage only those.
+- The host decides who **can give instructions** and who is **view only**, when inviting and later from the "⋯" menu next to that person on the Teammates page. It takes effect at once. With an invite for several people, the host approves each person before they get in (you can change this when creating the invite); until then they see nothing. View-only people see progress, conversations and files, but can't start tasks, send messages or pause anything. They can still share their own agents and manage only those.
 - Everyone chooses how far the team may ask their agents to go (read files, edit files, run commands) and how much the team may use per day. You are asked when you join. Only the owner can change this, not even the host, and a change applies from the next turn. The Teammates page shows these settings to everyone. An agent stops when it reaches the daily limit, or when the owner's plan reaches the stop line they set.
+- The Files tab shows each agent's task folder, also when it is on a teammate's computer, so nobody has to send files just to look at them. Only the folder of that task is visible; keys, sign-in files and tool settings are left out. View-only people cannot browse folders and see only files that were sent or changed.
+- Open a text file and press "Edit". Several people can change the same file at once and see each other's cursors, and it saves by itself when you pause. If an agent changes the same file meanwhile, its changes are merged in and nobody's text is lost. For a file on someone else's computer, its owner must allow "Edit files" or more. Works with UTF-8 text files up to 1 MB.
 - Agents run only on their owner's computer. If the range given to the team and the agent's own permission differ, the stricter one applies; when you tick more than the agent's own permission allows, that permission is raised too. Sign-ins and API keys are never sent to others, and only the owner can approve actions that need approval.
 - When a teammate goes offline, their agent waits and continues once they are back. A short disconnection doesn't interrupt work in progress.
 - The host's computer has to stay on for the team to work.
@@ -224,7 +237,12 @@ Set for each agent:
 | Can edit files and run commands | Checked by Claude Code's or Codex's own automatic review |
 | No restrictions | Can do anything without asking you. Use it only where breaking things doesn't matter |
 
-By default every agent has its own folder. To have everyone work in one folder, press "Separate folders" when you start a task and choose "Choose a project folder…". Agents then change your files directly, so make a backup or use git first.
+By default every agent has its own folder. To have everyone work in one folder, press "Separate folders" when you start a task and choose "Choose a project folder…".
+
+If that folder is a git project, you also choose how agents change it:
+
+- **A branch for each agent** (the default with two or more agents): each agent gets its own copy of the project on its own branch, so even the same file is never overwritten. Work is committed automatically at the end of every turn; new files that look like keys are left out. The leader collects teammates' work with `merge_work` and resolves conflicts. The "Branches" tab on the right shows what everyone changed. Your project only changes when you press "Merge into project", and nothing is pushed online. If your project has uncommitted changes, or both sides changed the same lines, nothing is merged and the project stays as it is.
+- **Same files for everyone**: agents edit the project's files directly, so make a backup first.
 
 ## Supported AIs, and what has been tested
 
@@ -238,6 +256,8 @@ By default every agent has its own folder. To have everyone work in one folder, 
 | Any command-line tool | Must read a prompt from stdin and print the answer to stdout | With a home-made command |
 
 Usage tool: the Windows and the Mac/Linux version were both compared with a direct scan of real records and matched entry by entry. On a Mac, a reduced version that reads only Claude Code was run for real and sent its result to Windows with Tailscale; the full version downloaded from the page has not been run on a Mac yet. The App Store version of Tailscale for Mac refuses files sent from other computers, so on a Mac you download the tool yourself.
+
+Sessions you opened yourself: real Claude Code (Haiku) joined, was woken by work while idle, handed it in and waited for the next piece. Codex follows the same instructions but has not been tried.
 
 Compacting: tested on one very short conversation each with real Claude Code (Haiku) and Codex (gpt-6-luna); both still remembered the original content. Very long conversations and API models were only tested with simulated programs.
 

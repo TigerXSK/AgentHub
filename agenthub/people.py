@@ -67,6 +67,10 @@ class Gone(Exception):
     """這一回合在這裡已經結束了，組員的電腦應該停手。"""
 
 
+class Waiting(link.LinkError):
+    """要等主持人同意。"""
+
+
 class Denied(RuntimeError):
     pass
 
@@ -213,10 +217,11 @@ class People:
             raise link.LinkError(tr("團隊裡已經有人叫「%s」，請換一個名字。%s") % (name, tr("如果那就是你，請開團隊的人給你一個登入連結，就能用原本的身分進來。") if pid else ""))
         return name
 
-    def invite(self, uses=1, days=7, readonly=False):
+    def invite(self, uses=1, days=7, readonly=False, approve=None):
+        """approve：用這份邀請進來的人，要主持人同意才進得來。沒說的話，給好幾個人用的才要。"""
         if not self.server:
             raise link.LinkError(tr("請先開放組員加入"))
-        return self._ticket(max(1, min(50, int(uses))), max(1, min(30, int(days))), readonly=readonly)
+        return self._ticket(max(1, min(50, int(uses))), max(1, min(30, int(days))), readonly=readonly, approve=int(uses) > 1 if approve is None else approve)
 
     def again(self, pid, days=7):
         """給已經在團隊裡的人：換裝置登入，或把自己電腦上的 agent 帶進來。用一次就失效，進來還是同一個人。"""
@@ -230,14 +235,14 @@ class People:
             self.db.run("DELETE FROM invites WHERE id=(SELECT id FROM invites WHERE person=? ORDER BY created LIMIT 1)", pid)
         return dict(self._ticket(1, days, p), name=p["name"])
 
-    def _ticket(self, uses, days, person=None, readonly=False):
+    def _ticket(self, uses, days, person=None, readonly=False, approve=False):
         secret, end = link.new_passcode(), now() + days * 86400
-        self.db.insert("invites", id=new_id(), secret=hashed(link.plain(secret)), created=now(), expires=end, uses=uses, left=uses, person=person["id"] if person else "", readonly=int(bool(readonly)))
+        self.db.insert("invites", id=new_id(), secret=hashed(link.plain(secret)), created=now(), expires=end, uses=uses, left=uses, person=person["id"] if person else "", readonly=int(bool(readonly)), approve=int(bool(approve)))
         self.hub.notify("people")
         addrs = self.addrs()
         urls = [link.show_address(a) if a[0].startswith("https://") else "https://%s:%d" % a for a in addrs][:4]
         # 通行碼放在 # 後面：瀏覽器不會把這一段送出去，所以不會留在任何連線紀錄裡，通訊軟體預覽連結時也看不到內容
-        return {"code": link.encode_invite(self.my_name(), addrs, self.cert()[2], secret, person["name"] if person else ""), "expires": end, "uses": uses, "passcode": secret, "readonly": bool(readonly),
+        return {"code": link.encode_invite(self.my_name(), addrs, self.cert()[2], secret, person["name"] if person else ""), "expires": end, "uses": uses, "approve": bool(approve), "passcode": secret, "readonly": bool(readonly),
                 "urls": urls, "link": urls[0] + "/#join=" + secret if urls else "", "anywhere": bool(addrs) and addrs[0][0].startswith("https://")}
 
     def join(self, d):
@@ -264,10 +269,26 @@ class People:
             if not str(name or "").strip():
                 raise NeedName()
             code, pid = link.new_passcode(), new_id()
-            self.db.insert("people", id=pid, name=self._free_name(name, "new"), token="", joined=now(), seen=now(), info="{}", readonly=row["readonly"], **{"pass": hashed(link.plain(code))})
+            self.db.insert("people", id=pid, name=self._free_name(name, "new"), token="", joined=now(), seen=now(), info="{}", readonly=row["readonly"], waiting=row["approve"], **{"pass": hashed(link.plain(code))})
             self.db.update("invites", {"id": row["id"]}, left=row["left"] - 1)
         self.hub.notify("people")
         return self.person(pid), code
+
+    def accept(self, pid):
+        p = self.person(pid)
+        if not p or p["removed"]:
+            raise link.LinkError(tr("找不到這個人"))
+        self.db.update("people", {"id": pid}, waiting=0)
+        self.hub.notify("people")
+
+    def waiting(self):
+        """用邀請進來、還在等主持人同意的人。"""
+        return [{k: p[k] for k in ("id", "name", "joined", "readonly")} for p in self.people() if p["waiting"]]
+
+    def hold(self, who):
+        """還沒同意的人什麼都看不到，也不能做事；只能取消申請。"""
+        if who["waiting"]:
+            raise Waiting(tr("已經通知「%s」了，對方同意後就會自動進去。") % self.my_name())
 
     def set_readonly(self, pid, on):
         """開團隊的人決定誰可以下指令。馬上生效；他提供的 agent 不受影響。"""
@@ -360,16 +381,16 @@ class People:
             self.hub.notify("people")
             self.hub.wake.set()
 
-    def outdated(self, pid):
-        """組員的 AgentHub 太舊，還不會壓縮對話；可以就回傳空字串。"""
+    def outdated(self, pid, need=(1, 3)):
+        """組員的 AgentHub 太舊，還沒有這項功能（預設是壓縮對話）；可以就回傳空字串。"""
         r = self.db.one("SELECT info FROM people WHERE id=?", pid) if pid else None
         ver = [int(x) for x in re.findall(r"\d+", (json.loads(r["info"] or "{}").get("version") if r else "") or "0")][:2]
-        return tr("%s 的 AgentHub 版本太舊，請他更新之後再試。") % self.name(pid) if r and ver < [1, 3] else ""
+        return tr("%s 的 AgentHub 版本太舊，請他更新之後再試。") % self.name(pid) if r and ver < list(need) else ""
 
     def unavailable(self, mem):
         """組員的 agent 現在不能開工的原因；可以就回傳空字串。"""
         if not mem["owner"]:
-            return ""
+            return self.hub.adapters[mem["provider"]].away(mem["agent_id"])
         who, r = self.name(mem["owner"]), mem["remote"]
         if mem["archived"]:
             return tr("%s 已經離開團隊。") % who
@@ -586,7 +607,7 @@ class People:
         """組員回報的一筆用量。單價一律用這裡的牌價算，所有人才能放在一起比；代號加上人，才不會蓋到別人的紀錄。"""
         ev = {k: max(0, int(kw.get(k) or 0)) for k in ("i", "cr", "w5", "w1", "o", "r")}
         ev.update(model=clean(kw.get("model"), 80), key="p:%s:%s" % (agent["owner"], clean(kw.get("key"), 120)) if kw.get("key") else None)
-        if agent["provider"] == "demo":
+        if agent["provider"] in ("demo", "live"):
             ev["cost"] = max(0.0, float(kw.get("cost") or 0))
         elif agent["provider"] in ("api-ollama", "api-lmstudio"):
             ev["free"] = True
@@ -629,27 +650,50 @@ class People:
         keep = Path(t["dir"]) / ".files" / ("turn-%d" % turn) / hashlib.sha256(rel.encode()).hexdigest()[:20]
         if keep.is_file():
             return keep
-        s = self.states.get(t["owner"])
-        if not s or not self.online(t["owner"]):
-            raise link.LinkError(tr("這個檔案在 %s 的電腦上，他現在離線。") % self.name(t["owner"]))
-        fid, f = secrets.token_hex(12), {"ask": {"turn": turn, "path": rel}, "sent": False, "done": threading.Event(), "error": "", "keep": keep}
+        self._ask(t["owner"], {"turn": turn, "path": rel}, keep, 60)
+        return keep
+
+    def _ask(self, pid, ask, keep=None, wait=30):
+        """請組員的 AgentHub 做一件小事，等它回答。keep：對方會傳一個檔案過來，存到這裡。"""
+        s = self.states.get(pid)
+        if not s or not self.online(pid):
+            raise link.LinkError(tr("這個檔案在 %s 的電腦上，他現在離線。") % self.name(pid))
+        fid, f = secrets.token_hex(12), {"ask": ask, "sent": False, "done": threading.Event(), "error": "", "keep": keep, "data": None}
         with self.cond:
             s.fetch[fid] = f
             self.cond.notify_all()
-        ok = f["done"].wait(60)
+        end = time.time() + wait
+        while not f["done"].wait(0.5) and time.time() < end and self.online(pid):
+            pass
+        ok = f["done"].is_set()
         s.fetch.pop(fid, None)
         if not ok or f["error"]:
-            raise link.LinkError(f["error"] or tr("%s 的電腦沒有回應，請再試一次。") % self.name(t["owner"]))
-        return keep
+            raise link.LinkError(f["error"] or tr("%s 的電腦沒有回應，請再試一次。") % self.name(pid))
+        return f["data"]
 
-    def fetched(self, person, fid, path=None, error=""):
+    def ask(self, mem, what, keep=None, need=(1, 15), wait=30):
+        """看組員電腦上，他的 agent 在這個任務裡的資料夾。"""
+        why = self.outdated(mem["owner"], need)
+        if why:
+            raise link.LinkError(why)
+        return self._ask(mem["owner"], dict(what, mission=mem["mission_id"], agent=mem["remote"]["rid"]), keep, wait)
+
+    def may_browse(self, person, mid):
+        """能下指令的人才能翻整個資料夾：他本來就能請 agent 把裡面的檔案讀出來。"""
+        self._mission(mid)
+        if person["readonly"]:
+            raise Denied(self.readonly_note())
+
+    def fetched(self, person, fid, path=None, error="", data=None):
         s = self.states.get(person["id"])
         f = s and s.fetch.get(fid)
         if not f:
             raise Gone()
-        if path:
+        if path and f["keep"]:
             f["keep"].parent.mkdir(parents=True, exist_ok=True)
             Path(path).replace(f["keep"])
+        elif isinstance(data, dict):
+            f["data"] = data
         else:
             f["error"] = clean(error, 200) or tr("拿不到這個檔案。")
         f["done"].set()
@@ -689,6 +733,8 @@ class People:
         """所有人（主持人的代號是空字串），任何 agent 都看得到。"""
         out = [{"id": "", "name": self.my_name(), "host": True, "online": True, "seen": now()}]
         for p in self.people():
+            if p["waiting"]:
+                continue
             i = json.loads(p["info"] or "{}")
             s = self.states.get(p["id"])
             out.append({"id": p["id"], "name": p["name"], "host": False, "online": self.online(p["id"]), "looking": bool(self.looking.get(p["id"])), "joined": p["joined"],
@@ -705,9 +751,9 @@ class People:
     def view(self):
         """主持人的管理畫面。"""
         c = self.conf()
-        return {"on": bool(self.server), "wanted": c["on"], "error": self.error, "name": self.my_name(), "port": c["port"], "extra": c["extra"], "public": dict(self.public.view(), wanted=c["public"]),
+        return {"on": bool(self.server), "wanted": c["on"], "error": self.error, "name": self.my_name(), "port": c["port"], "extra": c["extra"], "public": dict(self.public.view(), wanted=c["public"]), "waiting": self.waiting(),
                 "addrs": [link.show_address(a) for a in self.addrs()] if self.server else [], "people": self.listing(), "limits": self.limits(),
-                "invites": self.db.all("SELECT id, created, expires, uses, left, readonly FROM invites WHERE person='' AND left>0 AND expires>? ORDER BY created", now())}
+                "invites": self.db.all("SELECT id, created, expires, uses, left, readonly, approve FROM invites WHERE person='' AND left>0 AND expires>? ORDER BY created", now())}
 
     # ---- 組員能看、能做的事 ----
     def visible(self, mid):
@@ -762,6 +808,11 @@ class People:
         if key == ("GET", "missions", 2):
             self._mission(parts[1])
             return self._strip(h.mission_view(parts[1], max(1, min(5000, int(q.get("limit", 200))))))
+        if key == ("GET", "missions", 3) and sub == "tree":
+            self.may_browse(person, parts[1])
+            return app.tree(parts[1], q, True)
+        if key == ("POST", "missions", 3) and sub == "doc" or key[1:] == ("docs", 2) and method in ("GET", "POST"):
+            return app.doc(method, parts, q, body, person)
         if key == ("POST", "missions", 1):
             ok = {a["id"] for a in h.agents() if a["owner"] or (a.get("share") or {}).get("on")}
             if not set(body.get("members") or []) <= ok:
@@ -814,7 +865,7 @@ class People:
 
     def _strip(self, v):
         """主持人電腦上的路徑與內部編號不給別人看。"""
-        v["mission"].update(dir="", project_dir="")
+        v["mission"].update(shared_dir=bool(v["mission"]["project_dir"] and not v["mission"]["split"]), dir="", project_dir="")
         for m in v["members"]:
             for k in ("dir", "session_id", "brief"):
                 m.pop(k, None)

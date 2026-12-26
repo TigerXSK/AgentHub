@@ -80,6 +80,10 @@ class Adapter:
         """問現在的訂閱額度，不能花掉額度。回傳 {"windows": [{min, used, resets}], "who": 帳號, "plan": 方案}；問不到回 None。"""
         return None
 
+    def away(self, aid):
+        """這個 agent 現在不能開工的原因；可以就回傳空字串。"""
+        return ""
+
     # 能不能壓縮對話：把前面的內容整理成摘要，之後每次回應重讀的量就少很多
     compacts = False
     focus = True                  # 壓縮時可以指定一定要保留的重點

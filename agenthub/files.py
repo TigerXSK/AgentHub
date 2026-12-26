@@ -39,6 +39,41 @@ def is_secret(name):
     return bool(_SECRET.match(os.path.basename(name.replace("\\", "/"))))
 
 
+# 不給別人看的資料夾：登入資料、版本紀錄，以及會改變工具行為的設定
+_PRIVATE = _SECRET_DIRS | {".git", ".vscode", ".husky", ".idea", ".gemini", ".cursor"}
+_NOISE = {".git", "__pycache__", "node_modules", ".DS_Store"}
+
+
+def within(root, rel, shared=False):
+    """root 底下的路徑；跑到外面，或看起來是金鑰的檔案，都當作找不到。shared：看的人不是這台電腦的主人，再擋掉更多。"""
+    root = Path(root).resolve()
+    p = (root / str(rel or "").lstrip("/\\")).resolve()
+    parts = p.relative_to(root).parts if p == root or root in p.parents else None
+    if parts is None or any(is_secret(x) for x in parts) or shared and (_PRIVATE & {x.lower() for x in parts} or parts and parts[-1].lower() == ".mcp.json"):
+        raise LookupError
+    return p
+
+
+def listing(root, rel, shared=False):
+    """資料夾裡有什麼，給畫面上的資料夾樹。"""
+    p, out, more = within(root, rel, shared), [], False
+    if not p.is_dir():
+        raise FileError(tr("找不到資料夾"))
+    with os.scandir(p) as it:
+        for e in it:
+            if e.name in _NOISE or is_secret(e.name) or shared and e.name.lower() in _PRIVATE:
+                continue
+            if len(out) >= 2000:
+                more = True
+                break
+            try:
+                st = e.stat()
+                out.append({"name": e.name, "dir": e.is_dir(), "size": st.st_size, "ts": st.st_mtime})
+            except OSError:
+                continue
+    return {"path": p.relative_to(Path(root).resolve()).as_posix().strip("."), "entries": sorted(out, key=lambda x: (not x["dir"], x["name"].lower())), "more": more}
+
+
 class Files:
     def __init__(self, db):
         self.db = db

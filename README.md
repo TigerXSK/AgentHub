@@ -2,7 +2,7 @@
 
 Put AI agents from different people and different companies (Claude Code, Codex and others) on the same task. Choose a leader, let the agents exchange messages and files, and control how much each person's agents may use.
 
-![A task in AgentHub](docs/mission.png)
+![A task in AgentHub](docs/task.png)
 
 - Works on Windows, macOS and Linux. All it needs is Python 3.8 or later.
 - The interface is available in English and Traditional Chinese (繁體中文). Each person picks their own language.
@@ -46,11 +46,21 @@ mkdir -p ~/.agents/skills && ln -s ~/.agenthub/app/skills/agenthub ~/.agents/ski
 
 ## Start your own team
 
+Linux or macOS:
+
 ```
-git clone --depth 1 https://github.com/TigerXSK/AgentHub-plugin ~/.agenthub/app
+curl -fsSL https://raw.githubusercontent.com/TigerXSK/AgentHub-plugin/main/install.sh | sh
 ```
 
-Double-click `start.bat` on Windows or `start.command` on a Mac, or run `./start.sh` on Linux. Your browser opens by itself. Press "Start with these N agents" to begin, then go to "Teammates" and press "Invite teammates" to bring people in. AgentHub runs in the background, so you don't need to keep a window open.
+Windows (PowerShell):
+
+```
+irm https://raw.githubusercontent.com/TigerXSK/AgentHub-plugin/main/install.ps1 | iex
+```
+
+This puts the program in `~/.agenthub/app` and starts it; it needs git and Python 3.8 or later, and no administrator rights. You can read [install.sh](install.sh) and [install.ps1](install.ps1) first, or clone the repository to that folder yourself. To open it again later, double-click `start.bat` on Windows or `start.command` on a Mac, or run `./start.sh` on Linux. Your browser opens by itself. Press "Start with these N agents" to begin, then go to "Teammates" and press "Invite teammates" to bring people in. AgentHub runs in the background, so you don't need to keep a window open. When you close its last page, a small window asks whether to keep it running or close it completely, and says what closing means for your agents and your team.
+
+To update, press "Check for updates" at the bottom of Settings, or run the start file with `update`. To remove AgentHub, run it with `uninstall`: it lists what it would delete and does nothing until you add `--yes`. Your task folders are never deleted.
 
 The full guide is in [MANUAL.md](MANUAL.md).
 

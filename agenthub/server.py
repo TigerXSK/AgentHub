@@ -3,6 +3,8 @@
 安全設計：只綁 127.0.0.1；每個請求都要帶登入 cookie 或金鑰（共用主機上，同機的其他使用者也連得到
 127.0.0.1）；檢查 Host 與 Origin，擋下惡意網頁的跨站請求。
 """
+import base64
+import contextlib
 import gzip
 import hashlib
 import hmac
@@ -12,10 +14,12 @@ import mimetypes
 import os
 import re
 import secrets
+import select
 import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -24,12 +28,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import REPO, __version__, autostart, i18n, link, mcp, pricing, usage_file
+from . import REPO, __version__, autostart, branches, cli, closing, i18n, link, mcp, pricing, upkeep, usage_file
 from .db import now
-from .files import FileError, is_secret, sha256, trouble
+from .docs import disk_read, disk_write
+from . import files as filelib
+from .files import FileError, sha256, trouble
 from .hub import DEFAULT_RULES, DEFAULTS, HubError
 from .paths import WINDOWS, default_workspace, reveal, safe_filename
-from .people import Denied, Gone, NeedName
+from .people import Denied, Gone, NeedName, Waiting
 from .teams import BROKEN
 from .usage import ssh_aliases
 from .i18n import local, tr
@@ -83,6 +89,13 @@ def built():
     return max(p.stat().st_mtime for p in WEB.parent.rglob("*.py"))
 
 
+def disk(p, what):
+    """讀寫這台電腦上的檔案，給一起編輯用。"""
+    if not p.is_file():
+        raise LookupError
+    return disk_read(p, what.get("same") or "") if what["do"] == "read" else disk_write(p, base64.b64decode(what["raw"]), what["was"])
+
+
 class App:
     def __init__(self, db, hub, usage, events, key, data):
         self.built = built()
@@ -92,6 +105,7 @@ class App:
         self.uploads.mkdir(parents=True)
         self.cookie = instance_id(key)
         self.on_shutdown = self.on_restart = lambda: None
+        self.pages = closing.Pages(hub, lambda: self.on_shutdown())
         self.run = secrets.token_hex(4)          # 每次啟動都不同：網頁靠它知道新的那個已經接手
         self.version = __version__
         self.previews = {}           # 網址裡的亂數代號 -> 資料夾
@@ -118,8 +132,30 @@ class App:
         return {"version": __version__, "repo": REPO, "agents": self.hub.agents(archived=True), "missions": self.hub.missions(),
                 "providers": self.hub.providers(), "settings": s, "limits": self.usage.limits(), "has_archived": bool(self.db.val("SELECT 1 FROM missions WHERE archived=1")), "quota": self.hub.quotas(),
                 "accounts": self.hub.accounts.list(), "host_status": self.usage.remote_status, "windows": WINDOWS,
-                "me": {"id": "", "name": pl.my_name(), "host": True}, "people": pl.listing(), "team_on": bool(pl.server),
+                "me": {"id": "", "name": pl.my_name(), "host": True}, "people": pl.listing(), "waiting": pl.waiting(), "team_on": bool(pl.server),
                 "teams": self.hub.teams.listing(), "stale": built() != self.built, "restarts": True}
+
+    def live(self, method, rest, body):
+        """使用者自己開的對話：報到、等工作、交回、請人幫忙。由指令呼叫。"""
+        h, act = self.hub, rest[0] if len(rest) == 1 else ""
+        if (method, act) == ("GET", "invite"):
+            return {"text": cli.live_text()}
+        if method != "POST":
+            raise LookupError
+        if act == "here":
+            return h.here(str(body.get("name")), str(body.get("folder") or ""), str(body.get("kind") or ""))
+        if act == "ask":
+            return h.ask(body.get("name"), str(body.get("to")), str(body.get("text")))
+        a, ad = h.live(body.get("name")), h.adapters["live"]
+        if act == "wait":
+            if a["away"]:
+                threading.Timer(0.5, self.events.publish, ("agents",)).start()        # 回來了，畫面上的狀態要跟著換
+            return ad.wait(a["id"], min(30, float(body.get("seconds") or 25)))
+        if act == "answer":
+            if not ad.answer(a["id"], str(body.get("text") or "").strip() or tr("收到。")):
+                raise HubError(tr("現在沒有等你交回的工作；可能已經被停止，不用做了。"))
+            return {"ok": True}
+        raise LookupError
 
     def people(self, method, rest, q, body):
         """組員頁：開放加入、邀請、自己提供的 agent、團隊用量。"""
@@ -129,7 +165,9 @@ class App:
         if key == ("PATCH", "", 0):
             pl.configure(body)
         elif key == ("POST", "invite", 1):
-            return pl.invite(body.get("uses") or 1, body.get("days") or 7, body.get("readonly"))
+            return pl.invite(body.get("uses") or 1, body.get("days") or 7, body.get("readonly"), body.get("approve"))
+        elif key == ("POST", "accept", 2):
+            pl.accept(rest[1])
         elif key == ("POST", "again", 2):
             return pl.again(rest[1])
         elif key == ("DELETE", "invite", 2):
@@ -264,41 +302,55 @@ class App:
     def root(self, mid, who):
         """任務裡某個 agent 的工作資料夾；共用專案時大家都是同一個。"""
         m = self.hub.mission(mid)
-        if m["project_dir"]:
+        if m["project_dir"] and not m["split"]:
             return Path(m["project_dir"]).resolve()
         x = self.hub.member(mid, who or m["leader_id"])
         if not x:
             raise HubError(tr("找不到這個 agent"))
         if x["owner"]:
             raise HubError(tr("這個資料夾在 %s 的電腦上") % self.hub.people.name(x["owner"]))
-        return Path(x["dir"]).resolve()
+        return Path(self.hub.workdir(m, x)).resolve()
 
-    @staticmethod
-    def inside(root, rel):
-        """root 底下的路徑；跑到外面，或看起來是金鑰的檔案，都當作找不到。"""
-        p = (root / str(rel or "").lstrip("/\\")).resolve()
-        if p != root and root not in p.parents or any(is_secret(x) for x in p.relative_to(root).parts):
-            raise LookupError
-        return p
-
-    def tree(self, mid, q):
+    def tree(self, mid, q, shared=False):
+        x = self.hub.member(mid, q.get("who"))
+        if x and x["owner"]:
+            return self.hub.people.ask(x, {"do": "tree", "path": q.get("path") or ""})
         root = self.root(mid, q.get("who"))
-        p, out, more = self.inside(root, q.get("path")), [], False
-        if not p.is_dir():
-            raise HubError(tr("找不到資料夾"))
-        with os.scandir(p) as it:
-            for e in it:
-                if e.name in (".git", "__pycache__", "node_modules", ".DS_Store") or is_secret(e.name):
-                    continue
-                if len(out) >= 2000:
-                    more = True
-                    break
-                try:
-                    st = e.stat()
-                    out.append({"name": e.name, "dir": e.is_dir(), "size": st.st_size, "ts": st.st_mtime})
-                except OSError:
-                    continue
-        return {"path": p.relative_to(root).as_posix().strip("."), "entries": sorted(out, key=lambda x: (not x["dir"], x["name"].lower())), "more": more, "root": str(root)}
+        return dict(filelib.listing(root, q.get("path"), shared), root="" if shared else str(root))
+
+    def doc(self, method, parts, q, body, person=None):
+        """一起編輯檔案。person：組員；None 就是這台電腦的主人。"""
+        docs, pl, pid = self.hub.docs, self.hub.people, person["id"] if person else ""
+        name, c = person["name"] if person else pl.my_name(), "%s:%s" % (pid, str(body.get("c") or q.get("c") or "")[:40])
+        opening = parts[0] == "missions"
+        d = None if opening else docs.get(parts[1])
+        mid, who = (parts[1], str(body.get("who"))) if opening else (d.mission, d.who)
+        x = self.hub.member(mid, who)
+        if not x:
+            raise HubError(tr("找不到這個 agent"))
+        if person:                      # 每次都檢查：中途可能改成唯讀，或主人收回權限
+            pl.may_browse(person, mid)
+        if x["permission"] == "read" and x["owner"] != pid:
+            raise HubError(tr("「%s」的主人只開放看檔案，不能改。") % x["name"])
+        if opening:
+            path = str(body.get("path") or "").replace("\\", "/")
+            if x["owner"]:
+                store = lambda what: pl.ask(x, dict(what, path=path), need=(1, 16), wait=12)
+            else:
+                store = lambda what: disk(filelib.within(self.root(mid, who), path, bool(person)), what)
+            d = docs.open(mid, who, path, store, 3 if x["owner"] else 1, c, name)
+            return dict(d.since_rev(c, name, -1), doc=d.id)
+        if method == "GET":
+            return d.since_rev(c, name, int(q.get("rev") or 0))
+        if body.get("leave"):
+            d.leave(c)
+        else:
+            out = d.edit(c, name, body)
+            if body.get("op") is not None and x["owner"] != pid and name not in d.wrote and self.hub.mission(mid)["team"]:
+                d.wrote.add(name)
+                self.hub._system(mid, tr("%s 編輯了 %s 資料夾裡的「%s」。") % (name, x["name"], d.path))
+        docs.tell(d)
+        return {"ok": True} if body.get("leave") else out
 
     def preview(self, mid, body):
         """替一個資料夾開一個臨時網址。代號是亂數，知道網址的頁面才開得了。"""
@@ -367,8 +419,18 @@ class App:
             return h.mission_folder(parts[1])
         if key == ("GET", "missions", 3) and sub == "tree":
             return self.tree(parts[1], q)
+        if key == ("POST", "missions", 3) and sub == "doc" or parts and parts[0] == "docs" and len(parts) == 2 and method in ("GET", "POST"):
+            return self.doc(method, parts, q, body)
         if key == ("POST", "missions", 3) and sub == "preview":
             return self.preview(parts[1], body)
+        if key == ("GET", "missions", 3) and sub == "branches":
+            return h.branch_view(parts[1])
+        if key == ("GET", "missions", 3) and sub == "patch":
+            return h.branch_patch(parts[1], q.get("who"), q.get("path") or "")
+        if parts and parts[0] == "live":
+            return self.live(method, parts[1:], body)
+        if key == ("GET", "git", 1):
+            return branches.info(os.path.expanduser(q.get("path") or "."))
         if key == ("GET", "ports", 1):
             return self.ports()
         if parts and parts[0] == "terminals":
@@ -380,6 +442,8 @@ class App:
                 h.pause(parts[1])
             elif sub == "resume":
                 h.resume(parts[1])
+            elif sub == "land":
+                return h.land(parts[1], body.get("who"))
             elif sub == "reveal":
                 m = h.mission(parts[1])
                 reveal(m["project_dir"] if body.get("project") and m["project_dir"] else m["dir"])
@@ -489,12 +553,23 @@ class App:
             return self.post_setting(body)
         if key == ("GET", "browse", 1):
             return self.browse(q)
+        if key == ("POST", "page", 1):          # 分頁打開時報到，關掉時說一聲
+            page = str(body.get("id"))[:40]
+            self.pages.gone(page) if body.get("gone") else self.pages.here(page, bool(body.get("looking")))
+            return {"ok": True}
+        if key == ("GET", "shutdown", 1):
+            return {"costs": closing.costs(self.hub)}
         if key == ("POST", "shutdown", 1):
             threading.Timer(0.3, self.on_shutdown).start()
             return {"ok": True}
         if key == ("POST", "restart", 1):
             threading.Timer(0.3, self.on_restart).start()
             return {"run": self.run}
+        if key == ("POST", "update", 1):
+            try:
+                return upkeep.apply() if body.get("apply") else upkeep.check()
+            except upkeep.UpdateError as e:
+                raise HubError(str(e))
         if key[1:] == ("autostart", 1) and method in ("GET", "POST"):
             try:
                 return {"on": autostart.turn(bool(body.get("on"))) if method == "POST" else autostart.enabled(), "when": autostart.WHEN}
@@ -595,6 +670,8 @@ class Handler(BaseHTTPRequestHandler):
             self._error(410, tr("這一回合已經結束了"))
         except Denied as e:
             self._error(403, str(e))
+        except Waiting as e:
+            self._error(423, str(e))
         except LookupError:
             self._error(404, tr("找不到"))
         except (ValueError, TypeError) as e:
@@ -627,7 +704,8 @@ class Handler(BaseHTTPRequestHandler):
         elif team and team.group(2).startswith("/api/"):
             if not self._authed():
                 return self._error(401, tr("尚未登入"))
-            return self._relay(team.group(1), u.path[15:] + ("?" + u.query if u.query else ""))
+            with self.app.pages.watch() if team.group(2) == "/api/events" else contextlib.nullcontext():
+                return self._relay(team.group(1), u.path[15:] + ("?" + u.query if u.query else ""))
         m = re.fullmatch(r"/preview/([\w-]{32})/(.*)", path)
         if m and self.command == "GET":
             return self._preview(*m.groups())
@@ -640,10 +718,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._terminal(self.app.hub.terminals.get(m.group(1)), int(q.get("from") or 0))
         m = re.fullmatch(r"/api/missions/(\w+)/file", path)
         if m and self.command == "GET":
-            p = self.app.inside(self.app.root(m.group(1), q.get("who")), q.get("path"))
-            return self._file(str(p), p.name, q)
+            return self._folder_file(m.group(1), q)
         if path == "/api/events":
-            return self._events()
+            with self.app.pages.watch():
+                return self._events()
         if path == "/api/upload" and self.command == "PUT":
             return self._upload(q)
         if path == "/api/usage/tool" and self.command == "GET":
@@ -735,6 +813,17 @@ class Handler(BaseHTTPRequestHandler):
         """主人在設定頁選的語言；空字串是跟著瀏覽器。"""
         return self.app.db.get_setting("lang") or ""
 
+    def _left(self):
+        """瀏覽器那頭已經關掉了。加密連線看不出來，要等寫入失敗才知道。"""
+        if isinstance(self.connection, ssl.SSLSocket):
+            return False
+        try:
+            return bool(select.select([self.connection], [], [], 0)[0]) and not self.connection.recv(1, socket.MSG_PEEK)
+        except ValueError:
+            return False
+        except OSError:
+            return True
+
     def _events(self, allow=None):
         self.close_connection = True
         self.send_response(200)
@@ -742,14 +831,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
         self.end_headers()
-        c = self.app.events.open()      # 先登記再回應，連上之後的事件才不會漏
+        c, said = self.app.events.open(), time.time()      # 先登記再回應，連上之後的事件才不會漏
         try:
             self.wfile.write(b"retry: 2000\n\n")
             while not self.app.hub.closing and (not allow or allow(None)):
                 with c["cond"]:
                     if not c["pending"]:
-                        c["cond"].wait(15)
+                        c["cond"].wait(1)
                     batch, c["pending"] = list(c["pending"].values()), {}
+                if self._left():
+                    return
+                if not batch and time.time() - said < 15:
+                    continue
+                said = time.time()
                 if allow:
                     batch = [e for e in batch if allow(e)]
                 out = "".join("data: %s\n\n" % json.dumps(e, ensure_ascii=False) for e in batch) or ": ping\n\n"
@@ -775,7 +869,7 @@ class Handler(BaseHTTPRequestHandler):
         root = self.app.previews.get(tok)
         if not root:
             raise LookupError
-        p = self.app.inside(Path(root), rel)
+        p = filelib.within(Path(root), rel)
         if p.is_dir():
             p = p / "index.html"
         if not p.is_file():
@@ -811,6 +905,19 @@ class Handler(BaseHTTPRequestHandler):
             raise HubError(tr("上傳中斷"))
         return uid, n
 
+    def _folder_file(self, mid, q, shared=False):
+        """任務資料夾裡的檔案；在組員電腦上的，先向他的電腦拿。"""
+        x = self.app.hub.member(mid, q.get("who"))
+        if not (x and x["owner"]):
+            p = filelib.within(self.app.root(mid, q.get("who")), q.get("path"), shared)
+            return self._file(str(p), p.name, q)
+        tmp = self.app.uploads / secrets.token_hex(16)
+        try:
+            self.app.hub.people.ask(x, {"do": "file", "path": q.get("path") or ""}, keep=tmp)
+            self._file(str(tmp), os.path.basename(q.get("path") or ""), q)
+        finally:
+            tmp.unlink(missing_ok=True)
+
     def _turn_file(self, tid, q):
         t = self.app.db.one("SELECT * FROM turns WHERE id=?", tid)
         rel = q.get("path", "")
@@ -819,7 +926,7 @@ class Handler(BaseHTTPRequestHandler):
         m = self.app.hub.mission(t["mission_id"])
         if self.app.hub.agent(t["agent_id"])["owner"]:
             return self._file(str(self.app.hub.people.fetch(tid, rel)), os.path.basename(rel), q)
-        root = m["project_dir"] or self.app.hub.member(t["mission_id"], t["agent_id"])["dir"]
+        root = self.app.hub.workdir(m, self.app.hub.member(t["mission_id"], t["agent_id"]))
         return self._file(os.path.join(root, rel), os.path.basename(rel), q)
 
     def _file(self, path, name, q, extra=(), at=0):
@@ -899,6 +1006,8 @@ class GuestHandler(Handler):
                 raise
         if path.startswith("/link/"):
             who = pl.auth(self._bearer())
+            if who and path != "/link/leave":
+                pl.hold(who)
             return self._link(who, path[6:], q) if who else self._error(401, tr("通行證無效"))
         if path == "/api/ping":
             return self._json({"app": "agenthub", "guest": True})
@@ -922,12 +1031,13 @@ class GuestHandler(Handler):
         who = pl.auth(self._bearer()) or (pl.web_auth(token) if ours else None)
         if not who:
             return self._error(401, tr("請先登入"))
+        pl.hold(who)
         pid = who["id"]
         if path == "/api/events" and self.command == "GET":
             def allow(e):
                 if e is None:
                     return pl.server and not pl.person(pid)["removed"]
-                return e["t"] in ("missions", "people", "agents", "usage") or e["t"] in ("mission", "live") and pl.visible(e.get("id"))
+                return e["t"] in ("missions", "people", "agents", "usage") or e["t"] in ("mission", "live", "doc") and pl.visible(e.get("id"))
             pl.look(pid, 1)
             try:
                 return self._events(allow)
@@ -943,6 +1053,10 @@ class GuestHandler(Handler):
             if not row or not pl.visible(row["mission_id"]):
                 raise LookupError
             return self._turn_file(row["id"], q) if m.group(3) else self._file(row["store"], row["name"], q)
+        m = re.fullmatch(r"/api/missions/(\w+)/file", path)
+        if m and self.command == "GET":
+            pl.may_browse(who, m.group(1))
+            return self._folder_file(m.group(1), q, True)
         body = self._body() if self.command in ("POST", "PATCH", "DELETE") else {}
         if not path.startswith("/api/") or not isinstance(body, dict):
             raise LookupError
@@ -967,7 +1081,7 @@ class GuestHandler(Handler):
         if cmd == "POST" and path in ("poll", "offer", "bye", "leave", "fetch"):
             d = self._body()
             out = pl.poll(who, d) if path == "poll" else pl.offer(who, d) if path == "offer" else pl.bye(who["id"]) if path == "bye" else \
-                pl.remove(who["id"]) if path == "leave" else pl.fetched(who, d.get("id"), error=d.get("error"))
+                pl.remove(who["id"]) if path == "leave" else pl.fetched(who, d.get("id"), error=d.get("error"), data=d.get("data"))
             return self._json(out or {"ok": True})
         m = re.fullmatch(r"turn/(\d+)/(events|tool|done|inbox|upload)", path)
         if not m:
@@ -992,6 +1106,11 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = not WINDOWS    # Windows 上這個選項會讓兩個程式同時綁同一個埠
     request_queue_size = 64
+
+    def handle_error(self, request, client_address):
+        """對方直接切斷連線（關掉網頁、agent 結束）很平常，不當成錯誤。"""
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            log.error("connection: %s", traceback.format_exc())
 
 
 class TeamServer(Server):

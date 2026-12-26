@@ -46,6 +46,7 @@ export function s(tag, props, ...kids) {
 
 const PATHS = {
   plus: "M10 4v12M4 10h12", send: "M10 16V4M5 9l5-5 5 5", pause: "M7 5v10M13 5v10", play: "M7 4.5v11l8.5-5.5z",
+  branch: "M6.5 6.7v6.6M13.5 6.7v1a3 3 0 0 1-3 3h-1a3 3 0 0 0-3 2.6M6.5 3.3a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 1 0 0-3.4M13.5 3.3a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 1 0 0-3.4M6.5 13.3a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 1 0 0-3.4",
   stop: "M6 6h8v8H6z", folder: "M3 5.5h5l1.5 2H17v8H3z", file: "M5.5 3h6L15 6.5V17H5.5zM11 3v4h4",
   clip: "M14.5 9.5 9.6 14.4a3 3 0 0 1-4.3-4.3l5.8-5.7a2 2 0 0 1 2.9 2.8l-5.6 5.6a1 1 0 0 1-1.5-1.4l4.7-4.7",
   check: "M4.5 10.5 8.5 14.5 15.5 6", alert: "M10 3.5 17.5 16h-15zM10 8.5v3.5M10 14v.2", x: "M5 5l10 10M15 5 5 15",
@@ -181,9 +182,10 @@ export function avatar(a, size) {
 /** 每家公司的品牌色。同一家有好幾個 agent 時，第二位起用深淺變化，才分得出誰是誰。 */
 const BRANDS = { claude: "claude", codex: "openai", "api-openai": "openai", antigravity: "google", "api-gemini": "gemini", "api-deepseek": "deepseek", "api-xai": "xai", "api-openrouter": "openrouter" };
 export const brand = (provider) => (BRANDS[provider] ? "var(--b-" + BRANDS[provider] + ")" : "");
+export const kinds = {};       // 自己開的對話 -> 是哪一家的，由 app.js 更新
 export const shades = {};      // agent 代號 -> 同一家裡的第幾位，由 app.js 更新
 export function agentColor(a) {
-  const b = brand(a?.provider), n = (shades[a?.agent_id || a?.id] || 0) % 4;
+  const b = brand(kinds[a?.agent_id || a?.id] || a?.provider), n = (shades[a?.agent_id || a?.id] || 0) % 4;
   return !b ? color(a?.color) : n ? "color-mix(in srgb, " + b + " " + ["", "58%, var(--ink)", "58%, var(--panel)", "78%, var(--ink)"][n] + ")" : b;
 }
 export const color = (i) => (i === null || i === undefined ? "var(--muted)" : "var(--c" + (Number(i) % 8) + ")");

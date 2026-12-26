@@ -1,5 +1,5 @@
 // 進入點：登入、共用狀態、路由、側欄、搜尋、即時事件。
-import { h, fill, api, localApi, url, SPACE, act, icon, toast, bytes, toggle, withHelp, brand, shades, button, menu, dialog, confirmBox, closeMenus, segments } from "./ui.js";
+import { h, fill, api, localApi, url, SPACE, act, icon, toast, bytes, toggle, withHelp, brand, kinds, shades, button, menu, dialog, confirmBox, closeMenus, segments } from "./ui.js";
 import { missionView } from "./mission.js";
 import { newView } from "./create.js";
 import { usageView } from "./usage.js";
@@ -39,10 +39,15 @@ export async function refresh() {
   const r = await api("GET", "bootstrap");
   if (!r.me) throw Object.assign(new Error(tr("正在執行的還是舊版")), { old: true });
   if (S.version && r.version !== S.version) { location.reload(); return new Promise(() => {}); }     // AgentHub 換了版本，畫面也要換
+  const knew = new Set((S.waiting || r.waiting || []).map((p) => p.id)), fresh = (r.waiting || []).filter((p) => !knew.has(p.id));
   Object.assign(S, r);
+  if (fresh.length) toast(tr("{0} 想加入你的團隊，請到「組員」頁決定。", fresh.map((p) => p.name).join(", ")));
   if (SPACE) S.teams = await localApi("GET", "teams").then((r) => r.teams).catch(() => S.teams);
   const seen = {};
-  for (const a of S.agents) shades[a.id] = a.archived || !brand(a.provider) ? 0 : (seen[brand(a.provider)] = (seen[brand(a.provider)] ?? -1) + 1);
+  for (const a of S.agents) {
+    const from = kinds[a.id] = a.provider === "live" ? a.config.kind || "live" : a.provider, b = brand(from);
+    shades[a.id] = a.archived || !b ? 0 : (seen[b] = (seen[b] ?? -1) + 1);
+  }
   drawSide();
 }
 
@@ -108,6 +113,7 @@ export async function deleteMission(m) {
       can ? toggle(tr("任務資料夾也一起刪除"), false, (v) => { files = v; go.textContent = v ? tr("刪除任務和資料夾") : tr("永久刪除"); }, tr("{0} 個檔案，{1}。不勾就會留在電腦上。", f.files, bytes(f.size))) : f.exists && h("p", { class: "note" }, icon("info"), tr("{0}。", f.why)),
       f.exists && h("p", { class: "mono", style: { "overflow-wrap": "anywhere", "font-size": "13px" } }, f.dir),
       h("small", {}, tr("不會動到：{0}已經統計的用量、Claude Code 和 Codex 自己存的對話紀錄。", (f.project_dir ? tr("專案資料夾（{0}）、", f.project_dir) : ""))),
+      f.split ? h("small", {}, tr("已經合併進專案的 agent 分支會一起清掉；還沒合併的會留在專案的 git 裡。")) : null,
       h("footer", {}, h("button", { type: "button", class: "btn", autofocus: true, onclick: () => close() }, tr("取消")), go)];
   }, { class: "small" });
   if (!r) return;
@@ -158,7 +164,7 @@ export function drawSide() {
       h("button", { class: "bare", type: "button", "aria-label": tr("搜尋"), title: tr("搜尋（Ctrl+K）"), onclick: search }, icon("search")),
       h("button", { class: "bare", type: "button", "aria-label": tr("收起側欄"), title: tr("收起側欄（Ctrl+B）"), onclick: fold }, icon("side"))),
     h("nav", { "aria-label": tr("主要") }, !S.me.readonly && h("a", { href: "#/new", class: "new", "aria-current": at("#/new"), title: tr("新任務（Ctrl+Shift+O）") }, h("i", {}, icon("plus", 16)), tr("新任務")),
-      NAV().map(([href, label, ic, title]) => h("a", { href, title, "aria-current": at(href) }, icon(ic), label))),
+      NAV().map(([href, label, ic, title]) => h("a", { href, title, "aria-current": at(href) }, icon(ic), label, href === "#/people" && S.waiting?.length > 0 && h("span", { class: "badge", title: tr("有 {0} 個人等你同意加入", S.waiting.length) }, S.waiting.length)))),
     h("div", { class: "missions" },
       h("h2", {}, tr("最近")), S.missions.length ? S.missions.map(item) : h("small", {}, S.me.host ? tr("開始後的任務會列在這裡") : tr("團隊的任務會列在這裡")),
       archived ? [withHelp(h("h2", {}, tr("已封存")), [tr("封存只是把任務收起來。對話和檔案都還在，按標題就能看。"), tr("按右邊的「⋯」可以取消封存，或永久刪除。")]), archived.length ? archived.map(item) : h("small", {}, tr("沒有封存的任務")),
@@ -320,10 +326,18 @@ function connected(ok) {
       icon("alert"), S.me.host ? tr("和 AgentHub 的連線中斷，正在重試。程式關掉了的話，再打開一次就會連回來。") : tr("和「{0}」的團隊連線中斷，正在重試。他的電腦可能關機或斷網了；回來之後這裡會自動恢復。", S.team_name)));
     return;
   }
+  here();
   if (live && ok) return;
   if (!live) { live = true; document.querySelector(".offline")?.remove(); toast(tr("已重新連線")); }
   refresh().then(() => view?.on?.({ t: "reconnect" })).catch(() => {});
 }
+/** 讓這台電腦的 AgentHub 知道有幾個分頁開著：最後一個關掉後，它會在桌面上問要繼續執行還是關閉。 */
+const PAGE = Math.random().toString(36).slice(2);
+function here() { if (S.me?.host || SPACE) localApi("POST", "page", { id: PAGE, looking: !document.hidden }).catch(() => {}); }
+addEventListener("pagehide", () => { if (S.me?.host || SPACE) navigator.sendBeacon("/api/page", new Blob([JSON.stringify({ id: PAGE, gone: true })], { type: "application/json" })); });
+addEventListener("pageshow", (e) => { if (e.persisted) here(); });
+document.addEventListener("visibilitychange", () => { if (S.version) here(); });
+
 function happened(e) {
   if (e.t === "missions" || e.t === "mission") soon("missions", reloadMissions, 400);
   if (["agents", "providers", "settings", "hosts", "people", "teams"].includes(e.t)) soon("boot", async () => { await refresh(); view?.on?.({ t: "boot" }); });
@@ -389,6 +403,21 @@ function needLogin() {
   fill(main, h("div", { class: "page narrow" }, h("div", { class: "card stack" }, h("h1", {}, tr("請用專屬連結開啟")),
     h("p", {}, tr("為了不讓其他程式或網站操作你的 agent，這裡需要登入。再打開一次 AgentHub（Windows 點兩下 start.bat，Mac 點兩下 start.command），它會自動開啟專屬連結，不會影響正在進行的工作。")))));
 }
+/** 主持人還沒同意：每幾秒問一次，同意了就自動進去。 */
+function waiting(why) {
+  side.replaceChildren();
+  document.body.classList.add("solo");
+  fill(main, h("div", { class: "center" }, h("div", { class: "card stack login" }, h("img", { src: "/icon.svg", alt: "", width: 44, height: 44 }), h("h1", {}, tr("等對方同意")), h("p", { role: "status" }, why), h("p", { class: "muted" }, tr("這一頁可以先開著，不用重新整理。")),
+    SPACE && h("a", { class: "btn", href: "/#/people" }, tr("回到我的 AgentHub")))));
+  const again = setInterval(async () => {
+    try { await api("GET", "bootstrap"); } catch (e) {
+      if (e.status !== 401) return;
+      clearInterval(again);
+      return fill(main.querySelector(".card"), h("h1", {}, tr("對方沒有同意你加入。")), h("p", {}, tr("可能是認不出你的名字。直接和對方說一聲，再請他給你一份新的邀請。")));
+    }
+    clearInterval(again); location.reload();
+  }, 3000);
+}
 /** 組員直接用瀏覽器進來。點邀請連結的人只要填名字；沒有連結就輸入通行碼，第一次再填名字。 */
 async function passcode() {
   let team = "", bad = "";
@@ -437,6 +466,7 @@ async function boot() {
   sideGrip();
   try { await refresh(); } catch (e) {
     if (e.status === 401) return needLogin();
+    if (e.status === 423) return waiting(e.message);
     if (e.old) return outdated();
     return fill(main, h("div", { class: "center" }, h("div", { class: "card stack" }, h("h1", {}, tr("暫時打不開")), h("p", {}, e.message), h("div", { class: "row" }, button(tr("再試一次"), () => location.reload(), { class: "primary" }), SPACE && h("a", { class: "btn", href: "/" }, tr("回到我的 AgentHub"))))));
   }
@@ -444,6 +474,7 @@ async function boot() {
   addEventListener("hashchange", route);
   route();
   listen();
+  setTimeout(here, 1500);
   if (sessionStorage.invite && !SPACE) { joinDialog(sessionStorage.invite); delete sessionStorage.invite; }
 }
 boot();

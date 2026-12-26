@@ -103,7 +103,7 @@ def only_one(path):
 
 def desktop():
     """在這台電腦打開瀏覽器，使用者看得到嗎：用 SSH 連進來，或沒有圖形桌面的主機就看不到。"""
-    if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
+    if any(os.environ.get(k) for k in ("SSH_CONNECTION", "SSH_TTY", "AGENTHUB_NO_DESKTOP")):
         return False
     return WINDOWS or sys.platform == "darwin" or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 

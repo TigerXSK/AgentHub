@@ -1,5 +1,5 @@
 /** 重新啟動、關閉、自動啟動。程式在背景執行，沒有視窗可以關，所以都在這裡操作。 */
-import { h, fill, localApi, act, button, confirmBox, toast, toggle } from "./ui.js";
+import { h, fill, localApi, act, button, confirmBox, dialog, icon, toast, toggle } from "./ui.js";
 import { S } from "./app.js";
 import { tr } from "./words.js";
 
@@ -7,9 +7,9 @@ const HOW = tr("要再打開，{0}。", (/Win/.test(navigator.platform) ? tr("�
 const full = (...kids) => { S.leaving = true; document.querySelectorAll("dialog[open]").forEach((d) => d.close()); document.body.className = "solo"; document.body.replaceChildren(h("main", { id: "main" }, h("div", { class: "center" }, h("div", { class: "card stack", role: "status" }, kids)))); };
 const working = () => S.missions.some((m) => m.running);
 
-export async function restart(why = "") {
+export async function restart(why = "", sure = false) {
   const busy = working();
-  if ((why || busy || S.team_on) && !await confirmBox(tr("重新啟動 AgentHub？"), [why, busy ? tr("正在工作的 agent 會先停下來，重新啟動後在任務裡按「繼續」就能接著做。") : tr("大約幾秒鐘，設定、任務和登入都會保留。"), S.team_on && tr("組員會暫時斷線，之後自動連回來。")].filter(Boolean).join(""), tr("重新啟動"))) return false;
+  if (!sure && (why || busy || S.team_on) && !await confirmBox(tr("重新啟動 AgentHub？"), [why, busy ? tr("正在工作的 agent 會先停下來，重新啟動後在任務裡按「繼續」就能接著做。") : tr("大約幾秒鐘，設定、任務和登入都會保留。"), S.team_on && tr("組員會暫時斷線，之後自動連回來。")].filter(Boolean).join(""), tr("重新啟動"))) return false;
   if (!S.restarts) {           // 執行中的還是沒有這個功能的舊版：只能先關掉
     if (await act(null, () => localApi("POST", "shutdown"))) full(h("h1", {}, tr("舊版已經關閉")), h("p", {}, tr("{0}這次之後，就能直接在畫面裡重新啟動。", HOW)));
     return false;
@@ -27,8 +27,23 @@ export async function restart(why = "") {
 }
 
 export async function shutdown() {
-  if (!await confirmBox(tr("關閉 AgentHub？"), (working() ? tr("正在工作的 agent 會停止，下次打開後可以從停下來的地方繼續。") : "") + (S.team_on ? tr("組員會看不到任務，也不能請你的 agent 工作。") : "") + HOW, tr("關閉"))) return;
+  const { costs } = await localApi("GET", "shutdown").catch(() => ({ costs: [] }));
+  if (!await confirmBox(tr("完整關閉 AgentHub？"), [...costs, HOW, tr("只是不想看畫面的話，直接關掉瀏覽器就好，agent 會繼續工作。")].join("\n"), tr("完整關閉"))) return;
   if (await act(null, () => localApi("POST", "shutdown"))) full(h("h1", {}, tr("AgentHub 已關閉")), h("p", {}, tr("可以關掉這個分頁。{0}", HOW)));
+}
+
+/** 看 GitHub 上有沒有新版；要更新就換好檔案再重新啟動。 */
+export async function update(btn) {
+  if (mustRestart()) return;
+  const c = await act(btn, () => localApi("POST", "update", {}));
+  if (!c) return;
+  if (!c.new) return toast(tr("已經是最新版（{0}）", c.now), "good");
+  const ok = await dialog(c.latest === c.now ? tr("有更新") : tr("有新版 {0}", c.latest), (close) => [
+    h("p", { class: "lead" }, tr("你現在用的是 {0}。更新會換掉程式檔案，再重新啟動；設定、任務和檔案都不會動。", c.now)),
+    c.log.length ? h("ul", { class: "clashes" }, c.log.map((x) => h("li", {}, x))) : null,
+    c.why ? h("p", { class: "note warn" }, icon("alert"), c.why) : working() ? h("p", { class: "note warn" }, icon("alert"), tr("正在工作的 agent 會先停下來，重新啟動後在任務裡按「繼續」就能接著做。")) : null,
+    h("footer", {}, button(c.why ? tr("關閉") : tr("先不要"), () => close(false)), !c.why && button(tr("更新並重新啟動"), () => close(true), { class: "primary" }))]);
+  if (ok && await act(btn, () => localApi("POST", "update", { apply: true }))) restart("", true);
 }
 
 /** 程式已更新、執行中的還是舊版：需要新版的功能先問要不要重新啟動。沒有更新就回傳 false。 */

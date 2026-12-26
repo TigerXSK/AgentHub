@@ -91,6 +91,8 @@ class Demo(Adapter):
                 t.call_tool("update_task", {"task": int(n), "status": "done", "note": tr("已確認")})
             if step(tr("寫入 summary.md")):
                 return Result(False, error=tr("已停止"), kind="cancelled")
+            if any(x["name"] == "merge_work" for x in t.agent.get("hub_tools") or []):
+                t.call_tool("merge_work", {"from": "all"})
             Path(t.cwd, "summary.md").write_text(tr("# 總結\n\n隊友的成果都已收齊並確認。\n"), encoding="utf-8")
             return Result(True, tr("**完成了。** 隊友的成果都已確認，總結在 `summary.md`。\n\n"
                                 "| 項目 | 狀態 |\n|---|---|\n| 整理重點 | 完成 |\n| 檢查結果 | 完成 |"))

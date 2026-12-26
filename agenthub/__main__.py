@@ -24,7 +24,7 @@ if sys.version_info < (3, 8):
 from .accounts import homes
 from .db import DB
 from .hub import Hub
-from .paths import data_dir, write_private
+from .paths import data_dir, only_one, write_private
 from .server import App, Events, instance_id, serve
 from .usage import SOURCE_NAMES, Usage
 from . import i18n
@@ -40,7 +40,21 @@ def load_key(data):
     except OSError:
         pass
     k = secrets.token_urlsafe(32)
-    write_private(p, k)
+    try:
+        fd = os.open(str(p), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:         # 同時打開好幾次：用先寫好的那一把
+        for _ in range(20):
+            time.sleep(0.1)
+            try:
+                old = p.read_text(encoding="ascii").strip()
+            except (OSError, ValueError):
+                old = ""
+            if len(old) >= 32:
+                return old
+        write_private(p, k)         # 檔案壞了，換一把
+        return k
+    with os.fdopen(fd, "w", encoding="ascii") as f:
+        f.write(k)
     return k
 
 
@@ -144,6 +158,16 @@ def main():
     if url:
         print(tr("AgentHub 已經在執行。"))
         return show_link(url + "/#key=" + key, a.no_browser)
+    lock, end = only_one(data / "running.lock"), time.time() + 20
+    while not lock and time.time() < end:            # 連點好幾下，或重新啟動時舊的還沒完全結束：等它，不要再開一個
+        time.sleep(0.25)
+        url = running_url(data, key)
+        if url:
+            print(tr("AgentHub 已經在執行。"))
+            return show_link(url + "/#key=" + key, a.no_browser)
+        lock = only_one(data / "running.lock")
+    if not lock:
+        sys.exit(tr("另一個 AgentHub 還開著，但是沒有回應。請重新開機，再打開一次。"))
     h = logging.handlers.RotatingFileHandler(str(data / "agenthub.log"), maxBytes=2_000_000, backupCount=2, encoding="utf-8")
     logging.basicConfig(level=logging.INFO, handlers=[h], format="%(asctime)s %(levelname)s %(message)s")
 
@@ -181,6 +205,7 @@ def main():
     (data / "instance.json").unlink()
     if again:
         hub.people.closed(5)         # 埠都放掉了，新的才接得上
+        lock.close()
         cli.launch(data, httpd.server_port)
 
 

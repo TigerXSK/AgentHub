@@ -71,7 +71,10 @@ class Hub:
             self.url = self.find()
             if self.url:
                 return True
-            if p.poll() is not None:
+            if p.poll() is not None:            # 有人同時開了另一個，這個就會讓開
+                self.url = self.find()
+                if self.url:
+                    return True
                 break
         try:
             why = (self.data / "startup.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1]

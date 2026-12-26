@@ -1,4 +1,5 @@
 """資料夾位置，以及跨平台的小工具。"""
+import errno
 import os
 import re
 import socket
@@ -80,6 +81,24 @@ def write_private(path, text):
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(text)
     os.replace(tmp, path)
+
+
+def only_one(path):
+    """同一份資料只能有一個 AgentHub 在用。拿到了就回傳開著的檔案，程式結束（或當掉）時系統會自動放掉；別人拿著就回傳 None。"""
+    f = open(str(path), "a+b")
+    try:
+        if WINDOWS:
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as e:
+        if e.errno in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+            f.close()
+            return None             # 其他錯誤是這種磁碟不支援上鎖（例如某些網路磁碟），照樣執行
+    return f
 
 
 def desktop():

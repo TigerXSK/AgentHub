@@ -1829,5 +1829,6 @@
 "請幫我加入「{0}」的 AgentHub 團隊，讓這台電腦上的 agent 可以和團隊一起工作。\n\n1. 把 {1} 抓到 ~/.agenthub/app（已經有的話就更新），先讀裡面的 skills/agenthub/SKILL.md，照「Join a team」那一段做。\n2. 先問我想怎麼加入：在這台電腦的瀏覽器裡自己點，或在這裡回答你。這台沒有瀏覽器的話，直接在這裡問。\n3. 在這裡回答的話，加入之前要問我：{2}要提供哪些 agent、允許他們做到哪裡（看檔案／改檔案／執行指令）、每天最多給團隊用多少錢。完成後把網頁連結給我，我要用瀏覽器看團隊的進度。\n\n邀請碼（只給我用，不要寫進任何檔案，也不要貼到別的地方）：\n{3}": "Please help me join {0}'s AgentHub team, so the agents on this computer can work with the team.\n\n1. Get {1} into ~/.agenthub/app (update it if it's already there), read skills/agenthub/SKILL.md in it first, and follow \"Join a team\".\n2. Ask me how I want to join: by clicking in the browser on this computer, or by answering you here. If this computer has no browser, just ask here.\n3. If I answer here, ask me before joining: {2}which agents to share, how far they may go (read files / edit files / run commands), and how much the team may use per day at most. When it's done, give me the web link. I'll follow the team's progress in a browser.\n\nInvite code (for me only; don't write it to any file or paste it anywhere else):\n{3}",
 "你已經加入了。想讓哪個 agent 一起工作，就打開他的開關；不提供也沒關係。": "You've joined. To let an agent work with the team, turn on its switch. Sharing none is fine too.",
 "%d 件事等人決定": "decisions needed: %d",
-"%d 個 agent 工作中": "agents working: %d"
+"%d 個 agent 工作中": "agents working: %d",
+"另一個 AgentHub 還開著，但是沒有回應。請重新開機，再打開一次。": "Another AgentHub is still open but isn't responding. Restart the computer, then open it again."
 }

@@ -20,6 +20,7 @@ from . import REPO, link, tools
 from .adapters.base import Result, short
 from .db import new_id, now
 from .public import Public
+from .i18n import every, tr
 
 log = logging.getLogger("agenthub")
 POLL = 20                # 組員每次問「有沒有工作」最多等幾秒
@@ -58,7 +59,7 @@ def new_range(permission, old, allow):
         old = old or {}
         return old["allow"] if old.get("allow") else None if old.get("on") else allowed(permission, "edit")
     if allow not in PERMISSIONS[:3]:
-        raise link.LinkError("不認得的允許範圍")
+        raise link.LinkError(tr("不認得的允許範圍"))
     return allow
 
 
@@ -115,9 +116,9 @@ class People:
 
     def my_name(self):
         try:
-            return self.conf()["name"] or clean(getpass.getuser(), 20) or "主持人"
+            return self.conf()["name"] or clean(getpass.getuser(), 20) or tr("主持人")
         except Exception:        # 沒有使用者名稱的環境（例如某些容器）
-            return "主持人"
+            return tr("主持人")
 
     def configure(self, d):
         c = self.conf()
@@ -127,7 +128,7 @@ class People:
             c["extra"] = link.show_address(link.parse_address(d["extra"], c["port"])) if str(d["extra"]).strip() else ""
         if "port" in d and int(d["port"]) != c["port"]:
             if not 1024 <= int(d["port"]) < 65536:
-                raise link.LinkError("連接埠請填 1024 到 65535")
+                raise link.LinkError(tr("連接埠請填 1024 到 65535"))
             c["port"] = int(d["port"])
             c["restart"] = True
         if "on" in d:
@@ -164,7 +165,7 @@ class People:
                 self.public.start(self.server.server_port)
         except OSError as e:
             log.warning("team port %s: %s", c["port"], e)
-            self.error = "連接埠 %d 被別的程式用掉了，請換一個。" % c["port"]
+            self.error = tr("連接埠 %d 被別的程式用掉了，請換一個。") % c["port"]
 
     def stop(self):
         s, self.server = self.server, None
@@ -201,29 +202,29 @@ class People:
         if not pid:
             return self.my_name()
         p = self.person(pid)
-        return p["name"] if p else "已離開的人"
+        return p["name"] if p else tr("已離開的人")
 
     def _free_name(self, name, pid):
         name = clean(re.sub(r"[「」『』<>{}\[\]#*`]", "", str(name or "")), 20)     # 名字會寫進給 agent 看的文字裡
-        if not name or name.lower() in ("user", "all", "log", "使用者", "指揮台", "system"):
-            raise link.LinkError("請填你的名字，讓大家知道你是誰")
+        if not name or name.lower() in ("user", "all", "log", "system", *map(str.lower, every("使用者") + every("指揮台"))):
+            raise link.LinkError(tr("請填你的名字，讓大家知道你是誰"))
         others = [p["name"] for p in self.people() if p["id"] != pid] + ([self.my_name()] if pid else [])
         if name.lower() in [x.lower() for x in others]:
-            raise link.LinkError("團隊裡已經有人叫「%s」，請換一個名字。%s" % (name, "如果那就是你，請開團隊的人給你一個登入連結，就能用原本的身分進來。" if pid else ""))
+            raise link.LinkError(tr("團隊裡已經有人叫「%s」，請換一個名字。%s") % (name, tr("如果那就是你，請開團隊的人給你一個登入連結，就能用原本的身分進來。") if pid else ""))
         return name
 
     def invite(self, uses=1, days=7, readonly=False):
         if not self.server:
-            raise link.LinkError("請先開放組員加入")
+            raise link.LinkError(tr("請先開放組員加入"))
         return self._ticket(max(1, min(50, int(uses))), max(1, min(30, int(days))), readonly=readonly)
 
     def again(self, pid, days=7):
         """給已經在團隊裡的人：換裝置登入，或把自己電腦上的 agent 帶進來。用一次就失效，進來還是同一個人。"""
         p = self.person(pid)
         if not p or p["removed"]:
-            raise link.LinkError("找不到這個人")
+            raise link.LinkError(tr("找不到這個人"))
         if not self.server:
-            raise link.LinkError("請先開放組員加入")
+            raise link.LinkError(tr("請先開放組員加入"))
         self.db.run("DELETE FROM invites WHERE person=? AND (left<1 OR expires<?)", pid, now())
         if self.db.val("SELECT count(*) FROM invites WHERE person=?", pid) >= 10:       # 只留最近的幾個
             self.db.run("DELETE FROM invites WHERE id=(SELECT id FROM invites WHERE person=? ORDER BY created LIMIT 1)", pid)
@@ -255,7 +256,7 @@ class People:
                 return p, ""
             row = self.db.one("SELECT * FROM invites WHERE secret=? AND left>0 AND expires>?", h, now())
             if not row:
-                raise link.LinkError("這份邀請已經用過或過期了，也可能是通行碼打錯。請開團隊的人再給你一份。")
+                raise link.LinkError(tr("這份邀請已經用過或過期了，也可能是通行碼打錯。請開團隊的人再給你一份。"))
             if row["person"]:               # 給團隊裡某個人的：進來還是他，不會多一個人
                 p = self.person(row["person"])
                 self.db.update("invites", {"id": row["id"]}, left=row["left"] - 1)
@@ -272,7 +273,7 @@ class People:
         """開團隊的人決定誰可以下指令。馬上生效；他提供的 agent 不受影響。"""
         p = self.person(pid)
         if not p or p["removed"]:
-            raise link.LinkError("找不到這個人")
+            raise link.LinkError(tr("找不到這個人"))
         self.db.update("people", {"id": pid}, readonly=int(bool(on)))
         self.hub.notify("people")
 
@@ -298,7 +299,7 @@ class People:
         """移除組員：通行證立刻失效，正在做的工作停下來；過去的紀錄都留著。"""
         p = self.person(pid)
         if not p or p["removed"]:
-            raise link.LinkError("找不到這個人")
+            raise link.LinkError(tr("找不到這個人"))
         self.db.update("people", {"id": pid}, removed=1)
         self.db.run("DELETE FROM web_sessions WHERE person=?", pid)
         self.db.run("DELETE FROM invites WHERE person=?", pid)
@@ -311,7 +312,7 @@ class People:
             self.cond.notify_all()
         for r in self.db.all("""SELECT DISTINCT m.mission_id id FROM members m JOIN agents a ON a.id=m.agent_id
                 JOIN missions s ON s.id=m.mission_id WHERE a.owner=? AND s.archived=0""", pid):
-            self.hub._system(r["id"], "%s 離開團隊了，他的 agent 不會再接工作。" % p["name"], "warn")
+            self.hub._system(r["id"], tr("%s 離開團隊了，他的 agent 不會再接工作。") % p["name"], "warn")
         self.hub.notify("agents")
         self.hub.notify("people")
 
@@ -363,7 +364,7 @@ class People:
         """組員的 AgentHub 太舊，還不會壓縮對話；可以就回傳空字串。"""
         r = self.db.one("SELECT info FROM people WHERE id=?", pid) if pid else None
         ver = [int(x) for x in re.findall(r"\d+", (json.loads(r["info"] or "{}").get("version") if r else "") or "0")][:2]
-        return "%s 的 AgentHub 版本太舊，請他更新之後再試。" % self.name(pid) if r and ver < [1, 3] else ""
+        return tr("%s 的 AgentHub 版本太舊，請他更新之後再試。") % self.name(pid) if r and ver < [1, 3] else ""
 
     def unavailable(self, mem):
         """組員的 agent 現在不能開工的原因；可以就回傳空字串。"""
@@ -371,11 +372,11 @@ class People:
             return ""
         who, r = self.name(mem["owner"]), mem["remote"]
         if mem["archived"]:
-            return "%s 已經離開團隊。" % who
+            return tr("%s 已經離開團隊。") % who
         if not self.online(mem["owner"]):
-            return "%s 的電腦離線了。" % who
+            return tr("%s 的電腦離線了。") % who
         if not r.get("on"):
-            return "%s 目前沒有提供這個 agent。" % who
+            return tr("%s 目前沒有提供這個 agent。") % who
         return r.get("why") or ""
 
     def wait(self, mission, mem, why):
@@ -383,15 +384,15 @@ class People:
         w = self.away.setdefault((mission["id"], mem["agent_id"]), [now(), False])
         if not w[1] and (now() - w[0] > TELL_AFTER or mem["archived"]):
             w[1] = True
-            self.hub._system(mission["id"], "「%s」還不能開工：%s%s" % (
-                mem["name"], why, "請換人接手。" if mem["archived"] else "他回來後會自動接著做，也可以改派別人。"), "warn")
+            self.hub._system(mission["id"], tr("「%s」還不能開工：%s%s") % (
+                mem["name"], why, tr("請換人接手。") if mem["archived"] else tr("他回來後會自動接著做，也可以改派別人。")), "warn")
             if mem["agent_id"] != mission["leader_id"]:
                 self.hub._tell_leader(mission, mem, why)
 
     def back(self, mission, mem):
         w = self.away.pop((mission["id"], mem["agent_id"]), None)
         if w and w[1]:
-            self.hub._system(mission["id"], "「%s」可以工作了，接著做。" % mem["name"])
+            self.hub._system(mission["id"], tr("「%s」可以工作了，接著做。") % mem["name"])
 
     # ---- 組員提供的 agent ----
     def offer(self, person, d):
@@ -450,7 +451,7 @@ class People:
 
     def _agent_name(self, person, name, aid):
         name = name or "agent"
-        base = name if person in name else "%s的%s%s" % (person, " " if name[0].isascii() else "", name)
+        base = name if person in name else (tr("%s的 %s") if name[0].isascii() else tr("%s的%s")) % (person, name)
         out, i = base, 2
         while self.db.one("SELECT 1 FROM agents WHERE lower(name)=lower(?) AND archived=0 AND id<>?", out, aid or ""):
             out, i = "%s %d" % (base, i), i + 1
@@ -479,14 +480,14 @@ class People:
         try:
             while not job.done.wait(0.3):
                 if self.hub.closing:
-                    return Result(False, error="指揮台已關閉", kind="cancelled"), []
+                    return Result(False, error=tr("指揮台已關閉"), kind="cancelled"), []
                 if c.cancel.is_set():
                     if not stop:
                         stop = now()
                         with self.cond:
                             self.cond.notify_all()
                     if now() - stop > 25 or not self.online(job.pid):
-                        return Result(False, error="已停止", kind="cancelled"), []
+                        return Result(False, error=tr("已停止"), kind="cancelled"), []
                     continue
                 if self.online(job.pid):
                     cut, warned = 0, False
@@ -494,9 +495,9 @@ class People:
                 cut = cut or now()
                 if now() - cut > 20 and not warned:
                     warned = True
-                    self.hub._system(c.mission["id"], "和 %s 的電腦斷線了。他那邊會繼續做，連上後自動接回。" % self.name(job.pid), "warn")
+                    self.hub._system(c.mission["id"], tr("和 %s 的電腦斷線了。他那邊會繼續做，連上後自動接回。") % self.name(job.pid), "warn")
                 if now() - cut > GIVE_UP:
-                    return Result(False, error="%s 的電腦離線太久。" % self.name(job.pid), kind="lost"), []
+                    return Result(False, error=tr("%s 的電腦離線太久。") % self.name(job.pid), kind="lost"), []
             return job.result, job.touched
         finally:
             with self.cond:
@@ -517,7 +518,7 @@ class People:
                 if j.turn in running:
                     j.boot = boot
                 elif j.boot:             # 他接手過，現在卻不知道這件事：程式重開過
-                    j.result = Result(False, error="%s 的 AgentHub 重新啟動過，這一回合沒有做完。" % person["name"], kind="lost")
+                    j.result = Result(False, error=tr("%s 的 AgentHub 重新啟動過，這一回合沒有做完。") % person["name"], kind="lost")
                     j.done.set()
             end = time.time() + POLL
             while True:
@@ -602,10 +603,10 @@ class People:
 
     def finish(self, person, turn, d):
         j = self.job(person, turn)
-        kind = d.get("kind") if d.get("kind") in ("auth", "limit", "cancelled", "timeout", "share") else "error"
+        kind = d.get("kind") if d.get("kind") in ("auth", "limit", "cancelled", "timeout", "share", "busy", "long") else "error"
         ok = bool(d.get("ok"))
         j.touched = [str(p)[:400] for p in (d.get("changed") or [])[:50]]
-        j.result = Result(ok, text=str(d.get("text") or "")[:400000], error="" if ok else str(d.get("error") or "沒有說明原因")[:4000], kind="" if ok else kind)
+        j.result = Result(ok, text=str(d.get("text") or "")[:400000], error="" if ok else str(d.get("error") or tr("沒有說明原因"))[:4000], kind="" if ok else kind)
         if d.get("notes"):
             self.hub.post(j.c.mission["id"], "system", j.c.agent["id"], str(d["notes"])[:8000], kind="notice")
         j.done.set()
@@ -630,7 +631,7 @@ class People:
             return keep
         s = self.states.get(t["owner"])
         if not s or not self.online(t["owner"]):
-            raise link.LinkError("這個檔案在 %s 的電腦上，他現在離線。" % self.name(t["owner"]))
+            raise link.LinkError(tr("這個檔案在 %s 的電腦上，他現在離線。") % self.name(t["owner"]))
         fid, f = secrets.token_hex(12), {"ask": {"turn": turn, "path": rel}, "sent": False, "done": threading.Event(), "error": "", "keep": keep}
         with self.cond:
             s.fetch[fid] = f
@@ -638,7 +639,7 @@ class People:
         ok = f["done"].wait(60)
         s.fetch.pop(fid, None)
         if not ok or f["error"]:
-            raise link.LinkError(f["error"] or "%s 的電腦沒有回應，請再試一次。" % self.name(t["owner"]))
+            raise link.LinkError(f["error"] or tr("%s 的電腦沒有回應，請再試一次。") % self.name(t["owner"]))
         return keep
 
     def fetched(self, person, fid, path=None, error=""):
@@ -650,7 +651,7 @@ class People:
             f["keep"].parent.mkdir(parents=True, exist_ok=True)
             Path(path).replace(f["keep"])
         else:
-            f["error"] = clean(error, 200) or "拿不到這個檔案。"
+            f["error"] = clean(error, 200) or tr("拿不到這個檔案。")
         f["done"].set()
         return {"ok": True}
 
@@ -714,29 +715,29 @@ class People:
 
     def _mission(self, mid):
         if not self.visible(mid):
-            raise link.LinkError("找不到這個任務")
+            raise link.LinkError(tr("找不到這個任務"))
         return self.hub.mission(mid)
 
     def _manage(self, person, mid):
         """改預算、換 leader、封存等，只有開這個任務的人和主持人可以。"""
         m = self._mission(mid)
         if m["creator"] != person["id"]:
-            raise Denied("只有開這個任務的 %s 或開團隊的 %s 可以改這個設定" % (self.name(m["creator"]), self.my_name()))
+            raise Denied(tr("只有開這個任務的 %s 或開團隊的 %s 可以改這個設定") % (self.name(m["creator"]), self.my_name()))
         return m
 
     def check_member(self, pid, mid, aid, d):
         """agent 設定的權限；主持人（pid 為空字串）與組員用同一套規則。"""
         mem, m = self.hub.member(mid, aid), self.hub.mission(mid)
         if not mem:
-            raise link.LinkError("找不到這個 agent")
+            raise link.LinkError(tr("找不到這個 agent"))
         own, boss = mem["owner"] == pid, pid in ("", m["creator"])
         if d.get("action") == "resume" and mem["reason"] == "limit" and mem["state"] == "blocked" and not own:
-            raise Denied("這是 %s 的訂閱額度，只有他本人可以決定要不要繼續用" % self.name(mem["owner"]))
+            raise Denied(tr("這是 %s 的訂閱額度，只有他本人可以決定要不要繼續用") % self.name(mem["owner"]))
         if any(k in d for k in ("cap_usd", "model", "effort", "reset_session", "compact")) and not (own or boss):
-            raise Denied("只有 %s、開任務的人或開團隊的人可以改" % self.name(mem["owner"]))
+            raise Denied(tr("只有 %s、開任務的人或開團隊的人可以改") % self.name(mem["owner"]))
 
     def readonly_note(self):
-        return "你目前是唯讀，可以看進度，不能下指令。需要的話，請 %s 幫你打開。" % self.my_name()
+        return tr("你目前是唯讀，可以看進度，不能下指令。需要的話，請 %s 幫你打開。") % self.my_name()
 
     def _own_only(self, pid, key, parts):
         """唯讀的人仍然能做的事：管自己提供的 agent，和換自己的登入裝置。列在這裡以外的，一律不行。"""
@@ -764,7 +765,7 @@ class People:
         if key == ("POST", "missions", 1):
             ok = {a["id"] for a in h.agents() if a["owner"] or (a.get("share") or {}).get("on")}
             if not set(body.get("members") or []) <= ok:
-                raise Denied("有 agent 目前沒有提供給團隊使用")
+                raise Denied(tr("有 agent 目前沒有提供給團隊使用"))
             keep = ("title", "members", "leader_id", "leader_model", "budget_usd", "rules", "max_auto_turns", "peer_chat", "batch_reports", "caps")
             ups = app.take_uploads(body.get("uploads"))
             m = h.create_mission({k: body[k] for k in keep if k in body}, person=pid)
@@ -775,7 +776,7 @@ class People:
             self._manage(person, parts[1])
             ok = {a["id"] for a in h.agents() if a["owner"] or (a.get("share") or {}).get("on")}
             if not set(body.get("add_members") or []) <= ok:
-                raise Denied("有 agent 目前沒有提供給團隊使用")
+                raise Denied(tr("有 agent 目前沒有提供給團隊使用"))
             body.pop("team", None)
             h.update_mission(parts[1], body)
             return {"ok": True}
@@ -785,7 +786,7 @@ class People:
                 h.user_send(parts[1], str(body.get("text", "")), body.get("to"), app.take_uploads(body.get("uploads")), person=pid)
             else:
                 getattr(h, sub)(parts[1])
-                h._system(parts[1], "%s %s了這個任務。" % (person["name"], "暫停" if sub == "pause" else "繼續"))
+                h._system(parts[1], (tr("%s 暫停了這個任務。") if sub == "pause" else tr("%s 讓這個任務繼續進行。")) % person["name"])
             return {"ok": True}
         if key == ("PATCH", "members", 3):
             self._mission(parts[1])

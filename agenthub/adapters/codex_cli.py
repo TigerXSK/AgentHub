@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .. import tools, usage_scan
 from .base import WINDOWS, Adapter, Result, capture, classify, kill_tree, popen, run_lines, short, which
+from ..i18n import later, tr
 
 
 class Codex(Adapter):
@@ -18,7 +19,7 @@ class Codex(Adapter):
     company = "OpenAI"
     efforts = ("low", "medium", "high", "xhigh", "max")
     usage_source = "codex"
-    login_hint = "在終端機執行 codex login，完成後按「重新偵測」。"
+    login_hint = later("在終端機執行 codex login，完成後按「重新偵測」。")
     home_env = "CODEX_HOME"
     other_logins = ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN")
 
@@ -56,7 +57,7 @@ class Codex(Adapter):
     def detect(self):
         exe = self.find()
         if not exe:
-            return {"installed": False, "login": None, "detail": "找不到 codex 指令",
+            return {"installed": False, "login": None, "detail": tr("找不到 codex 指令"),
                     "install": "https://learn.chatgpt.com/docs/cli"}
         code, ver = capture([exe, "--version"])
         login, who = self.login_status(exe)
@@ -199,11 +200,11 @@ class Codex(Adapter):
                     sizes.append((u.get("last") or {}).get("totalTokens"))
                     most = u.get("modelContextWindow") or most
                 elif k == "error" and not q.get("willRetry"):
-                    err = str((q.get("error") or {}).get("message") or "失敗")
+                    err = str((q.get("error") or {}).get("message") or tr("失敗"))
                 elif k == "turn/completed":
                     turn = q.get("turn") or {}
                     done = turn.get("status") == "completed"
-                    err = "" if done else str((turn.get("error") or {}).get("message") or err or "沒有完成")
+                    err = "" if done else str((turn.get("error") or {}).get("message") or err or tr("沒有完成"))
                     break
         except OSError as e:
             err = err or str(e)
@@ -222,7 +223,7 @@ class Codex(Adapter):
                     pass
         t.emit("scan", files=self.rollouts(t.session_id, started, t.home))
         if not done:
-            msg = err or ("已停止" if t.cancel.is_set() else "Codex 沒有回應")
+            msg = err or (tr("已停止") if t.cancel.is_set() else tr("Codex 沒有回應"))
             return Result(False, error=msg, kind="cancelled" if t.cancel.is_set() else classify(msg))
         sizes = [x for x in sizes if x]
         after = sizes[-1] if len(sizes) > 1 else None
@@ -295,7 +296,7 @@ class Codex(Adapter):
                     t.emit("live", text=st["last"], reset=True)
                     t.emit("activity", kind="text", title=short(st["last"]), detail=st["last"][:4000])
                 elif kind == "reasoning":
-                    t.emit("live", text=short(it.get("text") or "思考中…", 300), reset=True)
+                    t.emit("live", text=short(it.get("text") or tr("思考中…"), 300), reset=True)
                 elif kind == "error":
                     if "econnecting" not in str(it.get("message")):
                         t.emit("activity", kind="error", title=short(it.get("message")), detail=str(it.get("message")))
@@ -303,14 +304,14 @@ class Codex(Adapter):
                     if it.get("status") == "failed" or it.get("error"):
                         res = "".join(x.get("text", "") for x in (it.get("result") or {}).get("content") or [] if isinstance(x, dict))
                         why = res or str((it.get("error") or {}).get("message") or "")
-                        t.emit("activity", kind="tool", title="沒成功：" + short(why, 110), detail=why[:2000])
+                        t.emit("activity", kind="tool", title=tr("沒成功：") + short(why, 110), detail=why[:2000])
                 elif kind not in ("tool_call", None) and k == ("item.completed" if kind in ("file_change", "web_search") else "item.started"):
                     t.emit("activity", kind="tool", title=item_title(it), detail=item_detail(it))
             elif k == "turn.completed":
                 st["done"], st["usage"] = True, o.get("usage")
                 return True
             elif k == "turn.failed":
-                st["err"] = (o.get("error") or {}).get("message") or "失敗"
+                st["err"] = (o.get("error") or {}).get("message") or tr("失敗")
                 return True
             elif k == "error" and "econnecting" not in str(o.get("message")):
                 st["err"] = str(o.get("message"))
@@ -329,7 +330,7 @@ class Codex(Adapter):
                 t.emit("compacted", auto=True)
         if st["done"]:
             return Result(True, st["last"])
-        msg = st["err"] or err[-800:] or "Codex 結束碼 %s，沒有回傳結果" % code
+        msg = st["err"] or err[-800:] or tr("Codex 結束碼 %s，沒有回傳結果") % code
         return Result(False, error=msg, kind=classify(msg))
 
 
@@ -353,15 +354,15 @@ def item_detail(it):
 def item_title(it):
     k = it.get("type")
     if k == "command_execution":
-        return "執行 " + short(bare_command(it.get("command")), 120)
+        return tr("執行 ") + short(bare_command(it.get("command")), 120)
     if k == "file_change":
-        return "修改 " + short(", ".join(os.path.basename(c.get("path", "")) for c in it.get("changes") or []), 120)
+        return tr("修改 ") + short(", ".join(os.path.basename(c.get("path", "")) for c in it.get("changes") or []), 120)
     if k == "mcp_tool_call":
         return short(tools.title(it.get("tool"), it.get("arguments")), 120)
     if k == "web_search":
-        return "搜尋網路 " + short(it.get("query") or "", 100)
+        return tr("搜尋網路 ") + short(it.get("query") or "", 100)
     if k == "todo_list":
-        return "更新待辦清單"
+        return tr("更新待辦清單")
     if k == "collab_tool_call":
-        return "子 agent " + str(it.get("tool") or "")
+        return tr("子 agent ") + str(it.get("tool") or "")
     return str(k)

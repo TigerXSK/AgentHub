@@ -6,5 +6,6 @@ for p in python3 python3.13 python3.12 python3.11 python3.10 python3.9 python3.8
     exec "$p" -m agenthub "$@"
   fi
 done
+echo "AgentHub needs Python 3.8 or later. Please install it first." >&2
 echo "找不到 Python 3.8 以上，請先安裝。" >&2
 exit 1

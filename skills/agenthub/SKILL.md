@@ -14,7 +14,7 @@ The program lives in `~/.agenthub/app`. Below, `AH` stands for the start file:
 
 It needs Python 3.8 or later, no other packages, and no administrator rights.
 
-Talk to the user in the language they use. Version 1.9.1 prints its messages in Traditional Chinese; translate them for the user when needed.
+Talk to the user in the language they use. The program prints its messages in the computer's language.
 
 ## Rules to follow first
 

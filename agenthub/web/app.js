@@ -9,6 +9,7 @@ import { settingsView } from "./settings.js";
 import { mustRestart, restart, shutdown } from "./power.js";
 import { quotaBox, readNow, stale } from "./quota.js";
 import { endTour, tour } from "./home.js";
+import { CHOICE, LANG, LANGS, tr } from "./i18n.js";
 
 export const S = { agents: [], missions: [], providers: [], settings: {}, limits: [], accounts: [], host_status: {}, people: [], teams: [], me: { id: "", name: "", host: true } };
 export const agentOf = (id) => S.agents.find((a) => a.id === id);
@@ -18,7 +19,7 @@ export const active = () => S.agents.filter((a) => !a.archived && (!a.owner || a
 /** 有其他人一起工作時，才需要說明東西是誰的。 */
 export const shared = () => S.people.length > 1;
 /** agent 是誰的：「我」或名字。 */
-export const ownerName = (owner) => ((owner || "") === S.me.id ? "我" : personOf(owner || "")?.name || "已離開的人");
+export const ownerName = (owner) => ((owner || "") === S.me.id ? tr("我") : personOf(owner || "")?.name || tr("已離開的人"));
 /** 可以選哪些模型：組員的 agent 以他電腦上的清單為準。x 可以是 agent，也可以是任務裡的一筆。 */
 export function modelsOf(x) {
   const p = providerOf(x.provider), a = agentOf(x.agent_id || x.id);
@@ -36,7 +37,7 @@ let archived = null;   // 展開「已封存」時的清單
 
 export async function refresh() {
   const r = await api("GET", "bootstrap");
-  if (!r.me) throw Object.assign(new Error("正在執行的還是舊版"), { old: true });
+  if (!r.me) throw Object.assign(new Error(tr("正在執行的還是舊版")), { old: true });
   if (S.version && r.version !== S.version) { location.reload(); return new Promise(() => {}); }     // AgentHub 換了版本，畫面也要換
   Object.assign(S, r);
   if (SPACE) S.teams = await localApi("GET", "teams").then((r) => r.teams).catch(() => S.teams);
@@ -46,7 +47,7 @@ export async function refresh() {
 }
 
 // ---- 路由 ----
-const NAV = () => [S.me.host && ["#/usage", "用量", "gauge", "每個 agent、每家公司用了多少"], S.me.host && ["#/team", "我的 agent", "chip", "你電腦上的 AI：Claude、Codex 等"], ["#/people", "組員", "people", "和你一起工作的人，以及他們提供的 agent"]].filter(Boolean);
+const NAV = () => [S.me.host && ["#/usage", tr("用量"), "gauge", tr("每個 agent、每家公司用了多少")], S.me.host && ["#/team", tr("我的 agent"), "chip", tr("你電腦上的 AI：Claude、Codex 等")], ["#/people", tr("組員"), "people", tr("和你一起工作的人，以及他們提供的 agent")]].filter(Boolean);
 
 function route() {
   const [, page, id] = (location.hash || "#/").split("/");
@@ -68,53 +69,53 @@ function route() {
 
 export function title(t) {
   const asks = S.missions.reduce((n, m) => n + (m.asks || 0), 0);
-  document.title = (asks ? "(" + asks + ") " : "") + (t ? t + "｜" : "") + "AgentHub";
+  document.title = (asks ? "(" + asks + ") " : "") + (t ? tr("{0}｜", t) : "") + "AgentHub";
 }
 
 // ---- 側欄 ----
 function stateIcon(m) {
-  if (m.asks) return h("span", { class: "badge", title: "有 " + m.asks + " 件事等你決定" }, m.asks);
-  if (m.running) return h("span", { class: "pulse", title: m.running + " 個 agent 工作中" });
-  if (m.errors) return h("span", { class: "bad", title: "有 agent 停下來了" }, icon("alert", 15));
-  if (m.status === "paused") return h("span", { class: "muted", title: "已暫停" }, icon("pause", 14));
+  if (m.asks) return h("span", { class: "badge", title: tr("有 {0} 件事等你決定", m.asks) }, m.asks);
+  if (m.running) return h("span", { class: "pulse", title: tr("{0} 個 agent 工作中", m.running) });
+  if (m.errors) return h("span", { class: "bad", title: tr("有 agent 停下來了") }, icon("alert", 15));
+  if (m.status === "paused") return h("span", { class: "muted", title: tr("已暫停") }, icon("pause", 14));
   return null;
 }
 
-const WIN = { 300: "每 5 小時", 10080: "每週", 1440: "每日", 43200: "每月" };
-export const winName = (w) => WIN[w] || (/^\d+$/.test(w) ? (w >= 1440 ? Math.round(w / 1440) + " 天" : Math.round(w / 60) + " 小時") : w);
+const WIN = { 300: tr("每 5 小時"), 10080: tr("每週"), 1440: tr("每日"), 43200: tr("每月") };
+export const winName = (w) => WIN[w] || (/^\d+$/.test(w) ? (w >= 1440 ? tr("{0} 天", Math.round(w / 1440)) : tr("{0} 小時", Math.round(w / 60))) : w);
 export const SOURCES = { claude: "Claude Code", codex: "Codex" };
-export const sourceName = (s) => SOURCES[s] || providerOf(s)?.label || s || "其他";
+export const sourceName = (s) => SOURCES[s] || providerOf(s)?.label || s || tr("其他");
 
 export async function renameMission(m) {
-  const v = await dialog("任務名稱", (close) => {
-    const i = h("input", { value: m.title, maxlength: 80, "aria-label": "任務名稱", autofocus: true });
-    return h("form", { onsubmit: (e) => { e.preventDefault(); close(i.value); } }, i, h("footer", {}, button("取消", () => close()), h("button", { class: "btn primary" }, "儲存")));
+  const v = await dialog(tr("任務名稱"), (close) => {
+    const i = h("input", { value: m.title, maxlength: 80, "aria-label": tr("任務名稱"), autofocus: true });
+    return h("form", { onsubmit: (e) => { e.preventDefault(); close(i.value); } }, i, h("footer", {}, button(tr("取消"), () => close()), h("button", { class: "btn primary" }, tr("儲存"))));
   }, { class: "small" });
   if (v?.trim()) act(null, () => api("PATCH", "missions/" + m.id, { title: v }));
 }
 export async function archiveMission(m) {
-  if (await confirmBox("封存「" + m.title + "」？", "只是從清單收起來，不會刪除。正在進行的工作會停止，對話和檔案都會保留，之後可以從側欄的「顯示已封存」找回來。", "封存") && await act(null, () => api("PATCH", "missions/" + m.id, { archived: true }), "已封存")) S.has_archived = true;
+  if (await confirmBox(tr("封存「{0}」？", m.title), tr("只是從清單收起來，不會刪除。正在進行的工作會停止，對話和檔案都會保留，之後可以從側欄的「顯示已封存」找回來。"), tr("封存")) && await act(null, () => api("PATCH", "missions/" + m.id, { archived: true }), tr("已封存"))) S.has_archived = true;
 }
 /** 永久刪除已封存的任務。資料夾要另外勾選才會刪。 */
 export async function deleteMission(m) {
   if (mustRestart()) return;
   const f = await act(null, () => api("GET", "missions/" + m.id + "/folder"));
   if (!f) return;
-  const r = await dialog("永久刪除「" + m.title + "」？", (close) => {
+  const r = await dialog(tr("永久刪除「{0}」？", m.title), (close) => {
     let files = false;
-    const go = h("button", { type: "button", class: "btn danger", onclick: () => close({ files }) }, "永久刪除"), can = f.exists && !f.why;
-    return [h("p", { class: "lead" }, "對話、分工和檔案紀錄會從 AgentHub 清掉，", h("b", {}, "無法復原"), "。"),
-      can ? toggle("任務資料夾也一起刪除", false, (v) => { files = v; go.textContent = v ? "刪除任務和資料夾" : "永久刪除"; }, f.files + " 個檔案，" + bytes(f.size) + "。不勾就會留在電腦上。") : f.exists && h("p", { class: "note" }, icon("info"), f.why + "。"),
+    const go = h("button", { type: "button", class: "btn danger", onclick: () => close({ files }) }, tr("永久刪除")), can = f.exists && !f.why;
+    return [h("p", { class: "lead" }, tr("對話、分工和檔案紀錄會從 AgentHub 清掉，"), h("b", {}, tr("無法復原")), tr("。")),
+      can ? toggle(tr("任務資料夾也一起刪除"), false, (v) => { files = v; go.textContent = v ? tr("刪除任務和資料夾") : tr("永久刪除"); }, tr("{0} 個檔案，{1}。不勾就會留在電腦上。", f.files, bytes(f.size))) : f.exists && h("p", { class: "note" }, icon("info"), tr("{0}。", f.why)),
       f.exists && h("p", { class: "mono", style: { "overflow-wrap": "anywhere", "font-size": "13px" } }, f.dir),
-      h("small", {}, "不會動到：" + (f.project_dir ? "專案資料夾（" + f.project_dir + "）、" : "") + "已經統計的用量、Claude Code 和 Codex 自己存的對話紀錄。"),
-      h("footer", {}, h("button", { type: "button", class: "btn", autofocus: true, onclick: () => close() }, "取消"), go)];
+      h("small", {}, tr("不會動到：{0}已經統計的用量、Claude Code 和 Codex 自己存的對話紀錄。", (f.project_dir ? tr("專案資料夾（{0}）、", f.project_dir) : ""))),
+      h("footer", {}, h("button", { type: "button", class: "btn", autofocus: true, onclick: () => close() }, tr("取消")), go)];
   }, { class: "small" });
   if (!r) return;
   const done = await act(null, () => api("DELETE", "missions/" + m.id + (r.files ? "?files=1" : "")));
   if (!done) return;
   if (location.hash === "#/m/" + m.id) go("#/new");
   await reloadMissions();
-  toast(done.left ? "任務已刪除。有些檔案刪不掉，留在：" + done.left : "已永久刪除", done.left ? "bad" : "");
+  toast(done.left ? tr("任務已刪除。有些檔案刪不掉，留在：{0}", done.left) : tr("已永久刪除"), done.left ? "bad" : "");
 }
 /** 側欄右邊的邊緣：拖曳調整寬度，按兩下恢復。寬度記在這個瀏覽器裡。 */
 function sideGrip() {
@@ -125,7 +126,7 @@ function sideGrip() {
     return w;
   };
   const save = (w) => { if (w) localStorage.sideW = w; else localStorage.removeItem("sideW"); };
-  const grip = h("div", { class: "side-grip", role: "separator", tabindex: 0, "aria-orientation": "vertical", "aria-valuemin": 200, "aria-valuemax": 480, "aria-label": "調整側欄寬度", title: "拖曳調整寬度，按兩下恢復",
+  const grip = h("div", { class: "side-grip", role: "separator", tabindex: 0, "aria-orientation": "vertical", "aria-valuemin": 200, "aria-valuemax": 480, "aria-label": tr("調整側欄寬度"), title: tr("拖曳調整寬度，按兩下恢復"),
     ondblclick: () => save(set(0)),
     onkeydown: (e) => { const d = { ArrowLeft: -16, ArrowRight: 16 }[e.key]; if (d) { e.preventDefault(); save(set(side.offsetWidth + d)); } },
     onpointerdown: (e) => {
@@ -147,27 +148,27 @@ export function drawSide() {
   const here = location.hash || "#/", folded = document.body.classList.contains("folded");
   const at = (href) => (here === href || href === "#/new" && (here === "#/" || here === "") ? "page" : null);
   const item = (m) => h("div", { class: "item" }, h("a", { href: "#/m/" + m.id, "aria-current": at("#/m/" + m.id), title: m.title }, h("span", { class: "grow clip" }, m.title), h("span", { class: "state" }, stateIcon(m))),
-    canManage(m) && h("button", { type: "button", class: "bare", "aria-label": m.title + " 的選項", "aria-haspopup": "menu", onclick: (e) => menu(e.currentTarget, [
-      { label: "改名稱", icon: "edit", onclick: () => renameMission(m) },
-      m.archived ? { label: "取消封存", note: "放回清單，可以繼續工作", icon: "refresh", onclick: () => act(null, () => api("PATCH", "missions/" + m.id, { archived: false })) } : { label: "封存", note: "從清單收起來，不會刪除", icon: "box", onclick: () => archiveMission(m) },
-      m.archived && S.me.host && { label: "永久刪除…", note: "清掉對話，無法復原", icon: "trash", danger: true, onclick: () => deleteMission(m) }]) }, icon("dots", 16)));
+    canManage(m) && h("button", { type: "button", class: "bare", "aria-label": tr("{0} 的選項", m.title), "aria-haspopup": "menu", onclick: (e) => menu(e.currentTarget, [
+      { label: tr("改名稱"), icon: "edit", onclick: () => renameMission(m) },
+      m.archived ? { label: tr("取消封存"), note: tr("放回清單，可以繼續工作"), icon: "refresh", onclick: () => act(null, () => api("PATCH", "missions/" + m.id, { archived: false })) } : { label: tr("封存"), note: tr("從清單收起來，不會刪除"), icon: "box", onclick: () => archiveMission(m) },
+      m.archived && S.me.host && { label: tr("永久刪除…"), note: tr("清掉對話，無法復原"), icon: "trash", danger: true, onclick: () => deleteMission(m) }]) }, icon("dots", 16)));
   const scroll = side.querySelector(".missions")?.scrollTop || 0;
   fill(side,
     h("div", { class: "brand" }, h("img", { src: "/icon.svg", alt: "" }), h("span", { class: "grow" }, "AgentHub"),
-      h("button", { class: "bare", type: "button", "aria-label": "搜尋", title: "搜尋（Ctrl+K）", onclick: search }, icon("search")),
-      h("button", { class: "bare", type: "button", "aria-label": "收起側欄", title: "收起側欄（Ctrl+B）", onclick: fold }, icon("side"))),
-    h("nav", { "aria-label": "主要" }, !S.me.readonly && h("a", { href: "#/new", class: "new", "aria-current": at("#/new"), title: "新任務（Ctrl+Shift+O）" }, h("i", {}, icon("plus", 16)), "新任務"),
+      h("button", { class: "bare", type: "button", "aria-label": tr("搜尋"), title: tr("搜尋（Ctrl+K）"), onclick: search }, icon("search")),
+      h("button", { class: "bare", type: "button", "aria-label": tr("收起側欄"), title: tr("收起側欄（Ctrl+B）"), onclick: fold }, icon("side"))),
+    h("nav", { "aria-label": tr("主要") }, !S.me.readonly && h("a", { href: "#/new", class: "new", "aria-current": at("#/new"), title: tr("新任務（Ctrl+Shift+O）") }, h("i", {}, icon("plus", 16)), tr("新任務")),
       NAV().map(([href, label, ic, title]) => h("a", { href, title, "aria-current": at(href) }, icon(ic), label))),
     h("div", { class: "missions" },
-      h("h2", {}, "最近"), S.missions.length ? S.missions.map(item) : h("small", {}, S.me.host ? "開始後的任務會列在這裡" : "團隊的任務會列在這裡"),
-      archived ? [withHelp(h("h2", {}, "已封存"), ["封存只是把任務收起來。對話和檔案都還在，按標題就能看。", "按右邊的「⋯」可以取消封存，或永久刪除。"]), archived.length ? archived.map(item) : h("small", {}, "沒有封存的任務"),
-        h("button", { type: "button", class: "link", onclick: () => { archived = null; drawSide(); } }, "收起已封存")]
-        : (S.missions.length > 0 || S.has_archived) && h("button", { type: "button", class: "link", onclick: async () => { archived = await api("GET", "missions?archived=1").catch(() => []); drawSide(); } }, "顯示已封存")),
-    S.stale && S.me.host && h("div", { class: "note stale" }, icon("refresh", 16), h("span", { class: "grow" }, "AgentHub 已更新"), button("重新啟動", () => restart(), { class: "tiny" })),
+      h("h2", {}, tr("最近")), S.missions.length ? S.missions.map(item) : h("small", {}, S.me.host ? tr("開始後的任務會列在這裡") : tr("團隊的任務會列在這裡")),
+      archived ? [withHelp(h("h2", {}, tr("已封存")), [tr("封存只是把任務收起來。對話和檔案都還在，按標題就能看。"), tr("按右邊的「⋯」可以取消封存，或永久刪除。")]), archived.length ? archived.map(item) : h("small", {}, tr("沒有封存的任務")),
+        h("button", { type: "button", class: "link", onclick: () => { archived = null; drawSide(); } }, tr("收起已封存"))]
+        : (S.missions.length > 0 || S.has_archived) && h("button", { type: "button", class: "link", onclick: async () => { archived = await api("GET", "missions?archived=1").catch(() => []); drawSide(); } }, tr("顯示已封存"))),
+    S.stale && S.me.host && h("div", { class: "note stale" }, icon("refresh", 16), h("span", { class: "grow" }, tr("AgentHub 已更新")), button(tr("重新啟動"), () => restart(), { class: "tiny" })),
     quotaBox(),
     h("button", { type: "button", class: "me", "aria-haspopup": "menu", onclick: (e) => account(e.currentTarget) },
-      h("span", { class: "face", "aria-hidden": "true" }, [...(S.me.name || "我")][0].toUpperCase()),
-      h("span", { class: "grow" }, h("b", { class: "clip" }, S.me.name || "我"), h("small", { class: "clip" }, S.me.host ? (S.team_on ? "我開的團隊" : "這台電腦") : S.team_name + " 的團隊" + (S.me.readonly ? "・唯讀" : ""))), icon("updown", 16)));
+      h("span", { class: "face", "aria-hidden": "true" }, [...(S.me.name || tr("我"))][0].toUpperCase()),
+      h("span", { class: "grow" }, h("b", { class: "clip" }, S.me.name || tr("我")), h("small", { class: "clip" }, S.me.host ? (S.team_on ? tr("我開的團隊") : tr("這台電腦")) : tr("{0} 的團隊{1}", S.team_name, (S.me.readonly ? tr("・唯讀") : "")))), icon("updown", 16)));
   side.querySelector(".missions").scrollTop = scroll;
   side.inert = folded && !side.classList.contains("open");
 }
@@ -183,21 +184,40 @@ function setTheme(v) {
   if (v) { localStorage.theme = v; document.documentElement.dataset.theme = v; } else { localStorage.removeItem("theme"); delete document.documentElement.dataset.theme; }
   dispatchEvent(new Event("themechange"));
 }
-export const themePicker = () => segments([{ value: "", label: "跟著系統" }, { value: "light", label: "淺色" }, { value: "dark", label: "深色" }], localStorage.theme || "", setTheme, "外觀");
+/** 換語言：主人的選擇存在 AgentHub（背景工作和給 agent 的提示也會跟著換），用瀏覽器加入的人存在自己的瀏覽器裡。打到一半的草稿會留著。 */
+export async function setLanguage(code) {
+  if (code === CHOICE) return;
+  if (!guest) { if (!await act(null, () => localApi("POST", "settings", { lang: code }).then(() => true))) return; }
+  else if (code) localStorage.lang = code; else localStorage.removeItem("lang");
+  S.leaving = true;
+  if (ticket) history.replaceState(null, "", "/#join=" + ticket);      // 還在登入畫面：重新載入後邀請要還在
+  location.reload();
+}
+const AUTO = "跟著瀏覽器 · Browser default";
+export const languagePicker = () => h("select", { "aria-label": tr("語言") + " · Language", onchange: (e) => setLanguage(e.target.value) },
+  [["", AUTO], ...LANGS].map(([v, name]) => h("option", { value: v, selected: v === CHOICE, lang: v || null }, name)));
+/** 歡迎頁和登入畫面用的小選單。看不懂目前語言的人也認得地球圖示和 Language。 */
+export const languageRow = () => h("label", { class: "langrow" }, icon("globe", 16), "Language", languagePicker());
+function chooseLanguage() {
+  dialog(tr("語言") + (LANG === "en" ? "" : " · Language"), (close) => h("div", { class: "menulist" }, [["", AUTO], ...LANGS].map(([v, name]) =>
+    h("button", { type: "button", class: "btn", lang: v || null, "aria-pressed": String(v === CHOICE), onclick: () => { close(); setLanguage(v); } }, h("span", { class: "grow" }, name), v === CHOICE && icon("check", 16)))), { class: "small" });
+}
+export const themePicker = () => segments([{ value: "", label: tr("跟著系統") }, { value: "light", label: tr("淺色") }, { value: "dark", label: tr("深色") }], localStorage.theme || "", setTheme, tr("外觀"));
 
 /** 左下角的選單：切換團隊、外觀、設定。 */
 function account(btn) {
   const local = SPACE || S.me.host, cur = localStorage.theme || "";
   menu(btn, [
-    local && { label: "我的 AgentHub", note: "這台電腦上的任務與 agent", icon: "chat", checked: !SPACE, onclick: () => { if (SPACE) location.href = "/"; } },
-    ...(local ? S.teams : []).map((t) => ({ label: t.team + " 的團隊", note: t.out ? "已經不在這個團隊" : t.online ? "我是「" + t.me + "」" : "連線中斷，正在重試", icon: "people", checked: SPACE === t.id, disabled: t.out, onclick: () => { if (SPACE !== t.id) location.href = "/t/" + t.id + "/"; } })),
-    local && { label: "加入別人的團隊…", icon: "plus", onclick: () => joinDialog() }, local && null,
-    view?.tour && { label: "這一頁怎麼用", icon: "info", onclick: () => setTimeout(() => tour(view.tour())) }, view?.tour && null,
-    { label: "跟著系統", icon: "gear", checked: !cur, onclick: () => setTheme("") }, { label: "淺色", icon: "sun", checked: cur === "light", onclick: () => setTheme("light") }, { label: "深色", icon: "moon", checked: cur === "dark", onclick: () => setTheme("dark") },
+    local && { label: tr("我的 AgentHub"), note: tr("這台電腦上的任務與 agent"), icon: "chat", checked: !SPACE, onclick: () => { if (SPACE) location.href = "/"; } },
+    ...(local ? S.teams : []).map((t) => ({ label: tr("{0} 的團隊", t.team), note: t.out ? tr("已經不在這個團隊") : t.online ? tr("我是「{0}」", t.me) : tr("連線中斷，正在重試"), icon: "people", checked: SPACE === t.id, disabled: t.out, onclick: () => { if (SPACE !== t.id) location.href = "/t/" + t.id + "/"; } })),
+    local && { label: tr("加入別人的團隊…"), icon: "plus", onclick: () => joinDialog() }, local && null,
+    view?.tour && { label: tr("這一頁怎麼用"), icon: "info", onclick: () => setTimeout(() => tour(view.tour())) }, view?.tour && null,
+    { label: tr("跟著系統"), icon: "gear", checked: !cur, onclick: () => setTheme("") }, { label: tr("淺色"), icon: "sun", checked: cur === "light", onclick: () => setTheme("light") }, { label: tr("深色"), icon: "moon", checked: cur === "dark", onclick: () => setTheme("dark") },
     null,
-    S.me.host ? { label: "設定", icon: "gear", onclick: () => go("#/settings") } : SPACE ? { label: "設定", note: "回到我的 AgentHub", icon: "gear", onclick: () => { location.href = "/#/settings"; } }
-      : { label: "登出", icon: "out", onclick: async () => { await api("POST", "logout", {}).catch(() => {}); location.reload(); } },
-    S.me.host && { label: "關閉 AgentHub", icon: "out", onclick: shutdown },
+    { label: tr("語言") + (LANG === "en" ? "" : " · Language"), note: LANGS.find((x) => x[0] === LANG)?.[1], icon: "globe", onclick: () => setTimeout(chooseLanguage) },
+    S.me.host ? { label: tr("設定"), icon: "gear", onclick: () => go("#/settings") } : SPACE ? { label: tr("設定"), note: tr("回到我的 AgentHub"), icon: "gear", onclick: () => { location.href = "/#/settings"; } }
+      : { label: tr("登出"), icon: "out", onclick: async () => { await api("POST", "logout", {}).catch(() => {}); location.reload(); } },
+    S.me.host && { label: tr("關閉 AgentHub"), icon: "out", onclick: shutdown },
   ]);
 }
 
@@ -224,20 +244,20 @@ let finding = false;
 function search() {
   if (finding) return;
   finding = true;
-  dialog("搜尋", (close) => {
+  dialog(tr("搜尋"), (close) => {
     let old = [], pos = 0;
     const list = h("div", { class: "found", role: "listbox" });
-    const input = h("input", { placeholder: "搜尋任務，或輸入要去的地方", "aria-label": "搜尋", autofocus: true, oninput: () => { pos = 0; draw(); }, onkeydown: (e) => {
+    const input = h("input", { placeholder: tr("搜尋任務，或輸入要去的地方"), "aria-label": tr("搜尋"), autofocus: true, oninput: () => { pos = 0; draw(); }, onkeydown: (e) => {
       const all = [...list.children];
       if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); pos = (pos + (e.key === "ArrowDown" ? 1 : -1) + all.length) % Math.max(1, all.length); draw(); }
       if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); all[pos]?.click(); }
     } });
     const draw = () => {
       const q = input.value.trim().toLowerCase(), hit = (t) => t.toLowerCase().includes(q);
-      const rows = [...S.missions, ...old].filter((m) => hit(m.title)).slice(0, 30).map((m) => ["chat", m.title, m.archived ? "已封存" : "", "#/m/" + m.id]);
-      rows.push(...[!S.me.readonly && ["plus", "新任務", "", "#/new"], ...NAV().map(([a, b, c]) => [c, b, "", a]), S.me.host && ["gear", "設定", "", "#/settings"]].filter(Boolean).filter((x) => hit(x[1])));
+      const rows = [...S.missions, ...old].filter((m) => hit(m.title)).slice(0, 30).map((m) => ["chat", m.title, m.archived ? tr("已封存") : "", "#/m/" + m.id]);
+      rows.push(...[!S.me.readonly && ["plus", tr("新任務"), "", "#/new"], ...NAV().map(([a, b, c]) => [c, b, "", a]), S.me.host && ["gear", tr("設定"), "", "#/settings"]].filter(Boolean).filter((x) => hit(x[1])));
       fill(list, rows.map(([ic, t, note, to], i) => h("button", { type: "button", role: "option", "aria-selected": String(i === pos), onclick: () => { close(); go(to); } }, icon(ic), h("span", { class: "grow clip" }, t), note && h("small", {}, note))),
-        !rows.length && h("p", { class: "muted" }, "找不到「" + input.value + "」"));
+        !rows.length && h("p", { class: "muted" }, tr("找不到「{0}」", input.value)));
       list.children[pos]?.scrollIntoView?.({ block: "nearest" });
     };
     draw();
@@ -284,34 +304,80 @@ function announce(before, after) {
   for (const m of after) {
     const b = before.find((x) => x.id === m.id);
     if (!b) continue;
-    const text = m.asks > b.asks ? "有事情等你決定" : b.running && !m.running && !m.asks ? (m.errors ? "停下來了，有 agent 需要處理" : "這一輪做完了") : "";
+    const text = m.asks > b.asks ? tr("有事情等你決定") : b.running && !m.running && !m.asks ? (m.errors ? tr("停下來了，有 agent 需要處理") : tr("這一輪做完了")) : "";
     if (!text) continue;
     const n = new Notification(m.title, { body: text, tag: m.id, icon: "/icon.svg" });
     n.onclick = () => { window.focus(); go("#/m/" + m.id); n.close(); };
   }
 }
 
+/** 連線狀態變了：null 是一切正常但換了一條連線，中間漏掉的要補看。 */
+function connected(ok) {
+  if (ok === false) {
+    if (!live || S.leaving) return;
+    live = false;
+    document.getElementById("toasts").append(h("div", { class: "offline toast bad", role: "alert" },
+      icon("alert"), S.me.host ? tr("和 AgentHub 的連線中斷，正在重試。程式關掉了的話，再打開一次就會連回來。") : tr("和「{0}」的團隊連線中斷，正在重試。他的電腦可能關機或斷網了；回來之後這裡會自動恢復。", S.team_name)));
+    return;
+  }
+  if (live && ok) return;
+  if (!live) { live = true; document.querySelector(".offline")?.remove(); toast(tr("已重新連線")); }
+  refresh().then(() => view?.on?.({ t: "reconnect" })).catch(() => {});
+}
+function happened(e) {
+  if (e.t === "missions" || e.t === "mission") soon("missions", reloadMissions, 400);
+  if (["agents", "providers", "settings", "hosts", "people", "teams"].includes(e.t)) soon("boot", async () => { await refresh(); view?.on?.({ t: "boot" }); });
+  if (e.t === "usage") soon("limits", async () => { const r = await api("GET", "bootstrap"); S.limits = r.limits; S.quota = r.quota; drawSide(); }, 1500);
+  view?.on?.(e);
+}
+/**
+ * 即時事件。瀏覽器對同一個網址最多同時保持 6 條連線，每個分頁各占一條的話，開到第 7 個分頁全部都會卡住；
+ * 所以同一個瀏覽器只有一個分頁真的連著，收到的事件轉給其他分頁。那個分頁關掉或睡著了，就由別的分頁接手。
+ */
 function listen() {
-  const es = new EventSource(url("events"));
-  es.onopen = () => {
-    if (!live) { live = true; document.querySelector(".offline")?.remove(); toast("已重新連線"); refresh().then(() => view?.on?.({ t: "reconnect" })).catch(() => {}); }
+  const name = "agenthub " + url("events"), air = window.BroadcastChannel && navigator.locks ? new BroadcastChannel(name) : null;
+  let cur = null, fresh = true, heard = 0;          // cur：由這個分頁負責時的連線
+  const tell = (x) => { if ("ok" in x) connected(x.ok); else happened(x.e); air?.postMessage(x); };
+  const open = () => {
+    const me = cur = {}, dial = () => {
+      const es = me.es = new EventSource(url("events"));
+      es.onopen = () => { tell({ ok: fresh || null }); fresh = false; };
+      es.onerror = () => {
+        tell({ ok: false });
+        if (S.leaving) return es.close();
+        if (es.readyState === 2) setTimeout(() => { if (cur === me) dial(); }, 4000);      // 伺服器回了錯誤時，瀏覽器不會自己重連
+      };
+      es.onmessage = (m) => tell({ e: JSON.parse(m.data) });
+    };
+    dial();
+    return me;
   };
-  es.onerror = () => {
-    if (S.leaving) return es.close();
-    if (live) {
-      live = false;
-      document.getElementById("toasts").append(h("div", { class: "offline toast bad", role: "alert" },
-        icon("alert"), S.me.host ? "和 AgentHub 的連線中斷，正在重試。程式關掉了的話，再打開一次就會連回來。" : "和「" + S.team_name + "」的團隊連線中斷，正在重試。他的電腦可能關機或斷網了；回來之後這裡會自動恢復。"));
-    }
-    if (es.readyState === 2) { es.close(); setTimeout(listen, 4000); }      // 伺服器回了錯誤時，瀏覽器不會自己重連
+  if (!air) return open();
+  const queue = (steal) => {
+    let me = null;
+    navigator.locks.request(name, { steal }, () => { me = open(); return new Promise(() => {}); }).catch(() => {
+      if (!me) return cur || open();                // 這個瀏覽器不給用：自己連就好
+      me.es.close();                                // 被別的分頁接手了：改聽它轉來的，並排隊等它關掉
+      if (cur === me) cur = null;
+      queue(false);
+    });
   };
-  es.onmessage = (m) => {
-    const e = JSON.parse(m.data);
-    if (e.t === "missions" || e.t === "mission") soon("missions", reloadMissions, 400);
-    if (["agents", "providers", "settings", "hosts", "people", "teams"].includes(e.t)) soon("boot", async () => { await refresh(); view?.on?.({ t: "boot" }); });
-    if (e.t === "usage") soon("limits", async () => { const r = await api("GET", "bootstrap"); S.limits = r.limits; S.quota = r.quota; drawSide(); }, 1500);
-    view?.on?.(e);
+  air.onmessage = ({ data: x }) => {
+    if (x.ask) return cur && air.postMessage({ here: 1 });
+    heard = Date.now(); fresh = false;
+    if (cur || x.here) return;
+    if ("ok" in x) connected(x.ok); else happened(x.e);
   };
+  /** 負責連線的分頁沒有回應（手機會讓背景的分頁睡著），就由正在看的這個接手。 */
+  const check = () => {
+    if (cur || document.hidden) return;
+    const t = Date.now();
+    air.postMessage({ ask: 1 });
+    setTimeout(() => { if (!cur && !document.hidden && heard < t) queue(true); }, 800);
+  };
+  queue(false); check();
+  document.addEventListener("visibilitychange", check);
+  setInterval(check, 20000);
 }
 
 // ---- 登入 ----
@@ -320,8 +386,8 @@ function needLogin() {
   side.replaceChildren();
   document.body.classList.add("solo");
   if (guest) return passcode();
-  fill(main, h("div", { class: "page narrow" }, h("div", { class: "card stack" }, h("h1", {}, "請用專屬連結開啟"),
-    h("p", {}, "為了不讓其他程式或網站操作你的 agent，這裡需要登入。再打開一次 AgentHub（Windows 點兩下 start.bat，Mac 點兩下 start.command），它會自動開啟專屬連結，不會影響正在進行的工作。"))));
+  fill(main, h("div", { class: "page narrow" }, h("div", { class: "card stack" }, h("h1", {}, tr("請用專屬連結開啟")),
+    h("p", {}, tr("為了不讓其他程式或網站操作你的 agent，這裡需要登入。再打開一次 AgentHub（Windows 點兩下 start.bat，Mac 點兩下 start.command），它會自動開啟專屬連結，不會影響正在進行的工作。")))));
 }
 /** 組員直接用瀏覽器進來。點邀請連結的人只要填名字；沒有連結就輸入通行碼，第一次再填名字。 */
 async function passcode() {
@@ -333,9 +399,9 @@ async function passcode() {
       team = r.team || "";
     } catch (e) { bad = e.message; ticket = ""; }
   }
-  const code = h("input", { required: true, autocomplete: "one-time-code", spellcheck: "false", placeholder: "XXXX-XXXX-XXXX-XXXX", class: "mono", autofocus: true }), name = h("input", { maxlength: 20, required: !!ticket, placeholder: "大家看到的名字", autocomplete: "nickname" });
+  const code = h("input", { required: true, autocomplete: "one-time-code", spellcheck: "false", placeholder: "XXXX-XXXX-XXXX-XXXX", class: "mono", autofocus: true }), name = h("input", { maxlength: 20, required: !!ticket, placeholder: tr("大家看到的名字"), autocomplete: "nickname" });
   if (ticket) code.value = ticket;
-  const who = h("label", { class: "field", hidden: !ticket }, h("b", {}, "你的名字"), name), err = h("p", { class: "status bad", role: "alert" }, bad);
+  const who = h("label", { class: "field", hidden: !ticket }, h("b", {}, tr("你的名字")), name), err = h("p", { class: "status bad", role: "alert" }, bad);
   const form = h("form", { class: "card stack login", onsubmit: async (e) => {
     e.preventDefault(); err.textContent = "";
     const btn = e.submitter; btn.disabled = true;
@@ -344,17 +410,17 @@ async function passcode() {
       if (r.need_name) { who.hidden = false; name.required = true; name.focus(); return; }
       location.reload();
     } catch (x) { err.textContent = x.message; } finally { btn.disabled = false; }
-  } }, h("img", { src: "/icon.svg", alt: "", width: 44, height: 44 }), h("h1", {}, ticket ? team + " 邀請你加入團隊" : "加入團隊"), h("p", { class: "muted" }, ticket ? "填個名字就能進去，不用安裝，也不用註冊。" : "輸入開團隊的人給你的通行碼，就能看到任務、傳訊息和檔案。"),
-  h("label", { class: "field", hidden: !!ticket }, h("b", {}, "通行碼"), code), who, err, h("button", { class: "btn primary big" }, ticket ? "加入" : "進入"),
-  h("small", {}, "進去就能看到團隊正在做的任務。想讓自己電腦上的 Claude Code 或 Codex 也一起工作，之後隨時可以加。"));
+  } }, h("img", { src: "/icon.svg", alt: "", width: 44, height: 44 }), h("h1", {}, ticket ? tr("{0} 邀請你加入團隊", team) : tr("加入團隊")), h("p", { class: "muted" }, ticket ? tr("填個名字就能進去，不用安裝，也不用註冊。") : tr("輸入開團隊的人給你的通行碼，就能看到任務、傳訊息和檔案。")),
+  h("label", { class: "field", hidden: !!ticket }, h("b", {}, tr("通行碼")), code), who, err, h("button", { class: "btn primary big" }, ticket ? tr("加入") : tr("進入")),
+  h("small", {}, tr("進去就能看到團隊正在做的任務。想讓自己電腦上的 Claude Code 或 Codex 也一起工作，之後隨時可以加。")), languageRow());
   fill(main, h("div", { class: "center" }, form));
   (ticket ? name : code).focus();
 }
 
 /** 程式檔案已經換成新版，但執行中的還是舊版。 */
 function outdated() {
-  fill(main, h("div", { class: "center" }, h("div", { class: "card stack" }, h("h1", {}, "請重新啟動 AgentHub"), h("p", {}, "程式已經更新，但現在執行的還是舊版。設定、任務和登入都會保留；正在工作的 agent 會先停下來，之後按「繼續」就能接著做。"),
-    h("div", { class: "row" }, button("重新啟動", () => restart(), { class: "primary" })))));
+  fill(main, h("div", { class: "center" }, h("div", { class: "card stack" }, h("h1", {}, tr("請重新啟動 AgentHub")), h("p", {}, tr("程式已經更新，但現在執行的還是舊版。設定、任務和登入都會保留；正在工作的 agent 會先停下來，之後按「繼續」就能接著做。")),
+    h("div", { class: "row" }, button(tr("重新啟動"), () => restart(), { class: "primary" })))));
 }
 
 async function boot() {
@@ -371,9 +437,9 @@ async function boot() {
   try { await refresh(); } catch (e) {
     if (e.status === 401) return needLogin();
     if (e.old) return outdated();
-    return fill(main, h("div", { class: "center" }, h("div", { class: "card stack" }, h("h1", {}, "暫時打不開"), h("p", {}, e.message), h("div", { class: "row" }, button("再試一次", () => location.reload(), { class: "primary" }), SPACE && h("a", { class: "btn", href: "/" }, "回到我的 AgentHub")))));
+    return fill(main, h("div", { class: "center" }, h("div", { class: "card stack" }, h("h1", {}, tr("暫時打不開")), h("p", {}, e.message), h("div", { class: "row" }, button(tr("再試一次"), () => location.reload(), { class: "primary" }), SPACE && h("a", { class: "btn", href: "/" }, tr("回到我的 AgentHub"))))));
   }
-  document.body.append(h("button", { type: "button", class: "bare unfold", "aria-label": "展開側欄", title: "展開側欄（Ctrl+B）", onclick: fold }, icon("side", 20)));
+  document.body.append(h("button", { type: "button", class: "bare unfold", "aria-label": tr("展開側欄"), title: tr("展開側欄（Ctrl+B）"), onclick: fold }, icon("side", 20)));
   addEventListener("hashchange", route);
   route();
   listen();

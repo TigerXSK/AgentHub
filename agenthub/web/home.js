@@ -1,25 +1,26 @@
 // 第一次進來的人看到的東西：團隊的首頁、可以直接點的例子、指著畫面說明的導覽。
 import { SPACE, h, fill, icon, button, ago } from "./ui.js";
 import { S, go } from "./app.js";
+import { tr } from "./i18n.js";
 
 /** 還沒有自己開過任務的人。 */
 export const fresh = () => !localStorage.started;
 
 const EXAMPLES = [
-  ["比較兩個選擇", "幫我比較「A」和「B」：一個 agent 整理各自的優缺點，另一個專門挑毛病，最後給我一張表格和你們的建議。"],
-  ["整理檔案", "讀我附上的檔案，整理成一頁重點。再請另一個 agent 對照原文，檢查有沒有漏掉或寫錯。"],
-  ["寫一個小程式", "寫一個小程式，把資料夾裡的照片依拍攝日期改檔名。一個 agent 負責寫，另一個負責測試，確認可以用再交給我。"],
+  [tr("比較兩個選擇"), tr("幫我比較「A」和「B」：一個 agent 整理各自的優缺點，另一個專門挑毛病，最後給我一張表格和你們的建議。")],
+  [tr("整理檔案"), tr("讀我附上的檔案，整理成一頁重點。再請另一個 agent 對照原文，檢查有沒有漏掉或寫錯。")],
+  [tr("寫一個小程式"), tr("寫一個小程式，把資料夾裡的照片依拍攝日期改檔名。一個 agent 負責寫，另一個負責測試，確認可以用再交給我。")],
 ];
 /** 不知道寫什麼時，按一下就把例子放進輸入框，改一改就能送出。 */
-export const examples = (area) => h("div", { class: "pills", role: "group", "aria-label": "例子" }, EXAMPLES.map(([label, text]) =>
-  h("button", { type: "button", class: "pill", title: text, onclick: () => { area.value = text; area.dispatchEvent(new Event("input")); area.focus(); } }, h("span", { class: "clip" }, label))));
+export const examples = (area) => h("section", { class: "examples" }, h("h2", {}, tr("不知道寫什麼？點一句放進輸入框，再改成你的")), EXAMPLES.map(([label, text]) =>
+  h("button", { type: "button", title: text, onclick: () => { area.value = text; area.dispatchEvent(new Event("input")); area.focus(); } }, icon("putin", 16), h("b", {}, label), h("span", { class: "clip" }, text))));
 
 function stateOf(m) {
-  if (m.asks) return ["有 " + m.asks + " 件事等人決定", "warn"];
-  if (m.running) return [m.running + " 個 agent 工作中", "good"];
-  if (m.errors) return ["有 agent 停下來了", "bad"];
-  if (m.status === "paused") return ["已暫停", ""];
-  return ["這一輪做完了・" + ago(m.updated), ""];
+  if (m.asks) return [tr("有 {0} 件事等人決定", m.asks), "warn"];
+  if (m.running) return [tr("{0} 個 agent 工作中", m.running), "good"];
+  if (m.errors) return [tr("有 agent 停下來了"), "bad"];
+  if (m.status === "paused") return [tr("已暫停"), ""];
+  return [tr("這一輪做完了・{0}", ago(m.updated)), ""];
 }
 /** 正在進行的任務，點了就打開。 */
 export const missionList = (n = 5) => h("div", { class: "going" }, S.missions.slice(0, n).map((m) => {
@@ -33,15 +34,15 @@ export function teamHome() {
   const row = (ok, title, text, act) => h("div", {}, h("span", { class: "mark " + (ok ? "yes" : "") }, icon(ok ? "check" : "x", 15)), h("div", { class: "grow" }, h("b", {}, title), h("small", {}, text)), act);
   const draw = () => {
     const ro = S.me.readonly, boss = S.team_name;
-    fill(page, h("header", {}, h("div", {}, h("h1", {}, "歡迎，" + S.me.name), h("p", {}, "這是 " + boss + " 的團隊。大家的 AI agent 在這裡一起做任務，每個人都看得到進度。"))),
-      h("section", { class: "card stack" }, h("h2", {}, "團隊正在做的事"), S.missions.length ? missionList() : h("p", { class: "muted" }, "還沒有任務。有人開始之後，會自動出現在這裡。")),
-      h("section", { class: "card stack" }, h("h2", {}, "你可以做什麼"), h("div", { class: "people able" },
-        row(true, "看進度", "點上面的任務，就能看到對話、檔案和花費。"),
-        ro ? row(false, "開任務、下指令", "你目前是唯讀。需要的話，請 " + boss + " 幫你打開。") : row(false, "開任務、下指令", "現在沒有可以工作的 agent。有人提供之後，這裡會自動變成輸入框。"),
-        row(true, "讓自己的 agent 一起工作", "你電腦上的 Claude Code 或 Codex 都可以。能做到哪裡、每天最多用多少，由你決定。", button(SPACE ? "提供" : "怎麼做", () => go("#/people"), { class: ro ? "tiny" : "tiny primary" })))));
+    fill(page, h("header", {}, h("div", {}, h("h1", {}, tr("歡迎，{0}", S.me.name)), h("p", {}, tr("這是 {0} 的團隊。大家的 AI agent 在這裡一起做任務，每個人都看得到進度。", boss)))),
+      h("section", { class: "card stack" }, h("h2", {}, tr("團隊正在做的事")), S.missions.length ? missionList() : h("p", { class: "muted" }, tr("還沒有任務。有人開始之後，會自動出現在這裡。"))),
+      h("section", { class: "card stack" }, h("h2", {}, tr("你可以做什麼")), h("div", { class: "people able" },
+        row(true, tr("看進度"), tr("點上面的任務，就能看到對話、檔案和花費。")),
+        ro ? row(false, tr("開任務、下指令"), tr("你目前是唯讀。需要的話，請 {0} 幫你打開。", boss)) : row(false, tr("開任務、下指令"), tr("現在沒有可以工作的 agent。有人提供之後，這裡會自動變成輸入框。")),
+        row(true, tr("讓自己的 agent 一起工作"), tr("你電腦上的 Claude Code 或 Codex 都可以。能做到哪裡、每天最多用多少，由你決定。"), button(SPACE ? tr("提供") : tr("怎麼做"), () => go("#/people"), { class: ro ? "tiny" : "tiny primary" })))));
   };
   draw();
-  return { el: page, title: "團隊", missions: draw, on: (e) => { if (e.t === "boot") go("#/new"); } };
+  return { el: page, title: tr("團隊"), missions: draw, on: (e) => { if (e.t === "boot") go("#/new"); } };
 }
 
 let now = null;
@@ -53,7 +54,7 @@ export function tour(steps, done) {
   const all = steps.filter((s) => s && find(s));
   if (!all.length) return;
   let i = 0;
-  const ring = h("div", { class: "ring", "aria-hidden": "true" }), box = h("div", { class: "coach", role: "dialog", "aria-label": "導覽" });
+  const ring = h("div", { class: "ring", "aria-hidden": "true" }), box = h("div", { class: "coach", role: "dialog", "aria-label": tr("導覽") });
   const close = () => { now = null; ring.remove(); box.remove(); removeEventListener("resize", place); removeEventListener("scroll", place, true); document.removeEventListener("keydown", esc, true); done?.(); };
   const esc = (e) => { if (e.key === "Escape" && !document.querySelector("dialog[open], .menu")) { e.stopPropagation(); close(); } };
   function place() {
@@ -68,7 +69,7 @@ export function tour(steps, done) {
   }
   function draw() {
     const last = i === all.length - 1;
-    fill(box, h("b", {}, all[i][1]), h("p", {}, all[i][2]), h("div", { class: "row" }, h("small", { class: "grow" }, all.length > 1 ? i + 1 + " / " + all.length : ""), !last && button("略過", close, { class: "tiny" }), button(last ? "知道了" : "下一個", () => { if (last) close(); else { i++; draw(); } }, { class: "tiny primary" })));
+    fill(box, h("b", {}, all[i][1]), h("p", {}, all[i][2]), h("div", { class: "row" }, h("small", { class: "grow" }, all.length > 1 ? i + 1 + " / " + all.length : ""), !last && button(tr("略過"), close, { class: "tiny" }), button(last ? tr("知道了") : tr("下一個"), () => { if (last) close(); else { i++; draw(); } }, { class: "tiny primary" })));
     place();
   }
   document.body.append(ring, box);

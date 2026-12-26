@@ -2,6 +2,7 @@
 import { h, fill, api, act, url, icon, bytes, when, markdown, highlight, button, menu, select, empty, toast } from "./ui.js";
 import { S } from "./app.js";
 import { terminal, termSize } from "./term.js";
+import { tr } from "./i18n.js";
 
 const ext = (n) => (n.match(/\.([^.\\/]+)$/)?.[1] || (/^(makefile|dockerfile)$/i.test(n) ? n : "")).toLowerCase();
 const base = (n) => n.split(/[\\/]/).pop();
@@ -28,14 +29,14 @@ export function viewer(file, { back, browse } = {}) {
   const nice = /^(md|markdown|csv|tsv|svg)$/.test(kind);
   const flip = (ic, label, on, fn) => h("button", { type: "button", class: "bare", "aria-pressed": String(on), "aria-label": label, title: label, onclick: () => { fn(); show(); } }, icon(ic));
   function show() {
-    fill(tools, text !== null && nice && flip("file", raw ? "看排版後的樣子" : "看原始文字", raw, () => { raw = !raw; }), text !== null && (raw || !nice) && flip("menu", "太長的行自動換行", wrap, () => { wrap = !wrap; localStorage.wrap = wrap ? "1" : "0"; }));
+    fill(tools, text !== null && nice && flip("file", raw ? tr("看排版後的樣子") : tr("看原始文字"), raw, () => { raw = !raw; }), text !== null && (raw || !nice) && flip("menu", tr("太長的行自動換行"), wrap, () => { wrap = !wrap; localStorage.wrap = wrap ? "1" : "0"; }));
     if (text === null) return;
-    if (!text) return fill(body, empty("空白檔案"));
+    if (!text) return fill(body, empty(tr("空白檔案")));
     if (nice && !raw) {
       if (kind === "svg") { blob ||= URL.createObjectURL(new Blob([text], { type: "image/svg+xml" })); return fill(body, h("div", { class: "pic" }, h("img", { src: blob, alt: file.name }))); }
       if (kind === "csv" || kind === "tsv") {
         const [head, ...rows] = csv(text, kind === "tsv" ? "\t" : ","), n = rows.length, num = (v) => v !== "" && !Number.isNaN(Number(v));
-        return fill(body, h("div", { class: "tablewrap" }, h("table", {}, h("thead", {}, h("tr", {}, (head || []).map((c) => h("th", {}, c)))), h("tbody", {}, rows.slice(0, 500).map((r) => h("tr", {}, r.map((c) => h("td", { class: num(c) ? "n" : null }, c)))))), n > 500 && h("small", {}, "只顯示前 500 列。")));
+        return fill(body, h("div", { class: "tablewrap" }, h("table", {}, h("thead", {}, h("tr", {}, (head || []).map((c) => h("th", {}, c)))), h("tbody", {}, rows.slice(0, 500).map((r) => h("tr", {}, r.map((c) => h("td", { class: num(c) ? "n" : null }, c)))))), n > 500 && h("small", {}, tr("只顯示前 500 列。"))));
       }
       return fill(body, markdown(text));
     }
@@ -43,25 +44,25 @@ export function viewer(file, { back, browse } = {}) {
     fill(body, h("div", { class: "source" + (wrap ? " wrap" : "") }, !wrap && h("div", { class: "no", "aria-hidden": "true" }, Array.from({ length: Math.min(lines, 20000) }, (_, i) => i + 1).join("\n")), h("pre", { style: wrap ? { "grid-column": "1 / -1", "padding-left": "16px" } : null }, highlight(text, kind))));
   }
   const web = file.web && /^html?$/.test(kind) && browse;
-  const el = h("div", { class: "viewer" }, h("div", { class: "v-bar" }, back && h("button", { type: "button", class: "bare", "aria-label": "回到檔案清單", title: "回到檔案清單", onclick: back }, icon("left")),
-    h("b", { class: "grow clip", title: file.name }, base(file.name)), tools, web && button("預覽網頁", () => browse(file.web), { class: "tiny", icon: "globe", size: 14 }),
-    h("a", { class: "bare", href: file.url, download: base(file.name), "aria-label": "下載", title: "下載" }, icon("down2"))), body,
+  const el = h("div", { class: "viewer" }, h("div", { class: "v-bar" }, back && h("button", { type: "button", class: "bare", "aria-label": tr("回到檔案清單"), title: tr("回到檔案清單"), onclick: back }, icon("left")),
+    h("b", { class: "grow clip", title: file.name }, base(file.name)), tools, web && button(tr("預覽網頁"), () => browse(file.web), { class: "tiny", icon: "globe", size: 14 }),
+    h("a", { class: "bare", href: file.url, download: base(file.name), "aria-label": tr("下載"), title: tr("下載") }, icon("down2"))), body,
     h("div", { class: "v-foot" }, h("div", { class: "clip", title: file.name }, [file.name !== base(file.name) && file.name, file.sub].filter(Boolean).join("・") || base(file.name)), file.sha && h("div", { class: "mono" }, "SHA-256 " + file.sha)));
-  fill(body, h("p", { class: "stack muted" }, "載入中…"));
+  fill(body, h("p", { class: "stack muted" }, tr("載入中…")));
   fetch(file.url + join + "preview=1").then(async (r) => {
-    if (!r.ok) throw new Error((await r.json()).error || "讀不到這個檔案");
+    if (!r.ok) throw new Error((await r.json()).error || tr("讀不到這個檔案"));
     const type = r.headers.get("Content-Type");
     if (type.startsWith("image/")) return fill(body, h("div", { class: "pic" }, h("img", { src: file.url + join + "preview=1", alt: file.name })));
     if (type === "application/pdf") return fill(body, h("iframe", { src: file.url + join + "preview=1#navpanes=0&view=FitH", title: file.name }));
     text = await r.text(); show();
-    if (r.headers.get("X-Truncated") === "1") body.append(h("p", { class: "v-foot" }, "檔案很大，只顯示前 200 KB。下載後可以看全部。"));
-  }).catch((e) => fill(body, empty("沒辦法在這裡顯示", e.message, h("a", { class: "btn", href: file.url, download: base(file.name) }, icon("down2"), "下載"))));
+    if (r.headers.get("X-Truncated") === "1") body.append(h("p", { class: "v-foot" }, tr("檔案很大，只顯示前 200 KB。下載後可以看全部。")));
+  }).catch((e) => fill(body, empty(tr("沒辦法在這裡顯示"), e.message, h("a", { class: "btn", href: file.url, download: base(file.name) }, icon("down2"), tr("下載")))));
   return { el, close: () => blob && URL.revokeObjectURL(blob) };
 }
 
 /** 檔案分頁：資料夾樹、傳送過的檔案、agent 改過的檔案。ctx：{id, data, mem, browse} */
 export function filesPane(ctx) {
-  const el = h("div", { class: "p-body" }), tree = h("div", { class: "tree", role: "tree", "aria-label": "資料夾" }), lists = h("div", { class: "stack tight" }), top = h("div", { class: "row", style: { "flex-wrap": "nowrap" } });
+  const el = h("div", { class: "p-body" }), tree = h("div", { class: "tree", role: "tree", "aria-label": tr("資料夾") }), lists = h("div", { class: "stack tight" }), top = h("div", { class: "row", style: { "flex-wrap": "nowrap" } });
   let who = null, open = new Set(), cache = {}, view = null, sig = "", again = 0, scroll = 0;
   const local = () => (S.me.host ? ctx.data().members.filter((x) => !x.owner) : []);
   const file = (path, size) => ({ name: path, url: url("missions/" + ctx.id + "/file?who=" + who + "&path=" + encodeURIComponent(path)), sub: size === undefined ? "" : bytes(size), web: { who, path } });
@@ -82,12 +83,12 @@ export function filesPane(ctx) {
           if (on) open.delete(p); else { open.add(p); if (!cache[p]) await load(p); }
           drawTree();
         } }, e.dir && h("span", { class: "twist", style: { display: "grid" } }, icon("right", 13)), icon(e.dir ? "folder" : "file", 16), h("span", { class: "clip" }, e.name), !e.dir && h("small", {}, bytes(e.size))));
-        if (e.dir && on) { walk(p, deep + 1); if (cache[p] && !cache[p].entries.length) out.push(h("small", { class: "void", style: { "padding-left": 26 + (deep + 1) * 15 + "px" } }, "空的資料夾")); }
+        if (e.dir && on) { walk(p, deep + 1); if (cache[p] && !cache[p].entries.length) out.push(h("small", { class: "void", style: { "padding-left": 26 + (deep + 1) * 15 + "px" } }, tr("空的資料夾"))); }
       }
-      if (d.more) out.push(h("small", { class: "void" }, "項目太多，只列出前 2000 個"));
+      if (d.more) out.push(h("small", { class: "void" }, tr("項目太多，只列出前 2000 個")));
     };
     walk("", 0);
-    fill(tree, out.length ? out : h("small", { class: "void" }, cache[""]?.error || "資料夾是空的，agent 開始工作後檔案會出現在這裡。"));
+    fill(tree, out.length ? out : h("small", { class: "void" }, cache[""]?.error || tr("資料夾是空的，agent 開始工作後檔案會出現在這裡。")));
     if (focus) tree.querySelector('[data-p="' + CSS.escape(focus) + '"]')?.focus();
   }
   const moveKey = (e) => {
@@ -115,24 +116,24 @@ export function filesPane(ctx) {
     const now = JSON.stringify([d.files.length, d.files[0]?.id, Object.values(d.turns).map((t) => [t.id, t.changed]), mine.map((x) => x.name), who, proj]);
     if (now === sig) return;
     sig = now;
-    fill(top, h("span", { class: "grow" }, proj ? h("b", { class: "clip", style: { display: "block" }, title: proj }, base(proj)) : select(mine.map((x) => ({ value: x.agent_id, label: x.name + " 的資料夾" })), who, (v) => { who = v; open = new Set(); cache = {}; sig = ""; reload(); draw(); }, { "aria-label": "看誰的資料夾" })),
-      h("button", { type: "button", class: "bare", "aria-label": "重新整理", title: "重新整理", onclick: (e) => act(e.currentTarget, reload) }, icon("refresh")),
-      h("button", { type: "button", class: "bare", "aria-label": "用檔案總管打開", title: "用檔案總管打開", onclick: (e) => act(e.currentTarget, () => api("POST", "missions/" + ctx.id + "/reveal", { project: !!proj })) }, icon("open")));
+    fill(top, h("span", { class: "grow" }, proj ? h("b", { class: "clip", style: { display: "block" }, title: proj }, base(proj)) : select(mine.map((x) => ({ value: x.agent_id, label: tr("{0} 的資料夾", x.name) })), who, (v) => { who = v; open = new Set(); cache = {}; sig = ""; reload(); draw(); }, { "aria-label": tr("看誰的資料夾") })),
+      h("button", { type: "button", class: "bare", "aria-label": tr("重新整理"), title: tr("重新整理"), onclick: (e) => act(e.currentTarget, reload) }, icon("refresh")),
+      h("button", { type: "button", class: "bare", "aria-label": tr("用檔案總管打開"), title: tr("用檔案總管打開"), onclick: (e) => act(e.currentTarget, () => api("POST", "missions/" + ctx.id + "/reveal", { project: !!proj })) }, icon("open")));
     const seen = new Set(), made = [];
     for (const t of Object.values(d.turns).sort((a, b) => b.id - a.id)) for (const p of JSON.parse(t.changed || "[]")) {
       const k = (proj ? "" : t.agent_id) + p;
       if (!seen.has(k)) { seen.add(k); made.push({ p, t }); }
     }
-    const card = (ic, name, onclick, down, note) => h("div", { class: "filerow" }, h("button", { type: "button", title: name, onclick }, icon(ic, 16), h("span", {}, h("span", { class: "clip" }, name), h("small", { class: "clip" }, note))), down && h("a", { class: "bare", href: down, download: base(name), "aria-label": "下載 " + name, title: "下載" }, icon("down2")));
-    fill(lists, !mine.length && !d.files.length && !made.length && empty("還沒有檔案", "agent 互傳或改過的檔案會列在這裡，你也可以直接把檔案拖進對話。"),
-      d.files.length ? h("h3", {}, "傳送過的檔案") : null,
-      d.files.map((f) => card("file", f.name, () => show(sent(f)), url("files/" + f.id), ctx.mem(f.sender).name + " → " + f.recipients.map((x) => ctx.mem(x).name).join("、") + "・" + (f.version > 1 ? "第 " + f.version + " 版・" : "") + bytes(f.size) + "・" + when(f.ts))),
-      made.length ? h("h3", {}, "agent 改過的檔案") : null,
+    const card = (ic, name, onclick, down, note) => h("div", { class: "filerow" }, h("button", { type: "button", title: name, onclick }, icon(ic, 16), h("span", {}, h("span", { class: "clip" }, name), h("small", { class: "clip" }, note))), down && h("a", { class: "bare", href: down, download: base(name), "aria-label": tr("下載 {0}", name), title: tr("下載") }, icon("down2")));
+    fill(lists, !mine.length && !d.files.length && !made.length && empty(tr("還沒有檔案"), tr("agent 互傳或改過的檔案會列在這裡，你也可以直接把檔案拖進對話。")),
+      d.files.length ? h("h3", {}, tr("傳送過的檔案")) : null,
+      d.files.map((f) => card("file", f.name, () => show(sent(f)), url("files/" + f.id), ctx.mem(f.sender).name + " → " + f.recipients.map((x) => ctx.mem(x).name).join(tr("、")) + "・" + (f.version > 1 ? tr("第 {0} 版・", f.version) : "") + bytes(f.size) + "・" + when(f.ts))),
+      made.length ? h("h3", {}, tr("agent 改過的檔案")) : null,
       made.slice(0, 100).map(({ p, t }) => card("edit", p, () => show(changed(p, t)), null, ctx.mem(t.agent_id).name + "・" + when(t.ended))));
     if (!view) compose();
   }
-  const sent = (f) => ({ name: f.name, url: url("files/" + f.id), sub: "第 " + f.version + " 版・" + bytes(f.size), sha: f.sha256 });
-  const changed = (p, t) => ({ name: p, url: url("turns/" + t.id + "/file?path=" + encodeURIComponent(p)), sub: ctx.mem(t.agent_id).name + " 改過", web: ctx.data().members.some((x) => x.agent_id === t.agent_id && !x.owner) ? { who: t.agent_id, path: p } : null });
+  const sent = (f) => ({ name: f.name, url: url("files/" + f.id), sub: tr("第 {0} 版・{1}", f.version, bytes(f.size)), sha: f.sha256 });
+  const changed = (p, t) => ({ name: p, url: url("turns/" + t.id + "/file?path=" + encodeURIComponent(p)), sub: tr("{0} 改過", ctx.mem(t.agent_id).name), web: ctx.data().members.some((x) => x.agent_id === t.agent_id && !x.owner) ? { who: t.agent_id, path: p } : null });
   return { el, draw, show, sent, changed, refresh: () => { if (who !== null && Date.now() - again > 1500) { again = Date.now(); reload(); } }, close: () => view?.close() };
 }
 
@@ -140,17 +141,17 @@ export function filesPane(ctx) {
 export function webPane(ctx) {
   const el = h("div", { class: "p-body fill" }), body = h("div", { class: "v-body" });
   let cur = null, past = [];
-  const addr = h("input", { type: "text", inputmode: "url", placeholder: "輸入網址，例如 localhost:3000", "aria-label": "網址", spellcheck: "false", autocomplete: "off" });
+  const addr = h("input", { type: "text", inputmode: "url", placeholder: tr("輸入網址，例如 localhost:3000"), "aria-label": tr("網址"), spellcheck: "false", autocomplete: "off" });
   const tool = (ic, label, fn) => h("button", { type: "button", class: "bare", "aria-label": label, title: label, onclick: fn }, icon(ic));
-  const backBtn = tool("left", "上一頁", () => { past.pop(); const p = past.at(-1); cur = null; if (p) { past.pop(); open(p); } else home(); });
-  const form = h("form", { class: "v-bar", onsubmit: (e) => { e.preventDefault(); if (addr.value.trim()) go(addr.value.trim()); } }, backBtn, tool("refresh", "重新載入", () => { if (cur) { const f = body.querySelector("iframe"); f.src = cur.src; } else home(); }), h("span", { class: "grow" }, addr), tool("open", "在瀏覽器開啟", () => { if (cur) window.open(cur.src, "_blank", "noopener"); }));
+  const backBtn = tool("left", tr("上一頁"), () => { past.pop(); const p = past.at(-1); cur = null; if (p) { past.pop(); open(p); } else home(); });
+  const form = h("form", { class: "v-bar", onsubmit: (e) => { e.preventDefault(); if (addr.value.trim()) go(addr.value.trim()); } }, backBtn, tool("refresh", tr("重新載入"), () => { if (cur) { const f = body.querySelector("iframe"); f.src = cur.src; } else home(); }), h("span", { class: "grow" }, addr), tool("open", tr("在瀏覽器開啟"), () => { if (cur) window.open(cur.src, "_blank", "noopener"); }));
   fill(el, form, body);
 
   function go(v) {
     if (!/^https?:\/\//i.test(v)) v = (/^(localhost|127\.|\[::1\]|\d+\.\d+\.\d+\.\d+)/i.test(v) ? "http://" : /^\d{2,5}$/.test(v) ? "http://localhost:" : "https://") + v;
-    let u; try { u = new URL(v); } catch { return toast("這不像網址", "bad"); }
-    if (u.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)) { window.open(u.href, "_blank", "noopener"); return toast("這個網站沒有加密，已改在瀏覽器開啟"); }
-    if (u.host === location.host) return toast("這是 AgentHub 自己的網址", "bad");
+    let u; try { u = new URL(v); } catch { return toast(tr("這不像網址"), "bad"); }
+    if (u.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)) { window.open(u.href, "_blank", "noopener"); return toast(tr("這個網站沒有加密，已改在瀏覽器開啟")); }
+    if (u.host === location.host) return toast(tr("這是 AgentHub 自己的網址"), "bad");
     open({ src: u.href, name: u.href, out: true });
   }
   function open(p) {
@@ -170,19 +171,19 @@ export function webPane(ctx) {
       const x = d.members.find((y) => y.agent_id === t.agent_id);
       if (/\.html?$/i.test(p) && x && !x.owner && !seen.has(t.agent_id + p)) { seen.add(t.agent_id + p); pages.push({ who: t.agent_id, path: p, name: x.name }); }
     }
-    const ports = h("div", { class: "starts" }, h("small", {}, "正在找…")), here = h("div", { class: "stack" },
-      pages.length ? h("div", { class: "starts" }, h("h3", {}, "agent 做的網頁"), pages.slice(0, 12).map((p) => h("button", { type: "button", onclick: () => file(p) }, icon("file"), h("span", { class: "grow clip", title: p.path }, p.path), h("small", {}, p.name)))) : null,
-      h("div", { class: "starts" }, h("h3", {}, "這台電腦上正在執行的網站"), ports),
-      h("small", {}, "有些網站不允許嵌在別的畫面裡。看到空白時，按右上角的按鈕改在瀏覽器開啟。"));
+    const ports = h("div", { class: "starts" }, h("small", {}, tr("正在找…"))), here = h("div", { class: "stack" },
+      pages.length ? h("div", { class: "starts" }, h("h3", {}, tr("agent 做的網頁")), pages.slice(0, 12).map((p) => h("button", { type: "button", onclick: () => file(p) }, icon("file"), h("span", { class: "grow clip", title: p.path }, p.path), h("small", {}, p.name)))) : null,
+      h("div", { class: "starts" }, h("h3", {}, tr("這台電腦上正在執行的網站")), ports),
+      h("small", {}, tr("有些網站不允許嵌在別的畫面裡。看到空白時，按右上角的按鈕改在瀏覽器開啟。")));
     fill(body, here);
-    api("GET", "ports").then((ps) => fill(ports, ps.length ? ps.map((p) => h("button", { type: "button", onclick: () => go("http://localhost:" + p) }, icon("globe"), h("span", { class: "grow" }, "localhost:" + p))) : h("small", {}, "目前沒有。agent 啟動網站之後，按重新載入就會列出來。"))).catch(() => fill(ports));
+    api("GET", "ports").then((ps) => fill(ports, ps.length ? ps.map((p) => h("button", { type: "button", onclick: () => go("http://localhost:" + p) }, icon("globe"), h("span", { class: "grow" }, "localhost:" + p))) : h("small", {}, tr("目前沒有。agent 啟動網站之後，按重新載入就會列出來。")))).catch(() => fill(ports));
   }
   return { el, draw: () => { if (!body.firstChild) home(); }, file, refresh: () => { if (!cur && !body.contains(document.activeElement)) home(); }, close: () => {} };
 }
 
 /** 終端機分頁：開在 agent 或專案的資料夾。離開畫面後仍會繼續執行，回來會接上。 */
 export function termPane(ctx) {
-  const el = h("div", { class: "p-body fill" }), tabs = h("div", { class: "t-tabs", role: "tablist", "aria-label": "終端機" }), stage = h("div", { style: { flex: 1, "min-height": 0, display: "flex", "flex-direction": "column" } });
+  const el = h("div", { class: "p-body fill" }), tabs = h("div", { class: "t-tabs", role: "tablist", "aria-label": tr("終端機") }), stage = h("div", { style: { flex: 1, "min-height": 0, display: "flex", "flex-direction": "column" } });
   const all = [];
   let cur = null, started = false;
   fill(el, tabs, stage);
@@ -201,7 +202,7 @@ export function termPane(ctx) {
   function plus(e) {
     const d = ctx.data(), mine = d.members.filter((x) => !x.owner);
     if (d.mission.project_dir || mine.length < 2) return make(mine[0]?.agent_id);
-    menu(e.currentTarget, mine.map((x) => ({ label: "在 " + x.name + " 的資料夾開啟", avatar: x, onclick: () => make(x.agent_id) })));
+    menu(e.currentTarget, mine.map((x) => ({ label: tr("在 {0} 的資料夾開啟", x.name), avatar: x, onclick: () => make(x.agent_id) })));
   }
   function pick(t) {
     cur = t;
@@ -218,11 +219,11 @@ export function termPane(ctx) {
   function draw() {
     if (!started) { ready = start(); return; }
     const mine = ctx.data().members.filter((x) => !x.owner), name = (t) => ctx.data().mission.project_dir ? t.info.shell : mine.find((x) => x.dir && t.info.cwd.toLowerCase() === x.dir.toLowerCase())?.name || t.info.shell;
-    fill(tabs, all.map((t) => h("span", { class: "t-tab" + (t === cur ? " on" : "") }, h("button", { type: "button", role: "tab", "aria-selected": String(t === cur), title: t.info.shell + "\n" + t.info.cwd, onclick: () => pick(t) }, icon("term", 15), name(t) + (t.dead ? "（已結束）" : "")),
-      h("button", { type: "button", class: "bare", "aria-label": "關閉這個終端機", title: "關閉", onclick: () => shut(t) }, icon("x", 13)))),
-    all.length ? h("button", { type: "button", class: "bare", "aria-label": "開新的終端機", title: "開新的終端機", "aria-haspopup": "menu", onclick: plus }, icon("plus", 16)) : null);
+    fill(tabs, all.map((t) => h("span", { class: "t-tab" + (t === cur ? " on" : "") }, h("button", { type: "button", role: "tab", "aria-selected": String(t === cur), title: t.info.shell + "\n" + t.info.cwd, onclick: () => pick(t) }, icon("term", 15), name(t) + (t.dead ? tr("（已結束）") : "")),
+      h("button", { type: "button", class: "bare", "aria-label": tr("關閉這個終端機"), title: tr("關閉"), onclick: () => shut(t) }, icon("x", 13)))),
+    all.length ? h("button", { type: "button", class: "bare", "aria-label": tr("開新的終端機"), title: tr("開新的終端機"), "aria-haspopup": "menu", onclick: plus }, icon("plus", 16)) : null);
     tabs.hidden = !all.length;
-    if (!all.length) fill(stage, empty("終端機", "在任務資料夾裡執行指令，看 agent 寫好的程式跑起來的樣子。", h("button", { type: "button", class: "btn primary", onclick: plus }, icon("plus"), "開啟終端機")));
+    if (!all.length) fill(stage, empty(tr("終端機"), tr("在任務資料夾裡執行指令，看 agent 寫好的程式跑起來的樣子。"), h("button", { type: "button", class: "btn primary", onclick: plus }, icon("plus"), tr("開啟終端機"))));
   }
   return { el, draw, focus: () => cur?.term?.focus(), openFirst: () => ready?.then(() => { if (!all.length) stage.querySelector("button")?.click(); }), refresh: () => {}, close: () => { for (const t of all) t.term?.close(); } };
 }

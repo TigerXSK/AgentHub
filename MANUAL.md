@@ -8,8 +8,7 @@ Build a team from AI agents made by different companies. You choose the leader; 
 - The interface is a web page served from your own computer. By default it listens only on `127.0.0.1`, so other computers can't connect. Encrypted connections from teammates are accepted only after you turn that on.
 - Uses the Claude Code and Codex you are already signed in to. API keys and local models work too.
 - Light, dark, or matching your computer.
-
-> **Language of the interface:** version 1.9.1, the one in this repository, shows its buttons and messages in Traditional Chinese. English is ready and comes with the next version, 1.10. The button names and pictures here already use the English wording.
+- English or Traditional Chinese. See [Language](#language).
 
 ## Getting started
 
@@ -62,7 +61,7 @@ If a term has a "?" next to it, hover or click for an explanation.
 
 ![Dark mode and file preview](docs/files-dark.png)
 
-### Language (from version 1.10)
+### Language
 
 Choose a language in Settings, or from the menu under your name. The default follows your browser.
 

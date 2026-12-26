@@ -62,7 +62,7 @@ function OneFile($path, $kind) {
     try { Rows $path $kind; $n.files++ } catch { $n.bad++ }
 }
 
-Write-Host "`n  正在讀取這台電腦的 Claude Code 與 Codex 用量，請稍候…"
+Write-Host "`n  @reading@"
 $gz = New-Object IO.Compression.GZipStream ([IO.File]::Create($tmp)), ([IO.Compression.CompressionMode]::Compress)
 $out = New-Object IO.StreamWriter $gz, $utf8
 try {
@@ -78,23 +78,23 @@ try {
     Put ([ordered]@{ agenthub_end = $n.rows })
 } finally { $out.Dispose() }
 
-Write-Host "  找到 $($n.files) 個紀錄檔、$($n.rows) 筆用量。" -NoNewline
-if ($n.bad) { Write-Host "（$($n.bad) 個檔案讀不到）" -NoNewline }
+Write-Host "  @found@" -NoNewline
+if ($n.bad) { Write-Host "@bad@" -NoNewline }
 Write-Host ''
-if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss\*') { Write-Host '  這台有 WSL（Windows 裡的 Linux）。在 WSL 裡用的不包含在內。' }
+if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss\*') { Write-Host "  @wsl@" }
 if ($env:AGENTHUB_OUT) { Move-Item -LiteralPath $tmp (Join-Path $env:AGENTHUB_OUT $name) -Force; exit 0 }
-if (-not $n.files) { Remove-Item -LiteralPath $tmp; Write-Host '  這台沒有 Claude Code 或 Codex 的紀錄，不用做任何事。'; exit 0 }
+if (-not $n.files) { Remove-Item -LiteralPath $tmp; Write-Host "  @none@"; exit 0 }
 $sent = $false
 $ts = @("$env:ProgramFiles\Tailscale\tailscale.exe") + @(Get-Command tailscale.exe -ErrorAction SilentlyContinue | ForEach-Object Source) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if ($target -and $ts) {
-    Write-Host "  正在用 Tailscale 傳到 $target…"
+    Write-Host "  @sending@"
     $ErrorActionPreference = 'Continue'
     & $ts file cp $tmp "${target}:" 2>$null
     $sent = $LASTEXITCODE -eq 0
 }
-if ($sent) { Remove-Item -LiteralPath $tmp; Write-Host "`n  完成。AgentHub 會在幾分鐘內自動加進統計。" }
+if ($sent) { Remove-Item -LiteralPath $tmp; Write-Host "`n  @sent@" }
 else {
     $to = Join-Path ([Environment]::GetFolderPath('Desktop')) $name
     Move-Item -LiteralPath $tmp $to -Force
-    Write-Host "`n  完成。請把桌面上的「$name」拿到執行 AgentHub 的電腦，`n  在「用量 → 加入其他電腦」選這個檔案。"
+    Write-Host "`n  @bring@"
 }

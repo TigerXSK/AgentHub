@@ -1,5 +1,6 @@
 """MCP（Streamable HTTP）端點：Claude Code 與 Codex 用它呼叫指揮台工具。"""
 from . import __version__, tools
+from .i18n import tr
 
 KNOWN = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -13,7 +14,7 @@ def handle(hub, ctx, req):
         want = params.get("protocolVersion")
         result = {"protocolVersion": want if want in KNOWN else KNOWN[0], "capabilities": {"tools": {}},
                   "serverInfo": {"name": "agenthub", "version": __version__},
-                  "instructions": "AgentHub 指揮台：用來和其他公司的 AI 隊友傳訊息、傳檔案、分派任務與查看用量。"}
+                  "instructions": tr("AgentHub 指揮台：用來和其他公司的 AI 隊友傳訊息、傳檔案、分派任務與查看用量。")}
     elif method == "ping":
         result = {}
     elif method == "tools/list":

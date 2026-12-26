@@ -1,4 +1,5 @@
 """檔案傳遞：每次傳送都存一份副本，記下大小、SHA-256 與版本，再放進收件人的收件匣。"""
+import errno
 import hashlib
 import json
 import os
@@ -8,6 +9,7 @@ from pathlib import Path
 
 from .db import now
 from .paths import safe_filename
+from .i18n import tr
 
 MAX_BYTES = 500 * 1024 * 1024
 # 看起來像憑證的檔案一律不讓 agent 傳（使用者自己上傳不受限）
@@ -18,6 +20,19 @@ _SECRET_DIRS = {".ssh", ".gnupg", ".aws", ".codex", ".claude", ".agenthub"}
 
 class FileError(Exception):
     pass
+
+
+def trouble(e):
+    """檔案或資料夾出了什麼問題，寫成看得懂的一句話。和檔案無關的錯誤回傳空字串。"""
+    if e.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):
+        return tr("磁碟滿了，請清出空間再試。")
+    if not e.filename:
+        return ""
+    if isinstance(e, PermissionError):
+        return tr("沒有權限寫入「%s」。可能是資料夾設成唯讀，或檔案正被別的程式開著。") % e.filename
+    if isinstance(e, (FileNotFoundError, NotADirectoryError)):
+        return tr("找不到「%s」。可能被移走、刪掉，或磁碟沒有接上。") % e.filename
+    return tr("「%s」不能使用：%s") % (e.filename, e.strerror or e)
 
 
 def is_secret(name):
@@ -39,18 +54,18 @@ class Files:
                 continue
             root = next((r for r in roots if r == real or r in real.parents), None)
             if root is None:
-                raise FileError("只能傳送自己工作資料夾裡的檔案：%s" % path)
+                raise FileError(tr("只能傳送自己工作資料夾裡的檔案：%s") % path)
             if _SECRET.match(real.name) or _SECRET_DIRS & {x.lower() for x in real.relative_to(root).parts[:-1]}:
-                raise FileError("「%s」看起來是金鑰或登入檔，已擋下。真的需要時請使用者自己上傳。" % real.name)
+                raise FileError(tr("「%s」看起來是金鑰或登入檔，已擋下。真的需要時請使用者自己上傳。") % real.name)
             return real
-        raise FileError("找不到檔案：%s" % path)
+        raise FileError(tr("找不到檔案：%s") % path)
 
     def add(self, mission, src, sender, recipients, note="", name=None):
         """recipients 是 agent 資料（含 dir，或直接指定 inbox）的列表。回傳檔案紀錄，deliveries 為各人收到的路徑。"""
         src = Path(src)
         size = src.stat().st_size
         if size > MAX_BYTES:
-            raise FileError("檔案超過 500 MB：%s" % src.name)
+            raise FileError(tr("檔案超過 500 MB：%s") % src.name)
         name = safe_filename(name or src.name)
         sha = sha256(src)
         same = self.db.one("SELECT * FROM files WHERE mission_id=? AND name=? AND sha256=? ORDER BY id DESC",
@@ -61,6 +76,7 @@ class Files:
             version = (self.db.val("SELECT max(version) FROM files WHERE mission_id=? AND name=?",
                                    mission["id"], name) or 0) + 1
             store = str(Path(mission["dir"]) / ".files" / sha[:16] / name)
+        if not os.path.isfile(store):            # 第一次傳，或任務資料夾被刪過
             Path(store).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, store)
         fid = self.db.insert("files", mission_id=mission["id"], name=name, version=version, size=size, sha256=sha,

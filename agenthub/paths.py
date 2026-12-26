@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from .i18n import tr
 
 WINDOWS = os.name == "nt"
 
@@ -57,9 +58,15 @@ def slug(text, limit=40):
     return s
 
 
-def safe_filename(name):
+def safe_filename(name, cut=True):
     name = os.path.basename(name.replace("\\", "/"))
-    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).rstrip(". ")[:180]
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).rstrip(". ")
+    stem, ext = os.path.splitext(name)
+    if len(ext) > 16:
+        stem, ext = name, ""
+    while cut and (len(stem + ext) > 100 or len((stem + ext).encode("utf-8", "replace")) > 180):      # Linux 以位元組計算檔名長度；副檔名要留著
+        stem = stem[:-1]
+    name = (stem.rstrip(". ") + ext).rstrip(". ")
     if not name or re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", name):
         name = "_" + name
     return name
@@ -90,4 +97,4 @@ def reveal(path):
     elif os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         launch("xdg-open", path)
     else:
-        raise RuntimeError("這台主機沒有圖形桌面，無法開啟資料夾：" + path)
+        raise RuntimeError(tr("這台主機沒有圖形桌面，無法開啟資料夾：") + path)

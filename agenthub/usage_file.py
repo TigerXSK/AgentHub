@@ -15,6 +15,7 @@ import zlib
 from pathlib import Path
 
 from . import usage_scan
+from .i18n import tr
 from .paths import WINDOWS
 
 HERE = Path(__file__).resolve().parent
@@ -23,7 +24,7 @@ MAX_FILE, MAX_TEXT = 200 << 20, 2 << 30
 
 _CMD = """@echo off
 chcp 65001 >nul
-title AgentHub 用量小工具
+title AgentHub
 set "AGENTHUB_SELF=%~f0"
 powershell -NoProfile -Command "$t=[IO.File]::ReadAllText($env:AGENTHUB_SELF); & ([scriptblock]::Create($t.Substring($t.IndexOf('#'+'PS#')+4)))"
 if not defined AGENTHUB_OUT pause
@@ -54,17 +55,17 @@ def main():
                 n += "k" in ev
                 put({"agenthub_ev": ev})
         put({"agenthub_end": n})
-    print("找到 %d 個紀錄檔、%d 筆用量。" % (len(list_files()), n))
+    print(@found@.format(len(list_files()), n))
     ts = shutil.which("tailscale") or "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
     if os.environ.get("AGENTHUB_OUT"):
         return
     if target and os.path.exists(ts):
-        print("正在用 Tailscale 傳到 %s…" % target)
+        print(@sending@.format(target))
         with open(path, "rb") as f:      # App Store 版的 Tailscale 不能自己開檔案，所以從標準輸入給它
             ok = subprocess.call([ts, "file", "cp", "--name=" + name, "-", target + ":"], stdin=f, env=dict(os.environ, TAILSCALE_BE_CLI="1")) == 0
         if ok:
             shutil.rmtree(os.path.dirname(path), ignore_errors=True)
-            print("完成。AgentHub 會在幾分鐘內自動加進統計。")
+            print(@sent@)
             return
     for d in (os.path.join(os.path.expanduser("~"), "Desktop"), os.path.expanduser("~")):
         try:
@@ -72,7 +73,7 @@ def main():
             break
         except (IOError, OSError):
             continue
-    print("完成。請把 %s 拿到執行 AgentHub 的電腦，在「用量 → 加入其他電腦」選這個檔案。" % path)
+    print(@bring@.format(path))
 
 
 main()
@@ -81,7 +82,20 @@ main()
 
 def tool(kind, target, pair, device=""):
     """回傳 (檔名, 內容)。target 是這台電腦在 Tailscale 上的名字、device 是要拿去執行的那台，沒有就留空。"""
-    fill = lambda s: s.replace("@TARGET@", target).replace("@PAIR@", pair).replace("@DEVICE@", device)  # noqa: E731
+    say = {"reading": tr("正在讀取這台電腦的 Claude Code 與 Codex 用量，請稍候…"), "found": tr("找到 {0} 個紀錄檔、{1} 筆用量。"),
+           "bad": tr("（{0} 個檔案讀不到）"), "wsl": tr("這台有 WSL（Windows 裡的 Linux）。在 WSL 裡用的不包含在內。"),
+           "none": tr("這台沒有 Claude Code 或 Codex 的紀錄，不用做任何事。"), "sending": tr("正在用 Tailscale 傳到 {0}…"),
+           "sent": tr("完成。AgentHub 會在幾分鐘內自動加進統計。"), "bring": tr("完成。請把 {0} 拿到執行 AgentHub 的電腦，在「用量 → 加入其他電腦」選這個檔案。")}
+
+    def fill(s):
+        for k, v in say.items():
+            v = str(v)
+            if kind == "windows":           # 放在雙引號字串裡：先跳脫，再換成 PowerShell 的變數
+                v = re.sub(r"[`\"$\u201c-\u201e]", lambda m: "`" + m.group(), v)
+                for i, x in enumerate({"found": ("$($n.files)", "$($n.rows)"), "bad": ("$($n.bad)",), "sending": ("$target",), "bring": ("$name",)}.get(k, ())):
+                    v = v.replace("{%d}" % i, x)
+            s = s.replace("@%s@" % k, v if kind == "windows" else json.dumps(v))
+        return s.replace("@TARGET@", target).replace("@PAIR@", pair).replace("@DEVICE@", device)
     if kind == "windows":
         text = _CMD + fill((HERE / "usage_tool.ps1").read_text(encoding="utf-8"))
         return "AgentHub-usage.cmd", text.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8")
@@ -121,18 +135,18 @@ def clean(e):
 def load(path):
     """讀一個用量檔，回傳 (開頭資訊, 用量)。壞掉或沒傳完的檔案會丟 ValueError。"""
     if os.path.getsize(path) > MAX_FILE:
-        raise ValueError("檔案太大")
+        raise ValueError(tr("檔案太大"))
     tmp, events, parts, now, head, done, size = tempfile.mkdtemp(prefix="agenthub-usage-"), [], [], None, None, False, 0
     try:
         with gzip.open(path, "rb") as f:
             for line in f:
                 size += len(line)
                 if size > MAX_TEXT:
-                    raise ValueError("檔案太大")
+                    raise ValueError(tr("檔案太大"))
                 if head is None:
                     head = json.loads(line.decode("utf-8"))
                     if not isinstance(head, dict) or head.get("agenthub_usage") != 1 or not re.fullmatch(r"[\w.\-]{1,80}", str(head.get("host"))):
-                        raise ValueError("這不是 AgentHub 的用量檔")
+                        raise ValueError(tr("這不是 AgentHub 的用量檔"))
                 elif line.startswith(b'{"agenthub_ev":'):
                     events.append(json.loads(line.decode("utf-8"))["agenthub_ev"])
                 elif line.startswith(b'{"agenthub_file":'):
@@ -152,11 +166,11 @@ def load(path):
         if now:
             now.close()
         if not done:
-            raise ValueError("檔案不完整，可能還沒傳完")
+            raise ValueError(tr("檔案不完整，可能還沒傳完"))
         for p, kind in parts:
             events += usage_scan._codex_titles(os.path.dirname(p)) if kind == "titles" else usage_scan.scan({}, [(p, kind)])
     except (OSError, EOFError, zlib.error, UnicodeDecodeError, KeyError, RecursionError) as e:
-        raise ValueError("讀不懂這個檔案，可能不完整或不是用量檔（%s）" % type(e).__name__)
+        raise ValueError(tr("讀不懂這個檔案，可能不完整或不是用量檔（%s）") % type(e).__name__)
     finally:
         if now and not now.closed:
             now.close()
@@ -191,7 +205,7 @@ def tailscale_exe():
 def tailscale(*args, **kw):
     exe = tailscale_exe()
     if not exe:
-        raise FileNotFoundError("沒有安裝 Tailscale")
+        raise FileNotFoundError(tr("沒有安裝 Tailscale"))
     return subprocess.run([*exe, *args], env=dict(os.environ, TAILSCALE_BE_CLI="1"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=0x08000000 if WINDOWS else 0,
                           **dict({"timeout": 8}, **kw))
 
@@ -216,14 +230,14 @@ def send(name, pair):
     me, all_ = devices()
     x = next((d for d in all_ if d["name"] == name), None)
     if not x or not x["online"]:
-        raise ValueError("%s 現在不在線上" % name)
+        raise ValueError(tr("%s 現在不在線上") % name)
     fname, raw = tool("windows" if x["os"] == "windows" else "unix", me, pair, name)
     try:
         r = tailscale("file", "cp", "--name=" + fname, "-", name + ":", input=raw, timeout=40)
     except subprocess.TimeoutExpired:
-        raise ValueError("%s 沒有回應" % name)
+        raise ValueError(tr("%s 沒有回應") % name)
     if b"is a symlink" in r.stderr:
-        raise ValueError("%s 上的 Tailscale 拒收檔案（App Store 版的已知限制）。請改用下面的「不在上面的電腦」，把小工具下載後拿過去。" % name)
+        raise ValueError(tr("%s 上的 Tailscale 拒收檔案（App Store 版的已知限制）。請改用下面的「不在上面的電腦」，把小工具下載後拿過去。") % name)
     if r.returncode:
-        raise ValueError("Tailscale 沒有送成功：" + (r.stderr.decode("utf-8", "replace").strip().splitlines() or ["不明原因"])[-1][:200])
+        raise ValueError(tr("Tailscale 沒有送成功：") + (r.stderr.decode("utf-8", "replace").strip().splitlines() or [tr("不明原因")])[-1][:200])
     return fname

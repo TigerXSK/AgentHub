@@ -9,10 +9,11 @@ import { CONTEXT, askCompact, commandHelp, fullness, longness, parseCommand, who
 import { filesPane, termPane, webPane } from "./panel.js";
 import { mustRestart } from "./power.js";
 import { tour } from "./home.js";
+import { LANG, tr } from "./i18n.js";
 
-const TASK = { todo: ["待開始", ""], doing: ["進行中", ""], blocked: ["卡住", "bad"], review: ["待驗收", "warn"], done: ["完成", "good"], cancelled: ["取消", ""] };
-const STATUS = { queued: ["排隊中", "clock"], delivered: ["已送達", "check"], read: ["處理中", "clock"], done: ["已處理", "check"], failed: ["沒有完成", "alert"], stopped: ["已停止", "stop"], held: ["暫停，等待繼續", "pause"] };
-const TABS = () => [["members", "agent", "team"], ["tasks", "分工", "list"], ["files", "檔案", "folder"], S.me.host && ["web", "瀏覽器", "globe"], S.me.host && ["term", "終端機", "term"]].filter(Boolean);
+const TASK = { todo: [tr("待開始"), ""], doing: [tr("進行中"), ""], blocked: [tr("卡住"), "bad"], review: [tr("待驗收"), "warn"], done: [tr("完成"), "good"], cancelled: [tr("取消"), ""] };
+const STATUS = { queued: [tr("排隊中"), "clock"], delivered: [tr("已送達"), "check"], read: [tr("處理中"), "clock"], done: [tr("已處理"), "check"], failed: [tr("沒有完成"), "alert"], stopped: [tr("已停止"), "stop"], held: [tr("暫停，等待繼續"), "pause"] };
+const TABS = () => [["members", tr("agent"), "team"], ["tasks", tr("分工"), "list"], ["files", tr("檔案"), "folder"], S.me.host && ["web", tr("瀏覽器"), "globe"], S.me.host && ["term", tr("終端機"), "term"]].filter(Boolean);
 export const face = (name, size = "s") => h("span", { class: "face " + size, "aria-hidden": "true" }, [...(name || "?")][0].toUpperCase());
 
 export function missionView(id) {
@@ -20,24 +21,24 @@ export function missionView(id) {
   let showInner = localStorage.inner !== "0", first = true;
   let tab = TABS().some((x) => x[0] === localStorage.panelTab) ? localStorage.panelTab : "members", open = localStorage.panel !== "0" && innerWidth > 1000;
   const live = {};
-  const head = h("div", { class: "m-head" }), log = h("div", { class: "log", tabindex: 0, role: "log", "aria-label": "對話" });
+  const head = h("div", { class: "m-head" }), log = h("div", { class: "log", tabindex: 0, role: "log", "aria-label": tr("對話") });
   const notices = h("div"), typing = h("div"), hint = h("div", { class: "hint" });
-  const jump = button("跳到最新", () => { log.scrollTo({ top: log.scrollHeight, behavior: "smooth" }); }, { class: "jump tiny", icon: "down", size: 14 });
+  const jump = button(tr("跳到最新"), () => { log.scrollTo({ top: log.scrollHeight, behavior: "smooth" }); }, { class: "jump tiny", icon: "down", size: 14 });
   jump.hidden = true;
   const chat = h("div", { class: "chat" }, log, h("div", { class: "dock" }, jump, notices, typing, hint));
-  const panel = h("aside", { class: "panel", "aria-label": "右側面板" });
+  const panel = h("aside", { class: "panel", "aria-label": tr("右側面板") });
   const root = h("div", { class: "mission" }, head, chat, panel);
-  const steps = () => [[log, "全部過程都在這裡", "leader 會把工作分給其他 agent，做完再回報。細的那幾行是 agent 之間的對話，按一下看全文。"],
-    mayAct() && !d.mission.archived && [() => box?.el, "隨時可以插話", "想改方向或補資料，直接在這裡打字。需要你決定的事，也會出現在這個位置。"],
-    [() => head.querySelector(".budget"), "花了多少", "這個任務目前的花費。按一下可以改上限，或分給每個 agent。"],
-    [() => head.querySelector(".views"), "進度和檔案", "按這裡打開或收起右邊：每個 agent 在做什麼、分工，還有做好的檔案。"]];
+  const steps = () => [[log, tr("全部過程都在這裡"), tr("leader 會把工作分給其他 agent，做完再回報。細的那幾行是 agent 之間的對話，按一下看全文。")],
+    mayAct() && !d.mission.archived && [() => box?.el, tr("隨時可以插話"), tr("想改方向或補資料，直接在這裡打字。需要你決定的事，也會出現在這個位置。")],
+    [() => head.querySelector(".budget"), tr("花了多少"), tr("這個任務目前的花費。按一下可以改上限，或分給每個 agent。")],
+    [() => head.querySelector(".views"), tr("進度和檔案"), tr("按這裡打開或收起右邊：每個 agent 在做什麼、分工，還有做好的檔案。")]];
   const view = { el: root, title: "", tour: () => (d ? steps() : []), on, key, close: () => { closed = true; fit.disconnect(); keep.disconnect(); clearInterval(tick); for (const p of Object.values(panes)) p.close?.(); } };
-  const mem = (x) => d.members.find((m) => m.agent_id === x) || { name: x === "user" ? "你" : x === "system" ? "指揮台" : agentOf(x)?.name || "已離開的 agent", color: agentOf(x)?.color };
+  const mem = (x) => d.members.find((m) => m.agent_id === x) || { name: x === "user" ? tr("你") : x === "system" ? tr("指揮台") : agentOf(x)?.name || tr("已離開的 agent"), color: agentOf(x)?.color };
   const nearEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 90;
   const boss = () => canManage(d.mission);           // 能改預算、leader、規則的人
   const mayAct = () => !S.me.readonly;               // 唯讀的人只能看，和管自己的 agent
   const mayEdit = (x) => boss() || (x.owner || "") === S.me.id;
-  const ofWhom = (x) => (shared() && x.owner !== undefined ? ownerName(x.owner) + "的" : "");
+  const ofWhom = (x) => (shared() && x.owner !== undefined ? tr("{0}的", ownerName(x.owner)) : "");
   let atEnd = true;
   log.addEventListener("scroll", () => { jump.hidden = atEnd = nearEnd(); });
   /** 輸入框變高、手機跳出鍵盤時對話區會變矮：原本在看最新的，就繼續停在最新。 */
@@ -54,7 +55,7 @@ export function missionView(id) {
       d = x;
       draw();
     } catch (e) {
-      if (!closed && (!d || e.message === "找不到這個任務")) fill(root, h("div", { class: "center", style: { "grid-column": "1/-1", "grid-row": "1/-1" } }, empty("打不開這個任務", e.message, button("回到新任務", () => go("#/new")))));
+      if (!closed && (!d || e.message === tr("找不到這個任務"))) fill(root, h("div", { class: "center", style: { "grid-column": "1/-1", "grid-row": "1/-1" } }, empty(tr("打不開這個任務"), e.message, button(tr("回到新任務"), () => go("#/new")))));
     } finally {
       busy = false;
       if (again && !closed) { again = false; setTimeout(load, 120); }
@@ -104,46 +105,46 @@ export function missionView(id) {
     const m = d.mission, running = d.members.filter((x) => x.state === "running").length;
     part(head, [m.title, m.status, m.spent, m.budget_usd, m.archived, m.team, running, open, tab, boss(), d.tasks.length, d.files.length, shared()], () => [
       h("div", { class: "m-title" }, h("h1", {}, h("button", { type: "button", class: "bare", title: m.title, "aria-haspopup": "menu", onclick: (e) => more(e.currentTarget) }, h("span", { class: "clip" }, m.title), icon("down", 14))),
-        m.archived ? h("span", { class: "tag" }, "已封存") : m.status === "paused" ? h("span", { class: "tag warn" }, icon("pause", 13), "已暫停") : running ? h("span", { class: "tag good" }, h("span", { class: "pulse" }), running + " 個工作中") : null,
-        shared() && h("span", { class: "tag word", title: m.team ? "團隊裡的每個人都看得到這個任務" : "只有你看得到這個任務" }, icon(m.team ? "people" : "lock", 13), m.team ? "團隊" : "只有我")),
-      h("button", { type: "button", class: "budget", title: "約當費用。按一下可以分配額度", onclick: allocate }, h("span", { class: "num" }, money(m.spent)), h("span", { class: "muted" }, m.budget_usd === null ? "不限" : "/ " + money(m.budget_usd)),
-        m.budget_usd !== null && meter(m.budget_usd ? m.spent / m.budget_usd : 1, { label: "任務預算已用" })),
-      h("div", { class: "views", role: "group", "aria-label": "右側面板" }, h("button", { type: "button", class: "bare", "aria-pressed": String(open), "aria-label": "右側面板", title: open ? "收起右側面板" : "打開右側面板：" + TABS().map((x) => x[1]).join("、"), onclick: () => toggleOpen(!open) }, h("span", { style: { transform: "scaleX(-1)", display: "grid" } }, icon("side", 20)))),
+        m.archived ? h("span", { class: "tag" }, tr("已封存")) : m.status === "paused" ? h("span", { class: "tag warn" }, icon("pause", 13), tr("已暫停")) : running ? h("span", { class: "tag good" }, h("span", { class: "pulse" }), tr("{0} 個工作中", running)) : null,
+        shared() && h("span", { class: "tag word", title: m.team ? tr("團隊裡的每個人都看得到這個任務") : tr("只有你看得到這個任務") }, icon(m.team ? "people" : "lock", 13), m.team ? tr("團隊") : tr("只有我"))),
+      h("button", { type: "button", class: "budget", title: tr("約當費用。按一下可以分配額度"), onclick: allocate }, h("span", { class: "num" }, money(m.spent)), h("span", { class: "muted" }, m.budget_usd === null ? tr("不限") : "/ " + money(m.budget_usd)),
+        m.budget_usd !== null && meter(m.budget_usd ? m.spent / m.budget_usd : 1, { label: tr("任務預算已用") })),
+      h("div", { class: "views", role: "group", "aria-label": tr("右側面板") }, h("button", { type: "button", class: "bare", "aria-pressed": String(open), "aria-label": tr("右側面板"), title: open ? tr("收起右側面板") : tr("打開右側面板：{0}", TABS().map((x) => x[1]).join(tr("、"))), onclick: () => toggleOpen(!open) }, h("span", { style: { transform: "scaleX(-1)", display: "grid" } }, icon("side", 20)))),
     ]);
   }
 
   function more(btn) {
     const m = d.mission, ok = boss();
     menu(btn, [
-      { label: showInner ? "隱藏 agent 之間的對話" : "顯示 agent 之間的對話", note: "指派、回報、互相詢問", icon: "chat", onclick: () => { showInner = !showInner; localStorage.inner = showInner ? "1" : "0"; drawLog(); } },
-      { label: "規則與選項", icon: "gear", onclick: options },
-      { label: "分配額度", icon: "gauge", onclick: allocate },
+      { label: showInner ? tr("隱藏 agent 之間的對話") : tr("顯示 agent 之間的對話"), note: tr("指派、回報、互相詢問"), icon: "chat", onclick: () => { showInner = !showInner; localStorage.inner = showInner ? "1" : "0"; drawLog(); } },
+      { label: tr("規則與選項"), icon: "gear", onclick: options },
+      { label: tr("分配額度"), icon: "gauge", onclick: allocate },
       S.me.host && null,
-      S.me.host && { label: "打開任務資料夾", icon: "folder", onclick: () => act(null, () => api("POST", "missions/" + id + "/reveal")) },
-      S.me.host && m.project_dir && { label: "打開專案資料夾", note: m.project_dir, icon: "folder", onclick: () => act(null, () => api("POST", "missions/" + id + "/reveal", { project: true })) },
-      S.me.host && shared() && { label: m.team ? "改成只有我看得到" : "給團隊看", note: m.team ? "" : "所有組員都能看內容、傳訊息", icon: "people", onclick: () => act(null, () => patch({ team: !m.team })) },
+      S.me.host && { label: tr("打開任務資料夾"), icon: "folder", onclick: () => act(null, () => api("POST", "missions/" + id + "/reveal")) },
+      S.me.host && m.project_dir && { label: tr("打開專案資料夾"), note: m.project_dir, icon: "folder", onclick: () => act(null, () => api("POST", "missions/" + id + "/reveal", { project: true })) },
+      S.me.host && shared() && { label: m.team ? tr("改成只有我看得到") : tr("給團隊看"), note: m.team ? "" : tr("所有組員都能看內容、傳訊息"), icon: "people", onclick: () => act(null, () => patch({ team: !m.team })) },
       ok && null,
-      ok && { label: "改名稱", icon: "edit", onclick: () => renameMission(m) },
-      ok && (m.archived ? { label: "取消封存", icon: "refresh", onclick: () => act(null, () => patch({ archived: false })) } : { label: "封存", note: "從清單收起來，不會刪除", icon: "box", onclick: () => archiveMission(m) }),
-      m.archived && S.me.host && { label: "永久刪除…", note: "清掉對話，無法復原", icon: "trash", danger: true, onclick: () => deleteMission(m) },
+      ok && { label: tr("改名稱"), icon: "edit", onclick: () => renameMission(m) },
+      ok && (m.archived ? { label: tr("取消封存"), icon: "refresh", onclick: () => act(null, () => patch({ archived: false })) } : { label: tr("封存"), note: tr("從清單收起來，不會刪除"), icon: "box", onclick: () => archiveMission(m) }),
+      m.archived && S.me.host && { label: tr("永久刪除…"), note: tr("清掉對話，無法復原"), icon: "trash", danger: true, onclick: () => deleteMission(m) },
     ].filter((x) => x !== false && x !== undefined));
   }
 
   function options() {
     const m = d.mission, ok = boss();
-    dialog("規則與選項", (close) => {
+    dialog(tr("規則與選項"), (close) => {
       const rules = h("textarea", { value: m.rules, rows: 9, readonly: !ok }), turns = h("input", { type: "number", min: 1, max: 1000, value: m.max_auto_turns, disabled: !ok });
       let peer = !!m.peer_chat, batch = !!m.batch_reports;
       const form = h("form", { onsubmit: async (e) => {
         e.preventDefault();
-        if (await act(e.submitter, () => patch({ rules: rules.value, max_auto_turns: Number(turns.value), peer_chat: peer, batch_reports: batch }), "已儲存")) close();
+        if (await act(e.submitter, () => patch({ rules: rules.value, max_auto_turns: Number(turns.value), peer_chat: peer, batch_reports: batch }), tr("已儲存"))) close();
       } },
-      !ok && h("p", { class: "note" }, icon("info"), "只有開這個任務的 " + ownerName(m.creator) + " 或開團隊的人可以修改。"),
-      field("共用規則（第 " + m.rules_version + " 版）", rules, "修改後，每個 agent 下次開工時會收到新版。看過的：" + (d.members.filter((x) => x.rules_ack >= m.rules_version).map((x) => x.name).join("、") || "還沒有人")),
-      toggle("agent 之間可以直接溝通", peer, (v) => { peer = v; }, "關閉後，agent 只能和 leader 說話。"),
-      toggle("收齊回報再交給 leader", batch, (v) => { batch = v; }, "等分派出去的工作都做完，leader 才開始看，比較省額度。"),
-      field("連續自動進行幾回合後停下來問你", turns, "防止 agent 互相對話停不下來。目前連續 " + m.auto_turns + " 回合。"),
-      h("footer", {}, button(ok ? "取消" : "關閉", () => close()), ok && h("button", { class: "btn primary" }, "儲存")));
+      !ok && h("p", { class: "note" }, icon("info"), tr("只有開這個任務的 {0} 或開團隊的人可以修改。", ownerName(m.creator))),
+      field(tr("共用規則（第 {0} 版）", m.rules_version), rules, tr("修改後，每個 agent 下次開工時會收到新版。看過的：{0}", (d.members.filter((x) => x.rules_ack >= m.rules_version).map((x) => x.name).join(tr("、")) || tr("還沒有人")))),
+      toggle(tr("agent 之間可以直接溝通"), peer, (v) => { peer = v; }, tr("關閉後，agent 只能和 leader 說話。")),
+      toggle(tr("收齊回報再交給 leader"), batch, (v) => { batch = v; }, tr("等分派出去的工作都做完，leader 才開始看，比較省額度。")),
+      field(tr("連續自動進行幾回合後停下來問你"), turns, tr("防止 agent 互相對話停不下來。目前連續 {0} 回合。", m.auto_turns)),
+      h("footer", {}, button(ok ? tr("取消") : tr("關閉"), () => close()), ok && h("button", { class: "btn primary" }, tr("儲存"))));
       if (!ok) for (const x of form.querySelectorAll(".toggle input")) x.disabled = true;
       return form;
     });
@@ -152,24 +153,24 @@ export function missionView(id) {
   // ---- 額度 ----
   function allocate() {
     const m = d.mission, ok = boss();
-    dialog("分配額度", (close) => {
+    dialog(tr("分配額度"), (close) => {
       let total = m.budget_usd;
       const caps = Object.fromEntries(d.members.map((x) => [x.agent_id, x.cap_usd]));
       const grid = h("div", { class: "alloc" }), warn = h("div");
       const check = () => {
         const vals = Object.values(caps).filter((v) => v !== null), sum = vals.reduce((a, b) => a + b, 0);
         fill(warn, total !== null && vals.length === d.members.length && sum > total + 1e-9
-          ? h("p", { class: "note" }, icon("info"), "各 agent 上限加起來是 " + money(sum) + "，比總額度多。誰先用到都可以，但總額度用完時全部會停。") : null);
+          ? h("p", { class: "note" }, icon("info"), tr("各 agent 上限加起來是 {0}，比總額度多。誰先用到都可以，但總額度用完時全部會停。", money(sum))) : null);
       };
       const drawGrid = () => {
-        fill(grid, h("span", { class: "h" }, "agent"), h("span", { class: "h used" }, "已用"), h("span", { class: "h" }, "上限"),
+        fill(grid, h("span", { class: "h" }, tr("agent")), h("span", { class: "h used" }, tr("已用")), h("span", { class: "h" }, tr("上限")),
           d.members.map((x) => [
-            h("span", { class: "row", style: { "flex-wrap": "nowrap" } }, avatar(x, "s"), h("span", { class: "grow" }, h("span", { class: "clip", style: { display: "block" } }, x.name, x.agent_id === m.leader_id && "（leader）"), shared() && h("small", { style: { display: "block" } }, ownerName(x.owner) + "的 agent" + (x.day_cap !== null && x.day_cap !== undefined ? "，今天最多給團隊 " + money(x.day_cap) + "（已用 " + money(x.day_used) + "）" : "")),
-              x.alloc_usd !== null && h("small", {}, "leader 給的配額 " + money(x.alloc_usd)), !x.priced && h("small", { style: { display: "block" } }, "這個模型沒有牌價，金額上限管不到它"))),
+            h("span", { class: "row", style: { "flex-wrap": "nowrap" } }, avatar(x, "s"), h("span", { class: "grow" }, h("span", { class: "clip", style: { display: "block" } }, x.name, x.agent_id === m.leader_id && tr("（leader）")), shared() && h("small", { style: { display: "block" } }, tr("{0}的 agent{1}", ownerName(x.owner), (x.day_cap !== null && x.day_cap !== undefined ? tr("，今天最多給團隊 {0}（已用 {1}）", money(x.day_cap), money(x.day_used)) : ""))),
+              x.alloc_usd !== null && h("small", {}, tr("leader 給的配額 {0}", money(x.alloc_usd))), !x.priced && h("small", { style: { display: "block" } }, tr("這個模型沒有牌價，金額上限管不到它")))),
             h("span", { class: "num used" }, money(x.spent_usd)),
             add(h("div"), moneyInput(caps[x.agent_id], (v) => { caps[x.agent_id] = v; check(); })),
           ]));
-        grid.querySelectorAll("input").forEach((el, i) => { el.setAttribute("aria-label", d.members[i].name + " 的上限（美元）"); el.disabled = !mayEdit(d.members[i]); });
+        grid.querySelectorAll("input").forEach((el, i) => { el.setAttribute("aria-label", tr("{0} 的上限（美元）", d.members[i].name)); el.disabled = !mayEdit(d.members[i]); });
         check();
       };
       drawGrid();
@@ -179,18 +180,18 @@ export function missionView(id) {
           if (total !== m.budget_usd) await patch({ budget_usd: total });
           for (const x of d.members) if (caps[x.agent_id] !== x.cap_usd) await patchMember(x.agent_id, { cap_usd: caps[x.agent_id] });
           return true;
-        }, "額度已更新");
+        }, tr("額度已更新"));
         if (ok) { close(); load(); }
       } },
-      field("整個任務的總額度", Object.assign(moneyInput(total, (v) => { total = v; check(); }), { inert: !ok }), "目前用了 " + money(m.spent) + "。用到 80% 會提醒，用完就停下來等人決定。" + (ok ? "" : "只有開任務的 " + ownerName(m.creator) + " 或開團隊的人可以改。")),
-      ok && h("div", { class: "row" }, button("平均分配總額度", () => {
-        if (!total) return toast("請先填總額度", "bad");
+      field(tr("整個任務的總額度"), Object.assign(moneyInput(total, (v) => { total = v; check(); }), { inert: !ok }), tr("目前用了 {0}。用到 80% 會提醒，用完就停下來等人決定。{1}", money(m.spent), (ok ? "" : tr("只有開任務的 {0} 或開團隊的人可以改。", ownerName(m.creator))))),
+      ok && h("div", { class: "row" }, button(tr("平均分配總額度"), () => {
+        if (!total) return toast(tr("請先填總額度"), "bad");
         for (const x of d.members) caps[x.agent_id] = Math.floor(total / d.members.length * 100) / 100;
         drawGrid();
-      }, { class: "tiny" }), button("agent 都不設上限", () => { for (const x of d.members) caps[x.agent_id] = null; drawGrid(); }, { class: "tiny" })),
+      }, { class: "tiny" }), button(tr("agent 都不設上限"), () => { for (const x of d.members) caps[x.agent_id] = null; drawGrid(); }, { class: "tiny" })),
       grid, warn,
-      h("small", {}, "金額是依官方 API 牌價換算的約當費用，用來比較與控管。你用的是訂閱方案的話，不會真的扣這筆錢。leader 也能在你設的上限內再替 agent 分配。"),
-      h("footer", {}, button("取消", () => close()), h("button", { class: "btn primary" }, "儲存")));
+      h("small", {}, tr("金額是依官方 API 牌價換算的約當費用，用來比較與控管。你用的是訂閱方案的話，不會真的扣這筆錢。leader 也能在你設的上限內再替 agent 分配。")),
+      h("footer", {}, button(tr("取消"), () => close()), h("button", { class: "btn primary" }, tr("儲存"))));
     });
   }
 
@@ -218,7 +219,7 @@ export function missionView(id) {
       }
       next.push(el);
     };
-    if (d.total_messages > d.messages.length) put("more", limit, () => h("div", { style: { "text-align": "center" } }, button("載入更早的訊息", async () => {
+    if (d.total_messages > d.messages.length) put("more", limit, () => h("div", { style: { "text-align": "center" } }, button(tr("載入更早的訊息"), async () => {
       const before = log.scrollHeight - log.scrollTop; limit += 400; await load(); log.scrollTop = log.scrollHeight - before;
     }, { class: "tiny" })));
     let last = "";
@@ -236,12 +237,12 @@ export function missionView(id) {
       const steps = d.activity[x.turn_id] || [], step = steps.at(-1);
       const quiet = Date.now() / 1000 - (x.last_event || x.started || 0) > 90;
       put("live" + x.agent_id, [x.turn_id, step?.id, quiet, x.name], () => h("div", { class: "live" },
-        h("div", { class: "row" }, avatar(x), h("b", {}, x.name), h("span", { class: "pulse" }), h("span", { class: "muted num grow clip" }, x.job ? "正在壓縮對話 " : "工作中 ", h("span", { data: { since: x.started || Date.now() / 1000 } }, dur(Date.now() / 1000 - x.started)), quiet && "，有一陣子沒新動靜（可能在思考）"),
-          button("過程", () => turnDialog(x.turn_id), { class: "tiny" }), button("停止", (e) => act(e.currentTarget, () => patchMember(x.agent_id, { action: "stop" })), { class: "tiny", icon: "stop", size: 14 })),
+        h("div", { class: "row" }, avatar(x), h("b", {}, x.name), h("span", { class: "pulse" }), h("span", { class: "muted num grow clip" }, x.job ? tr("正在壓縮對話 ") : tr("工作中 "), h("span", { data: { since: x.started || Date.now() / 1000 } }, dur(Date.now() / 1000 - x.started)), quiet && tr("，有一陣子沒新動靜（可能在思考）")),
+          button(tr("過程"), () => turnDialog(x.turn_id), { class: "tiny" }), button(tr("停止"), (e) => act(e.currentTarget, () => patchMember(x.agent_id, { action: "stop" })), { class: "tiny", icon: "stop", size: 14 })),
         step && h("div", { class: "step clip", title: step.title }, step.title),
         h("div", { class: "tail", data: { live: x.agent_id } }, tail(live[x.agent_id] || x.live))));
     }
-    if (!d.messages.length) put("empty", 1, () => empty("從一句話開始", "把想完成的事告訴 leader，他會拆解工作、分給隊友，做完再回報給你。"));
+    if (!d.messages.length) put("empty", 1, () => empty(tr("從一句話開始"), tr("把想完成的事告訴 leader，他會拆解工作、分給隊友，做完再回報給你。")));
     // 只動有變的節點，捲動位置與展開狀態才不會跳
     next.forEach((el, i) => { if (log.children[i] !== el) log.insertBefore(el, log.children[i] || null); });
     while (log.children.length > next.length) log.lastChild.remove();
@@ -253,62 +254,62 @@ export function missionView(id) {
     const { m, all } = it;
     if (["log", "user"].includes(m.recipient)) return null;
     const bad = all.filter((x) => ["failed", "stopped"].includes(x.status));
-    if (bad.length) return h("span", { class: "status bad" }, icon(STATUS[bad[0].status][1], 14), STATUS[bad[0].status][0] + (all.length > 1 ? "：" + bad.map((x) => mem(x.recipient).name).join("、") : ""),
+    if (bad.length) return h("span", { class: "status bad" }, icon(STATUS[bad[0].status][1], 14), STATUS[bad[0].status][0] + (all.length > 1 ? tr("：{0}", bad.map((x) => mem(x.recipient).name).join(tr("、"))) : ""),
       // 停下來的原因已經有卡片可以處理時，這裡不重複放按鈕
-      d.mission.status !== "paused" && !bad.some((x) => ["error", "blocked"].includes(mem(x.recipient).state)) && mayAct() && button("重送", (e) => act(e.currentTarget, async () => { for (const x of bad) await api("POST", "messages/" + x.id + "/resend"); }), { class: "tiny" }));
+      d.mission.status !== "paused" && !bad.some((x) => ["error", "blocked"].includes(mem(x.recipient).state)) && mayAct() && button(tr("重送"), (e) => act(e.currentTarget, async () => { for (const x of bad) await api("POST", "messages/" + x.id + "/resend"); }), { class: "tiny" }));
     const order = ["held", "queued", "delivered", "read", "done"], low = all.map((x) => x.status).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
     const [t, ic] = STATUS[low] || [low, "clock"];
-    return h("span", { class: "status", title: all.map((x) => mem(x.recipient).name + "：" + STATUS[x.status]?.[0]).join("\n") + (m.resent ? "\n重送過 " + m.resent + " 次" : "") }, icon(ic, 14), t);
+    return h("span", { class: "status", title: all.map((x) => tr("{0}：{1}", mem(x.recipient).name, STATUS[x.status]?.[0])).join("\n") + (m.resent ? tr("\n重送過 {0} 次", m.resent) : "") }, icon(ic, 14), t);
   }
 
-  const recipients = (it) => (it.m.kind === "files" ? it.m.meta.to || [] : it.all.map((x) => x.recipient).filter((x) => x !== "log")).map((x) => mem(x).name).join("、");
+  const recipients = (it) => (it.m.kind === "files" ? it.m.meta.to || [] : it.all.map((x) => x.recipient).filter((x) => x !== "log")).map((x) => mem(x).name).join(tr("、"));
 
   function chips(files, touched, turn) {
     if (!files?.length && !touched?.length) return null;
     const more = (touched || []).slice(8);
     return h("div", { class: "files" },
-      (files || []).map((f) => h("button", { type: "button", class: "chip", title: f.name + "\n第 " + f.version + " 版\nSHA-256 " + f.sha256, onclick: () => showFile({ name: f.name, url: url("files/" + f.id), sub: "第 " + f.version + " 版，" + bytes(f.size), sha: f.sha256 }) },
-        icon("file", 16), h("span", { class: "clip" }, f.name), h("small", {}, (f.version > 1 ? "第 " + f.version + " 版 " : "") + bytes(f.size)))),
-      (touched || []).slice(0, 8).map((p) => h("button", { type: "button", class: "chip", title: "這一回合改過的檔案：" + p, onclick: () => showFile(panes.files.changed(p, d.turns[turn])) },
+      (files || []).map((f) => h("button", { type: "button", class: "chip", title: tr("{0}\n第 {1} 版\nSHA-256 {2}", f.name, f.version, f.sha256), onclick: () => showFile({ name: f.name, url: url("files/" + f.id), sub: tr("第 {0} 版，{1}", f.version, bytes(f.size)), sha: f.sha256 }) },
+        icon("file", 16), h("span", { class: "clip" }, f.name), h("small", {}, (f.version > 1 ? tr("第 {0} 版 ", f.version) : "") + bytes(f.size)))),
+      (touched || []).slice(0, 8).map((p) => h("button", { type: "button", class: "chip", title: tr("這一回合改過的檔案：{0}", p), onclick: () => showFile(panes.files.changed(p, d.turns[turn])) },
         icon("edit", 15), h("span", { class: "clip" }, p))),
-      more.length ? h("button", { type: "button", class: "chip", onclick: () => dialog("這一回合改過的檔案", (close) => h("div", { class: "stack tight" }, touched.map((p) => h("button", { type: "button", class: "chip", onclick: () => close() || showFile(panes.files.changed(p, d.turns[turn])) }, icon("file", 16), p)))) }, "還有 " + more.length + " 個") : null);
+      more.length ? h("button", { type: "button", class: "chip", onclick: () => dialog(tr("這一回合改過的檔案"), (close) => h("div", { class: "stack tight" }, touched.map((p) => h("button", { type: "button", class: "chip", onclick: () => close() || showFile(panes.files.changed(p, d.turns[turn])) }, icon("file", 16), p)))) }, tr("還有 {0} 個", more.length)) : null);
   }
 
   function longText(text, el, full) {
     const body = markdown(text), box = h("div", {}, body);
     if (text.length > 1800 || text.split("\n").length > 32) {
       const btn = h("button", { type: "button", class: "link more", onclick: () => { el()._full = !el()._full; set(); } });
-      const set = () => { const f = el()?._full ?? full; body.classList.toggle("clamp", !f); btn.textContent = f ? "收起" : "顯示全部"; };
-      body.classList.toggle("clamp", !full); btn.textContent = full ? "收起" : "顯示全部";
+      const set = () => { const f = el()?._full ?? full; body.classList.toggle("clamp", !f); btn.textContent = f ? tr("收起") : tr("顯示全部"); };
+      body.classList.toggle("clamp", !full); btn.textContent = full ? tr("收起") : tr("顯示全部");
       box.append(btn);
     }
     return box;
   }
 
   function message(it, turn, full) {
-    const { m } = it, who = mem(m.sender), time = h("time", { title: new Date(m.ts * 1000).toLocaleString() }, clock(m.ts));
+    const { m } = it, who = mem(m.sender), time = h("time", { title: new Date(m.ts * 1000).toLocaleString(LANG) }, clock(m.ts));
     let el;
     const text = m.body && longText(m.body, () => el, full);
     if (m.kind === "system" || m.kind === "notice") {
       const lv = m.meta.level || "info";
-      return h("div", { class: "sys " + lv }, lv !== "info" && icon("alert", 16), h("span", {}, m.kind === "notice" ? "已通知 " + mem(m.recipient).name + "：" + m.body : m.body, "　", time));
+      return h("div", { class: "sys " + lv }, lv !== "info" && icon("alert", 16), h("span", {}, m.kind === "notice" ? tr("已通知 {0}：{1}", mem(m.recipient).name, m.body) : m.body, tr("　"), time));
     }
-    const foot = turn && h("div", { class: "foot" }, h("span", {}, modelName(modelsOf(agentOf(turn.agent_id) || {}), turn.model) + (turn.effort ? "，" + effortName(turn.effort) : "")), turn.ended && h("span", { class: "num" }, dur(turn.ended - turn.started)),
-      h("span", { class: "num", title: "輸入 " + num(turn.inp) + "（另有快取 " + num(turn.cached) + "），輸出 " + num(turn.out) }, num(turn.inp + turn.cached + turn.out) + " tokens，" + money(turn.cost)),
-      h("button", { type: "button", class: "link", onclick: () => turnDialog(turn.id) }, turn.steps ? "看過程（" + turn.steps + " 步）" : "看過程"));
+    const foot = turn && h("div", { class: "foot" }, h("span", {}, modelName(modelsOf(agentOf(turn.agent_id) || {}), turn.model) + (turn.effort ? tr("，{0}", effortName(turn.effort)) : "")), turn.ended && h("span", { class: "num" }, dur(turn.ended - turn.started)),
+      h("span", { class: "num", title: tr("輸入 {0}（另有快取 {1}），輸出 {2}", num(turn.inp), num(turn.cached), num(turn.out)) }, tr("{0} tokens，{1}", num(turn.inp + turn.cached + turn.out), money(turn.cost))),
+      h("button", { type: "button", class: "link", onclick: () => turnDialog(turn.id) }, turn.steps ? tr("看過程（{0} 步）", turn.steps) : tr("看過程")));
     if (!isInner(m)) {
       const human = m.sender === "user", mine = human && (m.person || "") === S.me.id, name = human ? ownerName(m.person) : who.name;
       el = h("article", { class: "msg" + (mine ? " mine" : human ? " other" : "") }, !mine && (human ? face(name) : avatar(who)),
         h("div", { class: "meta" }, !mine && h("b", {}, name), !human && m.sender === d.mission.leader_id && h("span", { class: "tag lead" }, "leader"),
-          human && h("span", {}, "給 " + recipients(it)), m.kind === "decision" && h("span", { class: "tag" }, "決定"), time, human && status(it)),
+          human && h("span", {}, tr("給 {0}", recipients(it))), m.kind === "decision" && h("span", { class: "tag" }, tr("決定")), time, human && status(it)),
         h("div", { class: "body" }, m.kind === "decision" && h("p", { class: "muted", style: { "font-size": "13.5px" } }, m.meta.title), text, chips(m.files, m.meta.files, m.meta.turn), foot));
       el._full = full;
       return el;
     }
     const task = d.tasks.find((t) => t.id === m.task_id), n = m.files.length;
-    const what = { task: m.body.startsWith("請修改後再交一次") ? "退回" : "指派", report: "回報", reply: "回覆", files: "傳送 " + n + " 個檔案", note: "工作紀錄", text: m.expect_reply ? "詢問" : "告訴" }[m.kind] || "訊息";
+    const what = { task: m.meta?.rework || m.body.startsWith("請修改後再交一次") ? tr("退回") : tr("指派"), report: tr("回報"), reply: tr("回覆"), files: tr("傳送 {0} 個檔案", n), note: tr("工作紀錄"), text: m.expect_reply ? tr("詢問") : tr("告訴") }[m.kind] || tr("訊息");
     const label = [avatar(who, "s"), h("span", { class: "what" }, who.name + " " + what), h("span", { class: "to clip", title: task ? "#" + task.num + " " + task.title : null }, task && "#" + task.num + " " + task.title + " ", recipients(it) && (m.kind === "text" ? "" : "→ ") + recipients(it))];
-    const peek = h("span", { class: "peek clip", title: "按一下看全文" }, m.body.replace(/[#*`>|]/g, "").replace(/\s+/g, " ").slice(0, 160));
+    const peek = h("span", { class: "peek clip", title: tr("按一下看全文") }, m.body.replace(/[#*`>|]/g, "").replace(/\s+/g, " ").slice(0, 160));
     const st = it.all.every((x) => x.status === "done") ? null : status(it);
     if (!m.body && m.kind === "files") return h("div", { class: "inner", style: { "--c": agentColor(who) } }, h("div", { class: "line" }, label, h("span", { class: "grow" }), time), chips(m.files));
     el = h("details", { class: "inner", style: { "--c": agentColor(who) } }, h("summary", {}, label, peek, st, time),
@@ -318,15 +319,15 @@ export function missionView(id) {
   }
 
   function turnDialog(tid) {
-    dialog("工作過程", () => {
-      const box = h("div", { class: "stack" }, h("p", { class: "muted" }, "載入中…"));
+    dialog(tr("工作過程"), () => {
+      const box = h("div", { class: "stack" }, h("p", { class: "muted" }, tr("載入中…")));
       api("GET", "turns/" + tid).then((t) => {
         const a = mem(t.agent_id);
-        fill(box, h("div", { class: "row" }, avatar(a), h("b", {}, a.name), h("span", { class: "muted" }, modelName(modelsOf(agentOf(t.agent_id) || {}), t.model) + (t.effort ? "，思考強度" + effortName(t.effort) : "") + "，" + when(t.started) + " 開始" + (t.ended ? "，花了 " + dur(t.ended - t.started) : "，進行中"))),
-          t.ended && h("div", { class: "row muted num" }, "新輸入 " + num(t.inp), "・快取 " + num(t.cached), "・輸出 " + num(t.out), "・約當 " + money(t.cost)),
+        fill(box, h("div", { class: "row" }, avatar(a), h("b", {}, a.name), h("span", { class: "muted" }, tr("{0}，{1} 開始{2}", modelName(modelsOf(agentOf(t.agent_id) || {}), t.model) + (t.effort ? tr("，思考強度{0}", effortName(t.effort)) : ""), when(t.started), (t.ended ? tr("，花了 {0}", dur(t.ended - t.started)) : tr("，進行中"))))),
+          t.ended && h("div", { class: "row muted num" }, tr("新輸入 {0}", num(t.inp)), tr("・快取 {0}", num(t.cached)), tr("・輸出 {0}", num(t.out)), tr("・約當 {0}", money(t.cost))),
           t.error && h("div", { class: "note bad" }, icon("alert"), h("span", { style: { "overflow-wrap": "anywhere", "white-space": "pre-line" } }, t.error)),
           t.activity.length ? h("div", { class: "steps" }, t.activity.map((x) => h("div", {}, h("time", { class: "muted num" }, clock(x.ts)), x.kind === "tool" ? h("span") : icon(x.kind === "error" ? "alert" : "chat", 16),
-            x.kind === "text" ? h("div", { class: "md" }, markdown(x.detail || x.title)) : x.detail && x.detail !== x.title ? h("details", {}, h("summary", {}, x.title), h("pre", {}, x.detail)) : h("span", { style: { "overflow-wrap": "anywhere" } }, x.title)))) : h("p", { class: "muted" }, "這一回合沒有使用工具。"));
+            x.kind === "text" ? h("div", { class: "md" }, markdown(x.detail || x.title)) : x.detail && x.detail !== x.title ? h("details", {}, h("summary", {}, x.title), h("pre", {}, x.detail)) : h("span", { style: { "overflow-wrap": "anywhere" } }, x.title)))) : h("p", { class: "muted" }, tr("這一回合沒有使用工具。")));
       }).catch((e) => fill(box, h("p", {}, e.message)));
       return box;
     }, { class: "large" });
@@ -338,13 +339,13 @@ export function missionView(id) {
     const stuck = d.members.filter((x) => ["blocked", "error"].includes(x.state)), tidy = m.archived ? [] : d.members.filter(wantTidy);
     part(notices, [asks, m.status, m.note, m.archived, m.leader_id, stuck.map((x) => [x.agent_id, x.state, x.reason, x.until, x.spent_usd, x.cap, x.day_cap]), d.members.map((x) => [x.agent_id, x.name, x.color]), tidy.map((x) => [x.agent_id, x.ctx]), shared(), mayAct()], () => {
       const out = asks.map(askCard);
-      if (m.archived) return [out, h("div", { class: "note banner" }, icon("info"), h("div", { class: "grow" }, "這個任務已封存：從清單收起來，對話和檔案都還在。", boss() && h("div", { class: "row" }, button("取消封存", (e) => act(e.currentTarget, () => patch({ archived: false })), { class: "tiny" }), S.me.host && button("永久刪除…", () => deleteMission(m), { class: "tiny" }))))];
+      if (m.archived) return [out, h("div", { class: "note banner" }, icon("info"), h("div", { class: "grow" }, tr("這個任務已封存：從清單收起來，對話和檔案都還在。"), boss() && h("div", { class: "row" }, button(tr("取消封存"), (e) => act(e.currentTarget, () => patch({ archived: false })), { class: "tiny" }), S.me.host && button(tr("永久刪除…"), () => deleteMission(m), { class: "tiny" }))))];
       if (m.status === "paused") out.push(h("div", { class: "note banner" + (m.note === "user" ? "" : " warn") }, icon("pause"), h("div", { class: "grow" },
-        { guard: "團隊已連續自動進行很多回合，先停下來讓你確認方向對不對。按「繼續」會再給他們一輪，也可以直接輸入新的指示。", restart: "上次 AgentHub 關閉時還有工作沒做完。按「繼續」會把沒處理完的訊息重送。" }[m.note] || "已暫停。按「繼續」會接著做；直接送出新訊息，也會帶著你的新指示繼續。",
-        mayAct() && h("div", { class: "row" }, button("繼續", (e) => act(e.currentTarget, () => api("POST", "missions/" + id + "/resume")), { class: "tiny primary", icon: "play", size: 14 })))));
+        { guard: tr("團隊已連續自動進行很多回合，先停下來讓你確認方向對不對。按「繼續」會再給他們一輪，也可以直接輸入新的指示。"), restart: tr("上次 AgentHub 關閉時還有工作沒做完。按「繼續」會把沒處理完的訊息重送。") }[m.note] || tr("已暫停。按「繼續」會接著做；直接送出新訊息，也會帶著你的新指示繼續。"),
+        mayAct() && h("div", { class: "row" }, button(tr("繼續"), (e) => act(e.currentTarget, () => api("POST", "missions/" + id + "/resume")), { class: "tiny primary", icon: "play", size: 14 })))));
       else out.push(...stuck.map(stuckCard));
-      for (const x of tidy) out.push(h("div", { class: "note banner" }, icon("info"), h("div", { class: "grow" }, h("div", {}, h("b", {}, x.name), " 的對話已經很長（" + longness(x) + "），每次回應都要重讀 " + num(x.ctx) + " token。如果這個段落做完了，現在壓縮最合適。"),
-        h("div", { class: "row" }, button("壓縮對話", () => compact(x), { class: "tiny primary" }), button("先不要", () => { sessionStorage["tidy:" + id + x.agent_id] = x.ctx; drawNotices(); }, { class: "tiny" })))));
+      for (const x of tidy) out.push(h("div", { class: "note banner" }, icon("info"), h("div", { class: "grow" }, h("div", {}, h("b", {}, x.name), tr(" 的對話已經很長（{0}），每次回應都要重讀 {1} token。如果這個段落做完了，現在壓縮最合適。", longness(x), num(x.ctx))),
+        h("div", { class: "row" }, button(tr("壓縮對話"), () => compact(x), { class: "tiny primary" }), button(tr("先不要"), () => { sessionStorage["tidy:" + id + x.agent_id] = x.ctx; drawNotices(); }, { class: "tiny" })))));
       return out;
     });
   }
@@ -353,71 +354,77 @@ export function missionView(id) {
   async function compact(x, focus) {
     if (mustRestart()) return false;
     const v = focus === undefined ? await askCompact(x) : { focus };
-    return !!v && !!(await act(null, () => patchMember(x.agent_id, { compact: true, ...v }), "正在壓縮 " + x.name + " 的對話"));
+    return !!v && !!(await act(null, () => patchMember(x.agent_id, { compact: true, ...v }), tr("正在壓縮 {0} 的對話", x.name)));
   }
   async function renew(x) {
-    return await confirmBox("讓 " + x.name + " 開始新的對話？", "他會忘記這個任務先前的對話，但檔案和任務清單都還在。如果接下來的事還跟前面有關，用「壓縮對話」比較好。", "開始新的對話") && !!(await act(null, () => patchMember(x.agent_id, { reset_session: true })));
+    return await confirmBox(tr("讓 {0} 開始新的對話？", x.name), tr("他會忘記這個任務先前的對話，但檔案和任務清單都還在。如果接下來的事還跟前面有關，用「壓縮對話」比較好。"), tr("開始新的對話")) && !!(await act(null, () => patchMember(x.agent_id, { reset_session: true })));
   }
 
   // ---- 「/」指令 ----
   const one = "[@agent]";
   const COMMANDS = [
-    { name: "compact", label: "壓縮對話", arg: one + " [一定要保留的重點]", note: "整理成摘要再繼續", run: async (xs, rest) => (await Promise.all(xs.map((x) => compact(x, rest)))).some(Boolean) },
-    { name: "clear", alias: "new", label: "開始新的對話", arg: one, note: "清掉記憶，檔案還在", run: async (xs) => { for (const x of xs) if (!(await renew(x))) return false; return true; } },
-    { name: "context", label: "看對話長度", note: "打開 agent 面板", run: () => { show("members"); return true; } },
-    { name: "model", label: "換模型與思考強度", arg: one, run: (xs) => { setTimeout(() => pickModel(brain.querySelector("button") || box.el, xs[0], true)); return true; } },
-    { name: "stop", label: "停止這一回合", arg: one, run: async (xs) => { const on = xs.filter((x) => x.state === "running"); if (!on.length) toast("他現在沒有在工作"); for (const x of on) await act(null, () => patchMember(x.agent_id, { action: "stop" })); return true; } },
-    { name: "pause", label: "暫停整個任務", run: async () => !!(await act(null, () => api("POST", "missions/" + id + "/pause"))) },
-    { name: "resume", label: "繼續整個任務", run: async () => !!(await act(null, () => api("POST", "missions/" + id + "/resume"))) },
-    { name: "help", label: "指令說明", note: "也說明什麼時候該壓縮", run: () => { commandHelp(Object.assign([...COMMANDS], { who: d.members.at(-1)?.name })); return true; } },
+    { name: "compact", label: tr("壓縮對話"), arg: tr("{0} [一定要保留的重點]", one), note: tr("整理成摘要再繼續"), run: async (xs, rest) => (await Promise.all(xs.map((x) => compact(x, rest)))).some(Boolean) },
+    { name: "clear", alias: "new", label: tr("開始新的對話"), arg: one, note: tr("清掉記憶，檔案還在"), run: async (xs) => { for (const x of xs) if (!(await renew(x))) return false; return true; } },
+    { name: "context", label: tr("看對話長度"), note: tr("打開 agent 面板"), run: () => { show("members"); return true; } },
+    { name: "model", label: tr("換模型與思考強度"), arg: one, run: (xs) => { setTimeout(() => pickModel(brain.querySelector("button") || box.el, xs[0], true)); return true; } },
+    { name: "stop", label: tr("停止這一回合"), arg: one, run: async (xs) => { const on = xs.filter((x) => x.state === "running"); if (!on.length) toast(tr("他現在沒有在工作")); for (const x of on) await act(null, () => patchMember(x.agent_id, { action: "stop" })); return true; } },
+    { name: "pause", label: tr("暫停整個任務"), run: async () => !!(await act(null, () => api("POST", "missions/" + id + "/pause"))) },
+    { name: "resume", label: tr("繼續整個任務"), run: async () => !!(await act(null, () => api("POST", "missions/" + id + "/resume"))) },
+    { name: "help", label: tr("指令說明"), note: tr("也說明什麼時候該壓縮"), run: () => { commandHelp(Object.assign([...COMMANDS], { who: d.members.at(-1)?.name })); return true; } },
   ];
   async function runCommand(c, arg) {
     const x = to === "all" ? d.members : [mem(to || d.mission.leader_id)], got = whom(arg, d.members, x);
     if (!got) return false;
-    if (c.arg && got[0].some((y) => !mayEdit(y)) && c.name !== "stop") { toast("只有 agent 的主人、開任務的人或開團隊的人可以這樣做", "bad"); return false; }
+    if (c.arg && got[0].some((y) => !mayEdit(y)) && c.name !== "stop") { toast(tr("只有 agent 的主人、開任務的人或開團隊的人可以這樣做"), "bad"); return false; }
     return c.run(...got);
   }
 
   function askCard(a) {
     const who = mem(a.agent_id), owner = who.owner || "", wait = a.kind === "approval" && owner !== S.me.id;
-    if (wait) return h("div", { class: "note banner" }, icon("clock"), h("div", { class: "grow stack tight" }, h("div", {}, h("b", {}, who.name), " 在 " + ownerName(owner) + " 的電腦上需要同意，等 " + ownerName(owner) + " 決定："), h("div", {}, a.title)));
-    if (a.kind !== "approval" && !mayAct()) return h("div", { class: "note banner" }, icon("clock"), h("div", { class: "grow stack tight" }, h("div", {}, h("b", {}, who.name), " 有問題要問，等可以下指令的人回答："), h("div", {}, a.title)));
-    const comment = h("input", { placeholder: a.options.length ? "補充說明（可省略）" : "輸入你的回答", "aria-label": "回答或補充" });
+    if (wait) return h("div", { class: "note banner" }, icon("clock"), h("div", { class: "grow stack tight" }, h("div", {}, h("b", {}, who.name), tr(" 在 {0} 的電腦上需要同意，等 {1} 決定：", ownerName(owner), ownerName(owner))), h("div", {}, a.title)));
+    if (a.kind !== "approval" && !mayAct()) return h("div", { class: "note banner" }, icon("clock"), h("div", { class: "grow stack tight" }, h("div", {}, h("b", {}, who.name), tr(" 有問題要問，等可以下指令的人回答：")), h("div", {}, a.title)));
+    const comment = h("input", { placeholder: a.options.length ? tr("補充說明（可省略）") : tr("輸入你的回答"), "aria-label": tr("回答或補充") });
     const answer = (btn, text, extra) => act(btn, () => api("POST", "approvals/" + a.id, { answer: text, comment: extra }));
     return h("form", { class: "ask", role: "alert", onsubmit: (e) => { e.preventDefault(); if (!a.options.length && comment.value.trim()) answer(e.submitter, comment.value, ""); } },
-      h("div", { class: "row" }, avatar(who, "s"), h("b", {}, who.name + (a.kind === "approval" ? " 需要你同意" : " 想問你")), h("time", { class: "muted" }, ago(a.ts))),
+      h("div", { class: "row" }, avatar(who, "s"), h("b", {}, who.name + (a.kind === "approval" ? tr(" 需要你同意") : tr(" 想問你"))), h("time", { class: "muted" }, ago(a.ts))),
       h("strong", {}, a.title), a.detail && markdown(a.detail),
       h("div", { class: "row" }, h("span", { class: "grow", style: { "min-width": "180px" } }, comment),
-        a.options.length ? a.options.map((o) => button(o, (e) => answer(e.currentTarget, o, comment.value))) : h("button", { class: "btn primary" }, "回答")));
+        a.options.length ? a.options.map((o) => button(o, (e) => answer(e.currentTarget, o, comment.value))) : h("button", { class: "btn primary" }, tr("回答"))));
   }
 
   function stuckCard(x) {
     const p = providerOf(x.provider), resume = (label) => (mayAct() || mayEdit(x)) && button(label, (e) => act(e.currentTarget, () => patchMember(x.agent_id, { action: "resume" })), { class: "tiny primary" });
     const err = Object.values(d.turns).filter((t) => t.agent_id === x.agent_id && t.error).sort((a, b) => b.id - a.id)[0]?.error || "";
     const full = d.mission.budget_usd !== null && d.mission.spent >= d.mission.budget_usd;
-    const mine = (x.owner || "") === S.me.id, whose = mine ? "" : ownerName(x.owner), swap = mayEdit(x) && !["demo", "custom"].includes(x.provider) && button("換模型", (e) => pickModel(e.currentTarget, x), { class: "tiny", icon: "down", size: 13 });
+    const mine = (x.owner || "") === S.me.id, whose = mine ? "" : ownerName(x.owner), swap = mayEdit(x) && !["demo", "custom"].includes(x.provider) && button(tr("換模型"), (e) => pickModel(e.currentTarget, x), { class: "tiny", icon: "down", size: 13 });
     let text, more, btns;
-    const back = x.reason === "limit" && x.until ? "約 " + when(x.until) + " 重置，到時會自動接著做。" : "";
+    const back = x.reason === "limit" && x.until ? tr("約 {0} 重置，到時會自動接著做。", when(x.until)) : "";
     if (x.reason === "share") {
-      text = (mine ? "你" : whose) + "今天給團隊的額度" + (x.day_cap !== null ? " " + money(x.day_cap) : "") + " 用完了，" + x.name + " 先停下來，明天會自動恢復。" + (mine ? "" : "也可以請 " + whose + " 調高，或改派別人。");
-      btns = [mine && button("調整每日額度", () => (S.me.host ? go("#/people") : SPACE_HOME("#/people")), { class: "tiny primary" })];
+      text = tr("{0}今天給團隊的額度{1} 用完了，{2} 先停下來，明天會自動恢復。{3}", (mine ? tr("你") : whose), (x.day_cap !== null ? " " + money(x.day_cap) : ""), x.name, (mine ? "" : tr("也可以請 {0} 調高，或改派別人。", whose)));
+      btns = [mine && button(tr("調整每日額度"), () => (S.me.host ? go("#/people") : SPACE_HOME("#/people")), { class: "tiny primary" })];
     } else if (x.reason === "budget") {
-      text = full ? "整個任務的額度 " + money(d.mission.budget_usd) + " 用完了，" + x.name + " 停下來等你。" : x.name + " 的額度用完了（" + money(x.spent_usd) + " / " + money(x.cap) + "）。";
-      btns = [mayEdit(x) && button("調整額度", allocate, { class: "tiny primary" })];
+      text = full ? tr("整個任務的額度 {0} 用完了，{1} 停下來等你。", money(d.mission.budget_usd), x.name) : tr("{0} 的額度用完了（{1} / {2}）。", x.name, money(x.spent_usd), money(x.cap));
+      btns = [mayEdit(x) && button(tr("調整額度"), allocate, { class: "tiny primary" })];
     } else if (x.reason === "limit" && x.state === "blocked" && !mine) {
-      text = x.name + " 用的是 " + whose + " 的訂閱額度，快用完了，先停下來保留給 " + whose + "。" + back + "要不要繼續由他決定，也可以改派別人。"; btns = [];
+      text = tr("{0} 用的是 {1} 的訂閱額度，快用完了，先停下來保留給 {2}。{3}要不要繼續由他決定，也可以改派別人。", x.name, whose, whose, back); btns = [];
     } else if (x.reason === "auth" && !mine) {
-      text = x.name + " 需要 " + whose + " 在自己的電腦上重新登入。"; btns = [resume("登入好了，重試")];
+      text = tr("{0} 需要 {1} 在自己的電腦上重新登入。", x.name, whose); btns = [resume(tr("登入好了，重試"))];
     } else if (x.reason === "limit" && x.state === "blocked") {
-      text = x.name + " 的 " + withAccount(p?.label || "", x.provider, x.account) + " 訂閱額度快用完了，先停下來保留給你自己用。" + back; btns = [resume("仍要繼續"), swap];
+      text = tr("{0} 的 {1} 訂閱額度快用完了，先停下來保留給你自己用。{2}", x.name, withAccount(p?.label || "", x.provider, x.account), back); btns = [resume(tr("仍要繼續")), swap];
     } else if (x.reason === "auth") {
-      text = x.name + " 需要登入 " + withAccount(p?.label || "", x.provider, x.account) + "。";
+      text = tr("{0} 需要登入 {1}。", x.name, withAccount(p?.label || "", x.provider, x.account));
       const acc = accountOf(x.account), cmd = S.me.host && !acc && loginCommand(p, x.account);
-      more = cmd && [h("small", {}, "在終端機執行這行，完成後再按重試："), command(cmd)];
-      btns = [resume("登入好了，重試"), acc && button("登入這個帳號", () => accountDialog(x.provider, acc), { class: "tiny" })];
+      more = cmd && [h("small", {}, tr("在終端機執行這行，完成後再按重試：")), command(cmd)];
+      btns = [resume(tr("登入好了，重試")), acc && button(tr("登入這個帳號"), () => accountDialog(x.provider, acc), { class: "tiny" })];
+    } else if (x.reason === "busy") {
+      text = tr("{0} 暫時連不上 {1}。{2}", x.name, p?.label || tr("模型"), (x.until ? tr("{0} 會自動再試。", when(x.until)) : tr("已經試了好幾次，請檢查網路，或換別的模型。")));
+      more = err && h("small", { style: { display: "block", "overflow-wrap": "anywhere" } }, err.slice(0, 400)); btns = [resume(tr("現在重試")), mayEdit(x) && swap];
+    } else if (x.reason === "long") {
+      text = tr("{0} 的對話太長，放不下了。開始新的對話就能接著做，檔案和任務清單都還在。", x.name);
+      btns = [mayEdit(x) && button(tr("開始新的對話並重試"), (e) => act(e.currentTarget, () => patchMember(x.agent_id, { reset_session: true, action: "resume" })), { class: "tiny primary" }), mayEdit(x) && swap];
     } else {
-      text = x.name + (x.reason === "limit" ? " 的 " + (p?.label || "") + " 用量到上限了。" + (back || "要等額度重置，或換別的模型。") : " 執行失敗。"); more = err && h("small", { style: { display: "block", "overflow-wrap": "anywhere" } }, err.slice(0, 400));
-      btns = [resume("重試"), mayEdit(x) && swap];
+      text = x.name + (x.reason === "limit" ? tr(" 的 {0} 用量到上限了。{1}", (p?.label || ""), (back || tr("要等額度重置，或換別的模型。"))) : tr(" 執行失敗。")); more = err && h("small", { style: { display: "block", "overflow-wrap": "anywhere" } }, err.slice(0, 400));
+      btns = [resume(tr("重試")), mayEdit(x) && swap];
     }
     return h("div", { class: "note warn banner" }, icon("alert"), h("div", { class: "grow stack tight" }, h("div", {}, text), more, h("div", { class: "row" }, btns)));
   }
@@ -430,11 +437,11 @@ export function missionView(id) {
     if (m.archived) return;
     if (!mayAct()) {
       box = null; hint.hidden = true;
-      return part(typing, ["readonly", S.team_name], () => h("p", { class: "note", style: { margin: 0 } }, icon("eye"), h("span", {}, "你目前是唯讀：可以看進度、對話和檔案，不能下指令。需要的話，請 " + S.team_name + " 在「組員」頁幫你打開。")));
+      return part(typing, ["readonly", S.team_name], () => h("p", { class: "note", style: { margin: 0 } }, icon("eye"), h("span", {}, tr("你目前是唯讀：可以看進度、對話和檔案，不能下指令。需要的話，請 {0} 在「組員」頁幫你打開。", S.team_name))));
     }
     if (!box) {
       typing._sig = null;
-      box = inputBox({ key: "draft:" + id, label: "訊息", placeholder: "輸入訊息，或打 / 使用指令", submit, commands: () => COMMANDS, run: runCommand, drop: chat, bar: [target, h("span", { class: "grow" }), brain, sendBox], input: () => { mention(); if (box) drawBar(); } });
+      box = inputBox({ key: "draft:" + id, label: tr("訊息"), placeholder: tr("輸入訊息，或打 / 使用指令"), submit, commands: () => COMMANDS, run: runCommand, drop: chat, bar: [target, h("span", { class: "grow" }), brain, sendBox], input: () => { mention(); if (box) drawBar(); } });
       mention();
       fill(typing, box.el);
     }
@@ -448,17 +455,17 @@ export function missionView(id) {
   function drawBar() {
     const m = d.mission, lead = mem(m.leader_id), x = to === "all" ? null : to ? mem(to) : lead, busy = d.members.some((y) => y.state === "running");
     const p = x && modelsOf(x), stop = busy && box.empty && m.status !== "paused";
-    part(target, [to, x?.name, x?.color, d.members.length], () => h("button", { type: "button", class: "bare", "aria-haspopup": "menu", title: "這則訊息給誰", onclick: (e) => menu(e.currentTarget, [
-      { label: lead.name, note: "leader 會決定要不要分給別人", avatar: lead, checked: !to, onclick: () => { to = null; drawBar(); box.area.focus(); } }, null,
-      ...d.members.filter((y) => y.agent_id !== m.leader_id).map((y) => ({ label: y.name, note: ofWhom(y) + "・直接交給他，不經過 leader".slice(shared() ? 0 : 1), avatar: y, checked: to === y.agent_id, onclick: () => { to = y.agent_id; drawBar(); box.area.focus(); } })),
-      d.members.length > 1 && { label: "所有人", note: "每個人都會各自處理，用量也會變多", icon: "team", checked: to === "all", onclick: () => { to = "all"; drawBar(); box.area.focus(); } },
-    ]) }, x ? avatar(x, "s") : icon("team"), h("span", { class: "clip" }, x ? x.name : "所有人"), x && !to && h("span", { class: "muted word" }, "leader"), icon("down", 14)));
-    part(brain, [x?.agent_id, x?.use_model, x?.use_effort, x && mayEdit(x), p?.models?.length], () => !x || ["demo", "custom"].includes(x.provider) ? [] : h("button", { type: "button", class: "bare", disabled: !mayEdit(x), title: x.name + " 用的模型與思考強度", "aria-haspopup": "dialog", onclick: (e) => pickModel(e.currentTarget, mem(x.agent_id), true) },
+    part(target, [to, x?.name, x?.color, d.members.length], () => h("button", { type: "button", class: "bare", "aria-haspopup": "menu", title: tr("這則訊息給誰"), onclick: (e) => menu(e.currentTarget, [
+      { label: lead.name, note: tr("leader 會決定要不要分給別人"), avatar: lead, checked: !to, onclick: () => { to = null; drawBar(); box.area.focus(); } }, null,
+      ...d.members.filter((y) => y.agent_id !== m.leader_id).map((y) => ({ label: y.name, note: ofWhom(y) + tr("・直接交給他，不經過 leader").slice(shared() ? 0 : 1), avatar: y, checked: to === y.agent_id, onclick: () => { to = y.agent_id; drawBar(); box.area.focus(); } })),
+      d.members.length > 1 && { label: tr("所有人"), note: tr("每個人都會各自處理，用量也會變多"), icon: "team", checked: to === "all", onclick: () => { to = "all"; drawBar(); box.area.focus(); } },
+    ]) }, x ? avatar(x, "s") : icon("team"), h("span", { class: "clip" }, x ? x.name : tr("所有人")), x && !to && h("span", { class: "muted word" }, "leader"), icon("down", 14)));
+    part(brain, [x?.agent_id, x?.use_model, x?.use_effort, x && mayEdit(x), p?.models?.length], () => !x || ["demo", "custom"].includes(x.provider) ? [] : h("button", { type: "button", class: "bare", disabled: !mayEdit(x), title: tr("{0} 用的模型與思考強度", x.name), "aria-haspopup": "dialog", onclick: (e) => pickModel(e.currentTarget, mem(x.agent_id), true) },
       h("span", { class: "clip" }, modelName(p, x.use_model)), x.use_effort && h("span", { class: "muted word" }, effortName(x.use_effort)), icon("down", 14)));
-    part(sendBox, [stop], () => stop ? h("button", { type: "button", class: "btn send", "aria-label": "全部暫停", title: "全部暫停", onclick: (e) => act(e.currentTarget, () => api("POST", "missions/" + id + "/pause")) }, icon("stop"))
-      : h("button", { type: "button", class: "btn primary send", "aria-label": "送出", title: "送出（Enter）", onclick: submit }, icon("send")));
+    part(sendBox, [stop], () => stop ? h("button", { type: "button", class: "btn send", "aria-label": tr("全部暫停"), title: tr("全部暫停"), onclick: (e) => act(e.currentTarget, () => api("POST", "missions/" + id + "/pause")) }, icon("stop"))
+      : h("button", { type: "button", class: "btn primary send", "aria-label": tr("送出"), title: tr("送出（Enter）"), onclick: submit }, icon("send")));
     const b = sendBox.querySelector(".primary"); if (b) b.style.opacity = box.empty ? ".45" : "1";
-    part(hint, [touch], () => (touch ? "" : "Enter 送出，Shift+Enter 換行，/ 使用指令"));
+    part(hint, [touch], () => (touch ? "" : tr("Enter 送出，Shift+Enter 換行，/ 使用指令")));
   }
   async function submit() {
     const btn = sendBox.querySelector("button");
@@ -474,7 +481,7 @@ export function missionView(id) {
   function pickModel(btn, x, up) {
     const base = agentOf(x.agent_id) || {}, p = modelsOf(x);
     modelPop(btn, p, { model: x.model, effort: x.effort }, (v) => act(null, () => patchMember(x.agent_id, { ...v, ...(["error", "blocked"].includes(x.state) && !["budget", "share"].includes(x.reason) ? { action: "resume" } : {}) })),
-      { title: x.name + " 的模型", inherit: "預設：" + modelName(p, base.model), base: base.model, up, right: up, note: "只影響這個任務，下一回合生效。" });
+      { title: tr("{0} 的模型", x.name), inherit: tr("預設：{0}", modelName(p, base.model)), base: base.model, up, right: up, note: tr("只影響這個任務，下一回合生效。") });
   }
 
   // ---- 右側面板 ----
@@ -488,11 +495,11 @@ export function missionView(id) {
     tasks: plain(tasksPanel, () => [d.tasks, d.members.map((x) => x.name), d.files.length]),
     files: filesPane(ctx), web: webPane(ctx), term: termPane(ctx),
   };
-  const tabBar = h("div", { class: "p-tabs", role: "tablist", "aria-label": "右側面板", onkeydown: (e) => {
+  const tabBar = h("div", { class: "p-tabs", role: "tablist", "aria-label": tr("右側面板"), onkeydown: (e) => {
     const all = [...tabBar.children], i = all.indexOf(document.activeElement), n = { ArrowRight: i + 1, ArrowLeft: i - 1 }[e.key];
     if (n !== undefined) { e.preventDefault(); all[(n + all.length) % all.length].click(); [...tabBar.children][(n + all.length) % all.length].focus(); }
   } }), stage = h("div", { style: { flex: 1, "min-height": 0, display: "flex", "flex-direction": "column" } });
-  const grip = h("div", { class: "grip", role: "separator", tabindex: 0, "aria-orientation": "vertical", "aria-label": "調整面板寬度", title: "拖曳調整寬度，按兩下恢復", ondblclick: () => { delete localStorage[wkey()]; size(); }, onkeydown: (e) => {
+  const grip = h("div", { class: "grip", role: "separator", tabindex: 0, "aria-orientation": "vertical", "aria-label": tr("調整面板寬度"), title: tr("拖曳調整寬度，按兩下恢復"), ondblclick: () => { delete localStorage[wkey()]; size(); }, onkeydown: (e) => {
     const n = { ArrowLeft: 24, ArrowRight: -24 }[e.key];
     if (n) { e.preventDefault(); localStorage[wkey()] = Math.max(280, panel.offsetWidth + n); size(); }
   }, onpointerdown: (e) => {
@@ -502,7 +509,7 @@ export function missionView(id) {
     grip.addEventListener("pointermove", move);
     grip.addEventListener("lostpointercapture", () => { grip.removeEventListener("pointermove", move); grip.classList.remove("on"); root.classList.remove("sizing"); }, { once: true });
   } });
-  fill(panel, grip, h("div", { class: "p-head" }, tabBar, h("button", { type: "button", class: "bare", "aria-label": "收起右側面板", title: "收起右側面板", onclick: () => toggleOpen(false) }, icon("x"))), stage);
+  fill(panel, grip, h("div", { class: "p-head" }, tabBar, h("button", { type: "button", class: "bare", "aria-label": tr("收起右側面板"), title: tr("收起右側面板"), onclick: () => toggleOpen(false) }, icon("x"))), stage);
   /** 清單類用窄的，看內容的分頁用寬的；兩種寬度各自記住。 */
   const solo = () => root.classList.contains("solo");
   const fit = new ResizeObserver(() => { root.classList.toggle("solo", root.clientWidth < 720); });
@@ -531,34 +538,34 @@ export function missionView(id) {
   }
 
   function stateLine(x) {
-    if (x.away && x.state !== "running") return [h("span", { class: "dot" }), h("span", {}, x.away.replace(/。$/, ""), x.queued ? "（" + x.queued + " 則訊息等他回來）" : "")];
-    if (x.state === "running") return [h("span", { class: "pulse" }), x.job ? "正在壓縮對話 " : "工作中 ", h("span", { class: "num", data: { since: x.started || Date.now() / 1000 } }, dur(Date.now() / 1000 - (x.started || Date.now() / 1000)))];
-    if (x.state === "paused") return [icon("pause", 15), x.reason === "leader" ? "leader 讓他暫停" : "已暫停"];
-    if (x.state === "blocked") return [h("span", { style: { color: "var(--warn)" } }, icon("alert", 15)), x.reason === "limit" ? "訂閱額度保護中" + (x.until ? "，" + when(x.until) + " 繼續" : "") : x.reason === "share" ? "今天的額度用完" : "額度用完"];
-    if (x.state === "error") return [h("span", { style: { color: "var(--bad)" } }, icon("alert", 15)), x.reason === "auth" ? "需要重新登入" : x.reason === "limit" ? "用量到上限" + (x.until ? "，" + when(x.until) + " 再試" : "") : "發生錯誤"];
-    return [h("span", { class: "dot" }), x.queued ? "排隊中（" + x.queued + " 則訊息）" : "閒置"];
+    if (x.away && x.state !== "running") return [h("span", { class: "dot" }), h("span", {}, x.away.replace(/[。.]$/, ""), x.queued ? tr("（{0} 則訊息等他回來）", x.queued) : "")];
+    if (x.state === "running") return [h("span", { class: "pulse" }), x.job ? tr("正在壓縮對話 ") : tr("工作中 "), h("span", { class: "num", data: { since: x.started || Date.now() / 1000 } }, dur(Date.now() / 1000 - (x.started || Date.now() / 1000)))];
+    if (x.state === "paused") return [icon("pause", 15), x.reason === "leader" ? tr("leader 讓他暫停") : tr("已暫停")];
+    if (x.state === "blocked") return [h("span", { style: { color: "var(--warn)" } }, icon("alert", 15)), x.reason === "limit" ? tr("訂閱額度保護中{0}", (x.until ? tr("，{0} 繼續", when(x.until)) : "")) : x.reason === "share" ? tr("今天的額度用完") : tr("額度用完")];
+    if (x.state === "error") return [h("span", { style: { color: "var(--bad)" } }, icon("alert", 15)), x.reason === "auth" ? tr("需要重新登入") : x.reason === "limit" ? tr("用量到上限{0}", (x.until ? tr("，{0} 再試", when(x.until)) : "")) : x.reason === "busy" ? tr("暫時連不上{0}", (x.until ? tr("，{0} 再試", when(x.until)) : "")) : x.reason === "long" ? tr("對話太長") : tr("發生錯誤")];
+    return [h("span", { class: "dot" }), x.queued ? tr("排隊中（{0} 則訊息）", x.queued) : tr("閒置")];
   }
 
   function membersPanel() {
     const m = d.mission, spent = d.members.reduce((a, x) => a + x.spent_usd, 0), room = m.budget_usd ? Math.max(0, m.budget_usd - spent) : 0;
     return [
-      h("div", { class: "member" }, h("div", { class: "use" }, withHelp(h("span", {}, "用量分布"), ["這個任務裡每個 agent 各用了多少。金額是把 token 依官方 API 牌價換算的「約當費用」，訂閱方案不會真的扣這筆錢。", ...CONTEXT, "按 agent 右邊的「⋯」可以換模型、暫停、壓縮對話，或改由他當 leader。"]), h("button", { type: "button", class: "link", onclick: allocate }, "分配額度")),
-        spent > 0 ? h("div", { class: "share", role: "img", "aria-label": d.members.map((x) => x.name + " " + money(x.spent_usd)).join("，") }, d.members.filter((x) => x.spent_usd > 0).map((x) => h("i", { title: x.name + " " + money(x.spent_usd), style: { "--c": agentColor(x), flex: x.spent_usd } })),
-          room > 0 && h("i", { class: "rest", title: "剩下 " + money(room), style: { flex: room } })) : h("small", {}, "還沒有用量")),
+      h("div", { class: "member" }, h("div", { class: "use" }, withHelp(h("span", {}, tr("用量分布")), [tr("這個任務裡每個 agent 各用了多少。金額是把 token 依官方 API 牌價換算的「約當費用」，訂閱方案不會真的扣這筆錢。"), ...CONTEXT, tr("按 agent 右邊的「⋯」可以換模型、暫停、壓縮對話，或改由他當 leader。")]), h("button", { type: "button", class: "link", onclick: allocate }, tr("分配額度"))),
+        spent > 0 ? h("div", { class: "share", role: "img", "aria-label": d.members.map((x) => x.name + " " + money(x.spent_usd)).join(tr("，")) }, d.members.filter((x) => x.spent_usd > 0).map((x) => h("i", { title: x.name + " " + money(x.spent_usd), style: { "--c": agentColor(x), flex: x.spent_usd } })),
+          room > 0 && h("i", { class: "rest", title: tr("剩下 {0}", money(room)), style: { flex: room } })) : h("small", {}, tr("還沒有用量"))),
       d.members.map((x) => {
         const p = providerOf(x.provider), lead = x.agent_id === m.leader_id;
-        return h("div", { class: "member" }, h("div", { class: "top" }, avatar(x), h("div", {}, h("div", { class: "who" }, h("b", { class: "clip" }, x.name), lead && h("span", { class: "tag lead" }, "leader"), shared() && !x.name.startsWith(ownerName(x.owner)) && h("span", { class: "tag", title: "在 " + ownerName(x.owner) + " 的電腦上執行" }, ownerName(x.owner) + "的")),
+        return h("div", { class: "member" }, h("div", { class: "top" }, avatar(x), h("div", {}, h("div", { class: "who" }, h("b", { class: "clip" }, x.name), lead && h("span", { class: "tag lead" }, "leader"), shared() && !x.name.startsWith(ownerName(x.owner)) && h("span", { class: "tag", title: tr("在 {0} 的電腦上執行", ownerName(x.owner)) }, tr("{0}的", ownerName(x.owner)))),
           h("small", { class: "clip", style: { display: "block" }, title: withAccount(p?.label || "", x.provider, x.account) + " " + x.use_model }, [p?.label || x.provider, !x.owner && accountName(x.provider, x.account), modelName(modelsOf(x), x.use_model), x.use_effort && effortName(x.use_effort)].filter(Boolean).join("・"))),
-        h("button", { type: "button", class: "bare", "aria-label": x.name + " 的選項", "aria-haspopup": "menu", hidden: !mayAct() && !mayEdit(x), onclick: (e) => memberMenu(e.currentTarget, x, lead) }, icon("dots"))),
+        h("button", { type: "button", class: "bare", "aria-label": tr("{0} 的選項", x.name), "aria-haspopup": "menu", hidden: !mayAct() && !mayEdit(x), onclick: (e) => memberMenu(e.currentTarget, x, lead) }, icon("dots"))),
         h("div", { class: "st" }, stateLine(x)),
-        shared() && d.mission.team ? h("div", { class: "st", title: "允許範圍：" + (x.owner === S.me.id ? "你" : ownerName(x.owner)) + "決定團隊可以請他做到哪裡" }, ticks(x, x.permission)) : null,
+        shared() && d.mission.team ? h("div", { class: "st", title: tr("允許範圍：{0}決定團隊可以請他做到哪裡", (x.owner === S.me.id ? tr("你") : ownerName(x.owner))) }, ticks(x, x.permission)) : null,
         h("div", { class: "use num" }, h("span", {}, money(x.spent_usd) + (x.cap !== null ? " / " + money(x.cap) : "")), h("span", {}, num(x.tokens) + " tokens")),
-        x.ctx > 0 && h("div", { class: "use num" + (x.ctx_need ? " long" : ""), title: "他目前記得的內容，每次回應都會重讀一次" }, h("span", {}, "對話長度" + (fullness(x) !== null ? " " + fullness(x) + "%" : "")),
-          x.ctx_need && mayEdit(x) && x.state !== "running" ? h("button", { type: "button", class: "link", onclick: () => compact(x) }, "壓縮") : h("span", {}, num(x.ctx) + (x.ctx_max ? " / " + num(x.ctx_max) : ""))),
-        x.cap !== null && meter(x.cap ? x.spent_usd / x.cap : 1, { color: agentColor(x), label: x.name + " 的額度已用" }),
-        x.day_cap !== null && x.day_cap !== undefined && h("small", { class: "num" }, "今天給團隊 " + money(x.day_used) + " / " + money(x.day_cap)));
+        x.ctx > 0 && h("div", { class: "use num" + (x.ctx_need ? " long" : ""), title: tr("他目前記得的內容，每次回應都會重讀一次") }, h("span", {}, tr("對話長度{0}", (fullness(x) !== null ? " " + fullness(x) + "%" : ""))),
+          x.ctx_need && mayEdit(x) && x.state !== "running" ? h("button", { type: "button", class: "link", onclick: () => compact(x) }, tr("壓縮")) : h("span", {}, num(x.ctx) + (x.ctx_max ? " / " + num(x.ctx_max) : ""))),
+        x.cap !== null && meter(x.cap ? x.spent_usd / x.cap : 1, { color: agentColor(x), label: tr("{0} 的額度已用", x.name) }),
+        x.day_cap !== null && x.day_cap !== undefined && h("small", { class: "num" }, tr("今天給團隊 {0} / {1}", money(x.day_used), money(x.day_cap))));
       }),
-      boss() && button("加入 agent", addMembers, { icon: "plus" }),
+      boss() && button(tr("加入 agent"), addMembers, { icon: "plus" }),
     ];
   }
 
@@ -566,41 +573,41 @@ export function missionView(id) {
     const doit = (body, done) => act(null, () => patchMember(x.agent_id, body), done);
     const edit = mayEdit(x);
     menu(btn, [
-      mayAct() && { label: "傳訊息給他", icon: "chat", onclick: () => { to = lead ? null : x.agent_id; if (solo()) toggleOpen(false); drawBar(); box?.area.focus(); } },
-      (mayAct() || edit) && x.state === "running" && { label: "停止這一回合", icon: "stop", onclick: () => doit({ action: "stop" }) },
-      (mayAct() || edit) && (["paused", "blocked", "error"].includes(x.state) ? { label: "恢復工作", icon: "play", onclick: () => doit({ action: "resume" }) } : { label: "暫停他", note: "先不要派工作給他", icon: "pause", onclick: () => doit({ action: "pause" }) }),
+      mayAct() && { label: tr("傳訊息給他"), icon: "chat", onclick: () => { to = lead ? null : x.agent_id; if (solo()) toggleOpen(false); drawBar(); box?.area.focus(); } },
+      (mayAct() || edit) && x.state === "running" && { label: tr("停止這一回合"), icon: "stop", onclick: () => doit({ action: "stop" }) },
+      (mayAct() || edit) && (["paused", "blocked", "error"].includes(x.state) ? { label: tr("恢復工作"), icon: "play", onclick: () => doit({ action: "resume" }) } : { label: tr("暫停他"), note: tr("先不要派工作給他"), icon: "pause", onclick: () => doit({ action: "pause" }) }),
       edit && null,
-      edit && !["demo", "custom"].includes(x.provider) && { label: "模型與思考強度", note: "只影響這個任務", icon: "gear", onclick: () => pickModel(btn, x) },
-      edit && { label: "分配額度", icon: "gauge", onclick: allocate },
-      boss() && !lead && { label: "改由他當 leader", icon: "crown", onclick: async () => {
-        if (await confirmBox("改由 " + x.name + " 當 leader？", "還沒驗收的任務會一起交給他。新的 leader 看不到前任的對話，建議接著用一兩句話說明目前的狀況。", "換 leader")) act(null, () => patch({ leader_id: x.agent_id }), "leader 換成 " + x.name);
+      edit && !["demo", "custom"].includes(x.provider) && { label: tr("模型與思考強度"), note: tr("只影響這個任務"), icon: "gear", onclick: () => pickModel(btn, x) },
+      edit && { label: tr("分配額度"), icon: "gauge", onclick: allocate },
+      boss() && !lead && { label: tr("改由他當 leader"), icon: "crown", onclick: async () => {
+        if (await confirmBox(tr("改由 {0} 當 leader？", x.name), tr("還沒驗收的任務會一起交給他。新的 leader 看不到前任的對話，建議接著用一兩句話說明目前的狀況。"), tr("換 leader"))) act(null, () => patch({ leader_id: x.agent_id }), tr("leader 換成 {0}", x.name));
       } },
-      edit && x.provider !== "custom" && { label: "壓縮對話…", icon: "pack", disabled: !x.compacts || !x.ctx || x.state === "running", onclick: () => compact(x),
-        note: S.stale ? "重新啟動 AgentHub 後就能用" : !x.compacts ? "這家還不支援，請用「開始新的對話」" : !x.ctx ? "還沒有對話內容" : x.state === "running" ? "等這一回合做完" : "整理成摘要再繼續（" + longness(x) + "）" },
-      edit && { label: "開始新的對話", note: "清掉他的記憶，適合換一件不相關的事", icon: "refresh", onclick: () => renew(x) },
+      edit && x.provider !== "custom" && { label: tr("壓縮對話…"), icon: "pack", disabled: !x.compacts || !x.ctx || x.state === "running", onclick: () => compact(x),
+        note: S.stale ? tr("重新啟動 AgentHub 後就能用") : !x.compacts ? tr("這家還不支援，請用「開始新的對話」") : !x.ctx ? tr("還沒有對話內容") : x.state === "running" ? tr("等這一回合做完") : tr("整理成摘要再繼續（{0}）", longness(x)) },
+      edit && { label: tr("開始新的對話"), note: tr("清掉他的記憶，適合換一件不相關的事"), icon: "refresh", onclick: () => renew(x) },
     ].filter((y) => y !== false));
   }
 
   function addMembers() {
     const rest = active().filter((a) => !d.members.some((x) => x.agent_id === a.id));
-    if (!rest.length) return confirmBox("沒有其他 agent 了", "到「我的 agent」頁新增" + (shared() ? "，或請組員提供他們的 agent" : "") + "，就能加進這個任務。", S.me.host ? "前往我的 agent" : "知道了").then((ok) => ok && S.me.host && go("#/team"));
+    if (!rest.length) return confirmBox(tr("沒有其他 agent 了"), tr("到「我的 agent」頁新增{0}，就能加進這個任務。", (shared() ? tr("，或請組員提供他們的 agent") : "")), S.me.host ? tr("前往我的 agent") : tr("知道了")).then((ok) => ok && S.me.host && go("#/team"));
     const on = new Set();
-    dialog("加入 agent", (close) => h("form", { onsubmit: async (e) => { e.preventDefault(); if (!on.size) return close(); if (await act(e.submitter, () => patch({ add_members: [...on] }), "已加入")) close(); } },
-      h("div", { class: "stack tight" }, rest.map((a) => h("label", { class: "row" }, h("input", { type: "checkbox", onchange: (e) => (e.target.checked ? on.add(a.id) : on.delete(a.id)) }), avatar(a, "s"), a.name, h("small", {}, (shared() ? ownerName(a.owner) + "的 " : "") + (providerOf(a.provider)?.label || "") + "・" + modelName(modelsOf(a), a.model))))),
-      !d.mission.team && rest.some((a) => a.owner) && h("p", { class: "note" }, icon("info"), "加入組員的 agent 之後，團隊裡的每個人都看得到這個任務。"),
-      h("footer", {}, button("取消", () => close()), h("button", { class: "btn primary" }, "加入"))), { class: "small" });
+    dialog(tr("加入 agent"), (close) => h("form", { onsubmit: async (e) => { e.preventDefault(); if (!on.size) return close(); if (await act(e.submitter, () => patch({ add_members: [...on] }), tr("已加入"))) close(); } },
+      h("div", { class: "stack tight" }, rest.map((a) => h("label", { class: "row" }, h("input", { type: "checkbox", onchange: (e) => (e.target.checked ? on.add(a.id) : on.delete(a.id)) }), avatar(a, "s"), a.name, h("small", {}, (shared() ? tr("{0}的 ", ownerName(a.owner)) : "") + (providerOf(a.provider)?.label || "") + "・" + modelName(modelsOf(a), a.model))))),
+      !d.mission.team && rest.some((a) => a.owner) && h("p", { class: "note" }, icon("info"), tr("加入組員的 agent 之後，團隊裡的每個人都看得到這個任務。")),
+      h("footer", {}, button(tr("取消"), () => close()), h("button", { class: "btn primary" }, tr("新增")))), { class: "small" });
   }
 
   function tasksPanel(open) {
-    if (!d.tasks.length) return empty("還沒有分工", "leader 指派工作後會列在這裡。");
+    if (!d.tasks.length) return empty(tr("還沒有分工"), tr("leader 指派工作後會列在這裡。"));
     const rank = { blocked: 0, doing: 1, review: 2, todo: 3, done: 4, cancelled: 5 };
-    return [h("div", { class: "p-note" }, h("small", {}, "leader 分派出去的工作"), help(["leader 把工作拆開分給隊友，每一項會列在這裡，按一下看細節。", "「待驗收」是隊友已經做完，等 leader 檢查；「卡住」是需要別人幫忙才能繼續。"], "分工")), ...[...d.tasks].sort((a, b) => rank[a.status] - rank[b.status] || a.num - b.num).map((t) => {
+    return [h("div", { class: "p-note" }, h("small", {}, tr("leader 分派出去的工作")), help([tr("leader 把工作拆開分給隊友，每一項會列在這裡，按一下看細節。"), tr("「待驗收」是隊友已經做完，等 leader 檢查；「卡住」是需要別人幫忙才能繼續。")], tr("分工"))), ...[...d.tasks].sort((a, b) => rank[a.status] - rank[b.status] || a.num - b.num).map((t) => {
       const [label, cls] = TASK[t.status], who = mem(t.assignee), due = Math.abs(t.due || 0);
       const got = d.files.filter((f) => f.sender === t.assignee && f.ts >= t.created);
       return h("details", { class: "task", open: open.has("t" + t.id), data: { id: "t" + t.id } }, h("summary", {}, h("span", { class: "t" }, h("span", { class: "muted num" }, "#" + t.num), t.title),
         h("span", { class: "i" }, h("span", { class: "tag " + cls }, label), h("span", { class: "row", style: { gap: "5px" } }, avatar(who, "s"), who.name), h("span", {}, ago(t.updated)),
-          due && !["done", "cancelled"].includes(t.status) ? h("span", { class: due < Date.now() / 1000 ? "status bad" : "" }, (due < Date.now() / 1000 ? "已超過期限 " : "期限 ") + when(due)) : null)),
-      h("div", { class: "d stack tight" }, t.note && h("div", { class: "note" }, icon("info"), h("span", {}, t.note)), markdown(t.detail), got.length ? h("small", {}, "交付過的檔案：" + [...new Set(got.map((f) => f.name))].join("、")) : null));
+          due && !["done", "cancelled"].includes(t.status) ? h("span", { class: due < Date.now() / 1000 ? "status bad" : "" }, (due < Date.now() / 1000 ? tr("已超過期限 ") : tr("期限 ")) + when(due)) : null)),
+      h("div", { class: "d stack tight" }, t.note && h("div", { class: "note" }, icon("info"), h("span", {}, t.note)), markdown(t.detail), got.length ? h("small", {}, tr("交付過的檔案：{0}", [...new Set(got.map((f) => f.name))].join(tr("、")))) : null));
     })];
   }
 

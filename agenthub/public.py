@@ -12,10 +12,11 @@ import threading
 from . import link
 from .paths import WINDOWS
 from .usage_file import tailscale, tailscale_exe
+from .i18n import later, tr
 
 RETRY = 45
 PORTS = (443, 8443, 10000)      # Funnel 只開放這三個
-NEED = "這台電腦要先裝好並登入 Tailscale（免費，只有開團隊的人要裝）。"
+NEED = later("這台電腦要先裝好並登入 Tailscale（免費，只有開團隊的人要裝）。")
 
 
 class Public:
@@ -49,7 +50,7 @@ class Public:
                     self._open(me, job)
                     break
                 except (OSError, ValueError, subprocess.TimeoutExpired) as e:
-                    self._put(job, "error", error=str(e) if type(e) is ValueError else "Tailscale 沒有回應，請確認它開著。")
+                    self._put(job, "error", error=str(e) if type(e) is ValueError else tr("Tailscale 沒有回應，請確認它開著。"))
                 wake.wait(RETRY)            # 開機時 Tailscale 可能比較晚好，或使用者正在安裝：過一會兒自己再試
         for _ in range(40):                 # 第一次要申請憑證，先連一次，組員就不用等
             if job != self.at or self.ready:
@@ -104,7 +105,7 @@ class Public:
             if mine:                        # 剛開好就被關掉
                 self._off(port)
             return
-        raise ValueError("Tailscale 沒有開成功" + ("：" + said[-1][:200] if said else "。"))
+        raise ValueError(tr("Tailscale 沒有開成功") + (tr("：") + said[-1][:200] if said else tr("。")))
 
     @staticmethod
     def _off(port):
@@ -135,7 +136,7 @@ class Public:
         d = json.loads(tailscale("status", "--json").stdout.decode("utf-8") or "{}")
         name = ((d.get("Self") or {}).get("DNSName") or "").rstrip(".").lower()
         if d.get("BackendState") != "Running" or not re.fullmatch(r"[a-z0-9.-]+", name):
-            raise ValueError("Tailscale 還沒有連線，請先打開它並登入。")
+            raise ValueError(tr("Tailscale 還沒有連線，請先打開它並登入。"))
         return name
 
     @staticmethod
@@ -159,4 +160,4 @@ class Public:
         for p in PORTS:
             if p not in used:
                 return p
-        raise ValueError("Tailscale 能公開的三個連接埠（443、8443、10000）都被你的其他服務用掉了。")
+        raise ValueError(tr("Tailscale 能公開的三個連接埠（443、8443、10000）都被你的其他服務用掉了。"))

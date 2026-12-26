@@ -1,3 +1,4 @@
+import { LANG, tr } from "./i18n.js";
 // 共用元件：建立元素、圖示、格式化、對話框、選單、Markdown。所有文字都用 textContent，不碰 innerHTML。
 
 export function h(tag, props, ...kids) {
@@ -48,7 +49,7 @@ const PATHS = {
   stop: "M6 6h8v8H6z", folder: "M3 5.5h5l1.5 2H17v8H3z", file: "M5.5 3h6L15 6.5V17H5.5zM11 3v4h4",
   clip: "M14.5 9.5 9.6 14.4a3 3 0 0 1-4.3-4.3l5.8-5.7a2 2 0 0 1 2.9 2.8l-5.6 5.6a1 1 0 0 1-1.5-1.4l4.7-4.7",
   check: "M4.5 10.5 8.5 14.5 15.5 6", alert: "M10 3.5 17.5 16h-15zM10 8.5v3.5M10 14v.2", x: "M5 5l10 10M15 5 5 15",
-  down: "M5.5 8 10 12.5 14.5 8", right: "M8 5.5 12.5 10 8 14.5", left: "M12 5.5 7.5 10 12 14.5",
+  putin: "M14 14 6.5 6.5M6.5 12.5v-6h6", down: "M5.5 8 10 12.5 14.5 8", right: "M8 5.5 12.5 10 8 14.5", left: "M12 5.5 7.5 10 12 14.5",
   dots: "M4.6 10a.7.7 0 1 0 1.4 0 .7.7 0 1 0-1.4 0M9.3 10a.7.7 0 1 0 1.4 0 .7.7 0 1 0-1.4 0M14 10a.7.7 0 1 0 1.4 0 .7.7 0 1 0-1.4 0", gauge: "M3.5 14a7 7 0 1 1 13 0M10 13l3-4.5",
   team: "M7.5 9.5a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2zM2.5 16c.3-3 2.2-4.3 5-4.3s4.7 1.3 5 4.3M13 9.3a2.2 2.2 0 1 0-.6-4.3M14.7 11.9c1.7.4 2.6 1.7 2.8 4.1",
   gear: "M4 6.5h7M15 6.5h1M4 13.5h1M9 13.5h7M13 8.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM7 15.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
@@ -78,14 +79,14 @@ async function call(to, method, body) {
   let r;
   try {
     r = await fetch(to, {
-      method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined,
+      method, headers: { "X-Lang": LANG, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new Error(method === "GET" ? "現在連不上，請稍後再試一次。" : "現在連不上，剛才的動作沒有完成。連上後請再按一次。");
+    throw new Error(method === "GET" ? tr("現在連不上，請稍後再試一次。") : tr("現在連不上，剛才的動作沒有完成。連上後請再按一次。"));
   }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
-    const e = new Error(d.error || "發生錯誤（" + r.status + "）");
+    const e = new Error(d.error || tr("發生錯誤（{0}）", r.status));
     e.status = r.status;
     throw e;
   }
@@ -108,9 +109,9 @@ export async function act(btn, fn, done) {
 }
 
 export async function upload(file, name) {
-  const r = await fetch(url("upload?name=") + encodeURIComponent(name || file.name), { method: "PUT", body: file });
+  const r = await fetch(url("upload?name=") + encodeURIComponent(name || file.name), { method: "PUT", body: file, headers: { "X-Lang": LANG } });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error || "上傳失敗");
+  if (!r.ok) throw new Error(d.error || tr("上傳失敗"));
   return d;
 }
 
@@ -138,36 +139,37 @@ export function clock(ts) {
 export function day(ts) {
   const d = new Date(ts * 1000), t = new Date();
   const diff = Math.round((new Date(t.getFullYear(), t.getMonth(), t.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5);
-  if (diff === 0) return "今天";
-  if (diff === 1) return "昨天";
-  return (d.getFullYear() !== t.getFullYear() ? d.getFullYear() + " 年 " : "") + (d.getMonth() + 1) + " 月 " + d.getDate() + " 日";
+  if (diff === 0) return tr("今天");
+  if (diff === 1) return tr("昨天");
+  if (!LANG.startsWith("zh")) return d.toLocaleDateString(LANG, { month: "short", day: "numeric", year: d.getFullYear() !== t.getFullYear() ? "numeric" : undefined });
+  return tr("{0} 月 {1} 日", (d.getFullYear() !== t.getFullYear() ? tr("{0} 年 ", d.getFullYear()) : "") + (d.getMonth() + 1), d.getDate());
 }
-export const when = (ts) => (ts ? (day(ts) === "今天" ? "" : day(ts) + " ") + clock(ts) : "—");
+export const when = (ts) => (ts ? (day(ts) === tr("今天") ? "" : day(ts) + " ") + clock(ts) : "—");
 export function ago(ts) {
   if (!ts) return "—";
   const n = Date.now() / 1000 - ts;
-  if (n < 60) return "剛剛";
-  if (n < 3600) return Math.floor(n / 60) + " 分鐘前";
-  if (n < 86400) return Math.floor(n / 3600) + " 小時前";
+  if (n < 60) return tr("剛剛");
+  if (n < 3600) return tr("{0} 分鐘前", Math.floor(n / 60));
+  if (n < 86400) return tr("{0} 小時前", Math.floor(n / 3600));
   return day(ts);
 }
 export function until(ts) {
   const n = ts - Date.now() / 1000;
-  if (n <= 0) return "已重置";
-  if (n < 3600) return Math.ceil(n / 60) + " 分鐘後重置";
-  if (n < 86400) return Math.floor(n / 3600) + " 小時 " + Math.floor(n % 3600 / 60) + " 分後重置";
-  return Math.floor(n / 86400) + " 天 " + Math.floor(n % 86400 / 3600) + " 小時後重置";
+  if (n <= 0) return tr("已重置");
+  if (n < 3600) return tr("{0} 分鐘後重置", Math.ceil(n / 60));
+  if (n < 86400) return tr("{0} 小時 {1} 分後重置", Math.floor(n / 3600), Math.floor(n % 3600 / 60));
+  return tr("{0} 天 {1} 小時後重置", Math.floor(n / 86400), Math.floor(n % 86400 / 3600));
 }
 export function dur(sec) {
   sec = Math.max(0, Math.round(sec));
-  if (sec < 60) return sec + " 秒";
-  if (sec < 3600) return Math.floor(sec / 60) + " 分 " + sec % 60 + " 秒";
-  return Math.floor(sec / 3600) + " 小時 " + Math.floor(sec % 3600 / 60) + " 分";
+  if (sec < 60) return tr("{0} 秒", sec);
+  if (sec < 3600) return tr("{0} 分 {1} 秒", Math.floor(sec / 60), sec % 60);
+  return tr("{0} 小時 {1} 分", Math.floor(sec / 3600), Math.floor(sec % 3600 / 60));
 }
-export const EFFORTS = { low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高", minimal: "最低", none: "關閉", ultra: "極高" };
+export const EFFORTS = { low: tr("低"), medium: tr("中"), high: tr("高"), xhigh: tr("很高"), max: tr("最高"), minimal: tr("最低"), none: tr("關閉"), ultra: tr("極高") };
 /** 模型的顯示名稱；不認得就用原本的代號。 */
-export const modelName = (p, id) => p?.models?.find((m) => m.id === id)?.name || id || "預設模型";
-export const effortName = (e) => (e ? EFFORTS[e] || e : "預設");
+export const modelName = (p, id) => p?.models?.find((m) => m.id === id)?.name || id || tr("預設模型");
+export const effortName = (e) => (e ? EFFORTS[e] || e : tr("預設"));
 
 // ---- 小元件 ----
 export function avatar(a, size) {
@@ -189,7 +191,7 @@ export const color = (i) => (i === null || i === undefined ? "var(--muted)" : "v
 export function toast(text, kind = "") {
   const box = document.getElementById("toasts");
   const el = h("div", { class: "toast " + kind }, icon(kind === "bad" ? "alert" : "check"), h("span", {}, text),
-    h("button", { class: "bare", "aria-label": "關閉通知", onclick: () => el.remove() }, icon("x", 14)));
+    h("button", { class: "bare", "aria-label": tr("關閉通知"), onclick: () => el.remove() }, icon("x", 14)));
   // 開著對話框時，通知要放進最上層才看得到
   (document.querySelector("dialog[open]:last-of-type") || box).append(el);
   setTimeout(() => el.remove(), kind === "bad" ? 9000 : 3500);
@@ -207,7 +209,7 @@ export function dialog(title, content, opt = {}) {
     const back = document.activeElement;
     const close = (v) => { value = v; el.close(); };
     const el = h("dialog", { class: opt.class || "", "aria-label": title },
-      h("header", {}, h("h2", {}, title), h("button", { type: "button", class: "bare", "aria-label": "關閉", onclick: () => close() }, icon("x"))));
+      h("header", {}, h("h2", {}, title), h("button", { type: "button", class: "bare", "aria-label": tr("關閉"), onclick: () => close() }, icon("x"))));
     add(el, content(close, el));
     el.addEventListener("close", () => { el.remove(); back?.focus?.(); resolve(value); });
     let downOutside = false;       // 在框內按下、拖到框外放開（例如選取文字）不算點外面
@@ -222,7 +224,7 @@ export function dialog(title, content, opt = {}) {
 export function confirmBox(title, text, ok, opt = {}) {
   return dialog(title, (close) => [
     h("p", { class: "lead" }, text),
-    h("footer", {}, button("取消", () => close(false)),
+    h("footer", {}, button(tr("取消"), () => close(false)),
       h("button", { type: "button", autofocus: true, class: "btn " + (opt.danger ? "danger" : "primary"), onclick: () => close(true) }, ok)),
   ], { class: "small" }).then(Boolean);
 }
@@ -289,7 +291,7 @@ export const closeMenus = () => closePop?.();
 /** 名詞旁邊的小「?」。滑過、用鍵盤移到或點一下就顯示說明；點過會留著，按 Esc 或點別的地方才關，所以觸控螢幕也能用。 */
 let tip = null;
 export function help(text, about = "") {
-  const btn = h("button", { type: "button", class: "help", "aria-label": (about ? about + "的" : "") + "說明", "aria-expanded": "false",
+  const btn = h("button", { type: "button", class: "help", "aria-label": tr("{0}說明", (about ? tr("{0}的", about) : "")), "aria-expanded": "false",
     onpointerenter: (e) => { if (e.pointerType === "mouse" && !tip?.kept) tipOn(btn, text, false); },
     onfocus: () => { if (btn.matches(":focus-visible") && tip?.btn !== btn) tipOn(btn, text, false); },
     onblur: () => { if (tip?.btn === btn) tipOff(); },
@@ -351,7 +353,7 @@ export function meter(ratio, opt = {}) {
   const pct = Math.max(0, Math.min(100, ratio * 100));
   const level = ratio >= 1 ? "full" : ratio >= (opt.warn || 0.8) ? "warn" : "";
   return h("div", { class: "meter " + level, role: "meter", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(pct),
-    "aria-label": opt.label || "已使用" }, h("i", { style: { width: pct + "%", background: level ? null : opt.color } }));
+    "aria-label": opt.label || tr("已使用") }, h("i", { style: { width: pct + "%", background: level ? null : opt.color } }));
 }
 
 /** 模型＋思考強度選擇器。models 為空或選「自行輸入」時改成文字框。 */
@@ -368,22 +370,22 @@ export function modelPicker(provider, model, effort, onchange, opt = {}) {
     const freeText = typing || !list.length || list.length > 40;
     const dl = "dl" + Math.random().toString(36).slice(2, 8);
     fill(el,
-      field("模型", freeText
-        ? h("span", { class: "wide" }, h("input", { value: st.model, list: dl, placeholder: opt.inherit || "模型名稱", autocomplete: "off", spellcheck: "false",
+      field(tr("模型"), freeText
+        ? h("span", { class: "wide" }, h("input", { value: st.model, list: dl, placeholder: opt.inherit || tr("模型名稱"), autocomplete: "off", spellcheck: "false",
           oninput: (e) => { st.model = e.target.value.trim(); emit(); } }), h("datalist", { id: dl }, list.map((m) => h("option", { value: m.id }))))
-        : select([opt.inherit && { value: "", label: opt.inherit }, !opt.inherit && !st.model && { value: "", label: "請選擇…" },
+        : select([opt.inherit && { value: "", label: opt.inherit }, !opt.inherit && !st.model && { value: "", label: tr("請選擇…") },
           st.model && !known && { value: st.model, label: st.model },
-          ...list.map((m) => ({ value: m.id, label: m.name + (m.note ? "（" + m.note + "）" : "") })), { value: "\0", label: "自行輸入…" }].filter(Boolean),
+          ...list.map((m) => ({ value: m.id, label: m.name + (m.note ? tr("（{0}）", m.note) : "") })), { value: "\0", label: tr("自行輸入…") }].filter(Boolean),
         st.model, (v) => { if (v === "\0") typing = true; else st.model = v; emit(); draw(); if (typing) el.querySelector("input")?.focus(); })),
-      efforts.length ? field("思考強度", select([{ value: "", label: opt.inherit ? "不變" : "預設" }, ...efforts.map((e) => ({ value: e, label: effortName(e) }))],
-        st.effort, (v) => { st.effort = v; emit(); }), null, "回答前先想多久。越高通常越仔細，也越慢、越花額度。一般工作用「預設」就好。") : null);
+      efforts.length ? field(tr("思考強度"), select([{ value: "", label: opt.inherit ? tr("不變") : tr("預設") }, ...efforts.map((e) => ({ value: e, label: effortName(e) }))],
+        st.effort, (v) => { st.effort = v; emit(); }), null, tr("回答前先想多久。越高通常越仔細，也越慢、越花額度。一般工作用「預設」就好。")) : null);
   };
   draw();
   return el;
 }
 
 /** 金額輸入：空白＝不限。 */
-export function moneyInput(value, onchange, placeholder = "不限") {
+export function moneyInput(value, onchange, placeholder = tr("不限")) {
   return h("span", { class: "money" }, h("span", { "aria-hidden": "true" }, "$"),
     h("input", { type: "number", min: 0, step: "any", inputmode: "decimal", value: value ?? "", placeholder,
       onchange: (e) => onchange?.(e.target.value === "" ? null : Number(e.target.value)) }));
@@ -398,31 +400,31 @@ export async function copyText(text) {
     const t = h("textarea", { value: text });
     document.body.append(t); t.select(); document.execCommand("copy"); t.remove();
   }
-  toast("已複製");
+  toast(tr("已複製"));
 }
 
 export function command(text) {
-  return h("div", { class: "cmd" }, h("code", {}, text), h("button", { type: "button", class: "bare", "aria-label": "複製指令", title: "複製", onclick: () => copyText(text) }, icon("copy", 16)));
+  return h("div", { class: "cmd" }, h("code", {}, text), h("button", { type: "button", class: "bare", "aria-label": tr("複製指令"), title: tr("複製"), onclick: () => copyText(text) }, icon("copy", 16)));
 }
 
 /** 資料夾選擇器，回傳路徑或 undefined。 */
 export function pickFolder(start) {
-  return dialog("選擇資料夾", (close) => {
+  return dialog(tr("選擇資料夾"), (close) => {
     let cur = "";
-    const list = h("div", { class: "dirs" }), path = h("input", { "aria-label": "路徑", spellcheck: "false", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); go(path.value); } } });
+    const list = h("div", { class: "dirs" }), path = h("input", { "aria-label": tr("路徑"), spellcheck: "false", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); go(path.value); } } });
     const go = async (p) => {
       try {
         const d = await api("GET", "browse?path=" + encodeURIComponent(p || ""));
         cur = d.path; path.value = d.path;
-        fill(list, d.parent && h("button", { type: "button", onclick: () => go(d.parent) }, icon("left"), "上一層"),
+        fill(list, d.parent && h("button", { type: "button", onclick: () => go(d.parent) }, icon("left"), tr("上一層")),
           !d.parent && d.roots.length > 1 && d.roots.map((r) => h("button", { type: "button", onclick: () => go(r) }, icon("folder"), r)),
           d.dirs.map((n) => h("button", { type: "button", onclick: () => go(d.path.replace(/[\\/]$/, "") + (d.path.includes("\\") ? "\\" : "/") + n) }, icon("folder"), n)),
-          !d.dirs.length && h("p", { class: "muted" }, "裡面沒有其他資料夾"));
+          !d.dirs.length && h("p", { class: "muted" }, tr("裡面沒有其他資料夾")));
       } catch (e) { toast(e.message, "bad"); }
     };
     go(start || "");
-    return [h("div", { class: "row" }, path, button("前往", () => go(path.value))), list,
-      h("footer", {}, button("取消", () => close()), button("使用這個資料夾", () => close(cur), { class: "primary" }))];
+    return [h("div", { class: "row" }, path, button(tr("前往"), () => go(path.value))), list,
+      h("footer", {}, button(tr("取消"), () => close()), button(tr("使用這個資料夾"), () => close(cur), { class: "primary" }))];
   });
 }
 
@@ -481,7 +483,7 @@ export function markdown(text) {
       for (i++; i < lines.length && !lines[i].trim().startsWith(m[1]); i++) buf.push(lines[i]);
       i++;
       const code = buf.join("\n");
-      root.append(h("div", { class: "codeblock" }, h("button", { type: "button", class: "bare", "aria-label": "複製程式碼", title: "複製", onclick: () => copyText(code) }, icon("copy", 15)),
+      root.append(h("div", { class: "codeblock" }, h("button", { type: "button", class: "bare", "aria-label": tr("複製程式碼"), title: tr("複製"), onclick: () => copyText(code) }, icon("copy", 15)),
         h("pre", { tabindex: 0 }, h("code", {}, highlight(code, m[2])))));
     } else if ((m = l.match(/^(#{1,6})\s+(.*?)\s*#*$/))) {
       root.append(h("h" + Math.min(6, m[1].length + 2), {}, inline(m[2]))); i++;
@@ -534,10 +536,10 @@ export function modelPop(anchor, provider, cur, onchange, opt = {}) {
     const set = (v) => { Object.assign(st, v); draw(); onchange({ ...st }); replace(); };
     const shown = list.length > 40 ? list.slice(0, 40) : list, top = box.querySelector(".models")?.scrollTop || 0;
     refill(box, opt.title && h("h3", {}, opt.title),
-      h("div", { class: "models", role: "radiogroup", "aria-label": "模型" }, opt.inherit && row({ id: "", name: opt.inherit }), st.model && !known && row({ id: st.model, name: st.model }), shown.map(row)),
+      h("div", { class: "models", role: "radiogroup", "aria-label": tr("模型") }, opt.inherit && row({ id: "", name: opt.inherit }), st.model && !known && row({ id: st.model, name: st.model }), shown.map(row)),
       (list.length > 40 || !list.length || opt.free) && h("form", { class: "row", onsubmit: (e) => { e.preventDefault(); const v = e.target.elements[0].value.trim(); if (v) set({ model: v, effort: "" }); } },
-        h("input", { placeholder: "其他模型名稱", "aria-label": "其他模型名稱", spellcheck: "false", autocomplete: "off", list: "allmodels" }), h("datalist", { id: "allmodels" }, list.map((m) => h("option", { value: m.id }))), h("button", { class: "btn tiny" }, "使用")),
-      efforts.length ? h("div", { class: "effort" }, h("span", {}, "思考強度"), h("div", { class: "chips" }, ["", ...efforts].map((e) => h("button", { type: "button", "aria-pressed": String(st.effort === e), onclick: () => set({ effort: e }) }, effortName(e))))) : null,
+        h("input", { placeholder: tr("其他模型名稱"), "aria-label": tr("其他模型名稱"), spellcheck: "false", autocomplete: "off", list: "allmodels" }), h("datalist", { id: "allmodels" }, list.map((m) => h("option", { value: m.id }))), h("button", { class: "btn tiny" }, tr("使用"))),
+      efforts.length ? h("div", { class: "effort" }, h("span", {}, tr("思考強度")), h("div", { class: "chips" }, ["", ...efforts].map((e) => h("button", { type: "button", "aria-pressed": String(st.effort === e), onclick: () => set({ effort: e }) }, effortName(e))))) : null,
       opt.note && h("small", {}, opt.note));
     if (box.querySelector(".models")) box.querySelector(".models").scrollTop = top;
     function row(m) {
@@ -546,5 +548,5 @@ export function modelPop(anchor, provider, cur, onchange, opt = {}) {
     }
   };
   draw();
-  return popover(anchor, box, { label: "模型與思考強度", up: true, right: opt.right });
+  return popover(anchor, box, { label: tr("模型與思考強度"), up: true, right: opt.right });
 }

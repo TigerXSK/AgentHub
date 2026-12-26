@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS people(
 CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY, person TEXT, created REAL);
 CREATE TABLE IF NOT EXISTS invites(
   id TEXT PRIMARY KEY, secret TEXT, created REAL, expires REAL, uses INTEGER, left INTEGER);
+CREATE TABLE IF NOT EXISTS texts(body TEXT PRIMARY KEY, lang TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS shared_turns(
   team TEXT, turn INTEGER, cwd TEXT, changed TEXT, ts REAL, PRIMARY KEY(team, turn));
 """

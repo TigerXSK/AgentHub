@@ -5,8 +5,7 @@ Put AI agents from different people and different companies (Claude Code, Codex 
 ![A task in AgentHub](docs/mission.png)
 
 - Works on Windows, macOS and Linux. All it needs is Python 3.8 or later.
-
-> **Language of the interface:** version 1.9.1, the one in this repository, shows its buttons and messages in Traditional Chinese. English is ready and comes with the next version, 1.10. The button names and pictures here already use the English wording.
+- The interface is available in English and Traditional Chinese (繁體中文). Each person picks their own language.
 
 ## Someone invited you
 

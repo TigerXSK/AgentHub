@@ -3,6 +3,7 @@
 安全設計：只綁 127.0.0.1；每個請求都要帶登入 cookie 或金鑰（共用主機上，同機的其他使用者也連得到
 127.0.0.1）；檢查 Host 與 Origin，擋下惡意網頁的跨站請求。
 """
+import gzip
 import hashlib
 import hmac
 import json
@@ -23,14 +24,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import REPO, __version__, autostart, link, mcp, pricing, usage_file
+from . import REPO, __version__, autostart, i18n, link, mcp, pricing, usage_file
 from .db import now
-from .files import FileError, is_secret, sha256
+from .files import FileError, is_secret, sha256, trouble
 from .hub import DEFAULT_RULES, DEFAULTS, HubError
 from .paths import WINDOWS, default_workspace, reveal, safe_filename
 from .people import Denied, Gone, NeedName
 from .teams import BROKEN
 from .usage import ssh_aliases
+from .i18n import local, tr
 
 log = logging.getLogger("agenthub")
 WEB = Path(__file__).parent / "web"
@@ -99,6 +101,14 @@ class App:
     def rules(self):
         return self.db.get_setting("rules") or DEFAULT_RULES
 
+    def speaks(self, code):
+        """主人的網頁正在用哪個語言。沒有特別選的話，背景工作和給 agent 的提示也跟著用。"""
+        code = i18n.match(code)
+        if code and not self.db.get_setting("lang") and code != self.db.get_setting("lang_seen"):
+            self.db.set_setting("lang_seen", code)
+            i18n.saved(self.db)
+            self.hub.name_demos()
+
     def bootstrap(self, q):
         pl = self.hub.people
         s = {k: self.hub.setting(k) for k in DEFAULTS}
@@ -155,16 +165,22 @@ class App:
             if k in DEFAULTS:
                 v = float(v)
                 if not 0 <= v <= 100000:
-                    raise HubError("數值超出範圍")
+                    raise HubError(tr("數值超出範圍"))
                 self.db.set_setting(k, int(v) if v == int(v) else v)
             elif k == "rules":
                 self.db.set_setting(k, str(v).strip())
+            elif k == "lang":
+                if v and v not in dict(i18n.languages()):
+                    raise HubError(tr("不認得的語言"))
+                self.db.set_setting(k, v or "")
+                i18n.saved(self.db)
+                self.hub.name_demos()
             elif k == "welcomed":
                 self.db.set_setting(k, bool(v))
             elif k == "workspace":
                 p = Path(str(v)).expanduser()
                 if not p.is_absolute():
-                    raise HubError("請填完整路徑")
+                    raise HubError(tr("請填完整路徑"))
                 p.mkdir(parents=True, exist_ok=True)
                 self.db.set_setting(k, str(p))
             elif k == "hosts":
@@ -174,7 +190,7 @@ class App:
                     py = str(h.get("python") or "python3").strip()
                     # 這兩個值會變成 ssh 的參數，不允許以 - 開頭或含特殊字元
                     if not re.fullmatch(r"[\w.@][\w.@-]*", alias) or not re.fullmatch(r"[\w./~][\w./~-]*", py):
-                        raise HubError("主機名稱或 Python 路徑含有不允許的字元")
+                        raise HubError(tr("主機名稱或 Python 路徑含有不允許的字元"))
                     same = [str(x)[:60] for x in h.get("same") or []][:50]      # 和這台共用同一份紀錄的電腦，只用來顯示
                     hosts.append({"alias": alias, "python": py, "same": same})
                 self.db.set_setting(k, hosts)
@@ -189,7 +205,7 @@ class App:
                 pricing.overrides.update({m: tuple(p) for m, p in clean.items()})
                 self.usage.reprice()
             else:
-                raise HubError("不認得的設定：%s" % k)
+                raise HubError(tr("不認得的設定：%s") % k)
         self.events.publish("settings")
         return {"ok": True}
 
@@ -217,7 +233,7 @@ class App:
         """資料夾選擇器：只列資料夾名稱。"""
         p = Path(q.get("path") or Path.home()).expanduser()
         if not p.is_dir():
-            raise HubError("找不到資料夾：%s" % p)
+            raise HubError(tr("找不到資料夾：%s") % p)
         p = p.resolve()
         dirs = []
         try:
@@ -228,7 +244,7 @@ class App:
                 except OSError:
                     continue
         except PermissionError:
-            raise HubError("沒有權限讀取這個資料夾")
+            raise HubError(tr("沒有權限讀取這個資料夾"))
         roots = [d + ":\\" for d in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if os.path.exists(d + ":\\")] if WINDOWS else ["/"]
         return {"path": str(p), "parent": str(p.parent) if p.parent != p else "", "dirs": sorted(dirs, key=str.lower),
                 "roots": roots, "home": str(Path.home())}
@@ -237,10 +253,10 @@ class App:
         out = []
         for u in items or []:
             if not re.fullmatch(r"[0-9a-f]{32}", str(u.get("id"))):
-                raise HubError("附件無效")
+                raise HubError(tr("附件無效"))
             p = self.uploads / u["id"]
             if not p.exists():
-                raise HubError("附件已失效，請重新加入")
+                raise HubError(tr("附件已失效，請重新加入"))
             out.append((p, safe_filename(u["name"])))
         return out
 
@@ -252,9 +268,9 @@ class App:
             return Path(m["project_dir"]).resolve()
         x = self.hub.member(mid, who or m["leader_id"])
         if not x:
-            raise HubError("找不到這個 agent")
+            raise HubError(tr("找不到這個 agent"))
         if x["owner"]:
-            raise HubError("這個資料夾在 %s 的電腦上" % self.hub.people.name(x["owner"]))
+            raise HubError(tr("這個資料夾在 %s 的電腦上") % self.hub.people.name(x["owner"]))
         return Path(x["dir"]).resolve()
 
     @staticmethod
@@ -269,7 +285,7 @@ class App:
         root = self.root(mid, q.get("who"))
         p, out, more = self.inside(root, q.get("path")), [], False
         if not p.is_dir():
-            raise HubError("找不到資料夾")
+            raise HubError(tr("找不到資料夾"))
         with os.scandir(p) as it:
             for e in it:
                 if e.name in (".git", "__pycache__", "node_modules", ".DS_Store") or is_secret(e.name):
@@ -384,13 +400,13 @@ class App:
             return {"ok": True}
         if key == ("POST", "approvals", 2):
             if not str(body.get("answer", "")).strip():
-                raise HubError("請選擇或輸入回答")
+                raise HubError(tr("請選擇或輸入回答"))
             h.decide(int(parts[1]), str(body["answer"]).strip(), str(body.get("comment") or ""))
             return {"ok": True}
         if key == ("GET", "turns", 2):
             t = self.db.one("SELECT * FROM turns WHERE id=?", int(parts[1]))
             if not t:
-                raise HubError("找不到這個回合")
+                raise HubError(tr("找不到這個回合"))
             return dict(t, activity=self.db.all("SELECT * FROM activity WHERE turn_id=? ORDER BY id LIMIT 1000", t["id"]))
         if key == ("POST", "agents", 1):
             if body.get("api_key"):
@@ -400,7 +416,7 @@ class App:
         if key == ("PATCH", "agents", 2):
             cur = h.agent(parts[1])
             if not cur:
-                raise HubError("找不到這個 agent")
+                raise HubError(tr("找不到這個 agent"))
             if body.get("api_key"):
                 h.set_secret(cur["provider"], str(body["api_key"]).strip())
                 h.detect(cur["provider"])
@@ -413,7 +429,7 @@ class App:
             return {"ok": True}
         if key == ("POST", "agents", 3) and sub == "test":
             if not h.agent(parts[1]):
-                raise HubError("找不到這個 agent")
+                raise HubError(tr("找不到這個 agent"))
             return h.test_agent(parts[1])
         if parts and parts[0] == "accounts":
             return self.account(method, parts[1:], body)
@@ -424,7 +440,7 @@ class App:
         if key == ("POST", "providers", 2) and parts[1] == "models":
             ad = h.adapters.get(body.get("provider"))
             if not ad:
-                raise HubError("不認得的供應商")
+                raise HubError(tr("不認得的供應商"))
             if body.get("api_key"):
                 h.set_secret(ad.id, str(body["api_key"]).strip())
             return ad.models(body.get("config") or {})
@@ -512,7 +528,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _json(self, obj, status=200, extra=()):
-        raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        raw = json.dumps(local(obj), ensure_ascii=False).encode("utf-8")
         self._head(status, "application/json; charset=utf-8", len(raw), [("Cache-Control", "no-store"), *extra])
         self.wfile.write(raw)
 
@@ -549,7 +565,7 @@ class Handler(BaseHTTPRequestHandler):
     def _body(self, most=MAX_JSON):
         n = int(self.headers.get("Content-Length") or 0)
         if n > most:
-            raise HubError("內容太大")
+            raise HubError(tr("內容太大"))
         self._unread = 0
         return json.loads(self._all(n).decode("utf-8")) if n > 0 else {}
 
@@ -557,7 +573,7 @@ class Handler(BaseHTTPRequestHandler):
         """讀完整的內容。對方送到一半斷線時不能當成空的處理，否則會把沒做完的事記成做完。"""
         raw = self.rfile.read(n)
         if len(raw) < n:
-            raise ConnectionResetError("內容沒有送完")
+            raise ConnectionResetError(tr("內容沒有送完"))
         return raw
 
     # ---- 進入點 ----
@@ -568,6 +584,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle(self):
         self._started, self._unread = False, max(0, int(self.headers.get("Content-Length") or 0))
+        i18n.use(self.headers.get("X-Lang"))          # 錯誤和說明用這個人的語言回答
         try:
             self._dispatch()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, ssl.SSLError):
@@ -575,24 +592,25 @@ class Handler(BaseHTTPRequestHandler):
         except (HubError, FileError) as e:
             self._error(400, str(e))
         except Gone:
-            self._error(410, "這一回合已經結束了")
+            self._error(410, tr("這一回合已經結束了"))
         except Denied as e:
             self._error(403, str(e))
         except LookupError:
-            self._error(404, "找不到")
+            self._error(404, tr("找不到"))
         except (ValueError, TypeError) as e:
-            self._error(400, "請求內容不正確：%s" % e)
+            self._error(400, tr("請求內容不正確：%s") % e)
         except RuntimeError as e:
             self._error(400, str(e))
-        except Exception:
+        except Exception as e:
+            why = isinstance(e, OSError) and trouble(e)
             log.error("%s %s\n%s", self.command, self.path, traceback.format_exc())
-            self._error(500, "內部錯誤，細節在記錄檔 agenthub.log")
+            self._error(400 if why else 500, why or tr("內部錯誤，細節在記錄檔 agenthub.log"))
 
     def _dispatch(self):
         u = urlsplit(self.path)
         path, q = unquote(u.path), {k: v[-1] for k, v in parse_qs(u.query).items()}
         if not self._host_ok():
-            return self._error(403, "拒絕來自其他網站的請求")
+            return self._error(403, tr("拒絕來自其他網站的請求"))
         if path == "/mcp":
             return self._mcp()
         if path == "/api/ping":
@@ -602,13 +620,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True}, extra=[("Set-Cookie", "%s=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"
                                                        % (self.app.cookie, self.app.key))])
             time.sleep(0.5)
-            return self._error(401, "登入連結不正確")
+            return self._error(401, tr("登入連結不正確"))
         team = re.fullmatch(r"/t/([0-9a-f]{12})(/.*)", path)       # 別人的團隊：同一套畫面，資料由那邊的指揮台提供
         if team and team.group(2) == "/":
             path = "/"
         elif team and team.group(2).startswith("/api/"):
             if not self._authed():
-                return self._error(401, "尚未登入")
+                return self._error(401, tr("尚未登入"))
             return self._relay(team.group(1), u.path[15:] + ("?" + u.query if u.query else ""))
         m = re.fullmatch(r"/preview/([\w-]{32})/(.*)", path)
         if m and self.command == "GET":
@@ -616,7 +634,7 @@ class Handler(BaseHTTPRequestHandler):
         if not path.startswith("/api/"):
             return self._static(path)
         if not self._authed():
-            return self._error(401, "尚未登入")
+            return self._error(401, tr("尚未登入"))
         m = re.fullmatch(r"/api/terminals/(\w+)/stream", path)
         if m and self.command == "GET":
             return self._terminal(self.app.hub.terminals.get(m.group(1)), int(q.get("from") or 0))
@@ -644,7 +662,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._turn_file(int(m.group(1)), q)
         body = self._body() if self.command in ("POST", "PATCH", "DELETE") else {}
         if not isinstance(body, dict):
-            raise ValueError("需要 JSON 物件")
+            raise ValueError(tr("需要 JSON 物件"))
+        self.app.speaks(self.headers.get("X-Lang"))
         self._json(self.app.route(self.command, path, q, body))
 
     def _relay(self, tid, path):
@@ -653,15 +672,15 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         upload = self.command == "PUT"
         if n > (500 * 1024 * 1024 if upload else MAX_JSON):
-            raise HubError("內容太大")
+            raise HubError(tr("內容太大"))
         self._unread = 0
         body = None if upload or not n else self._all(n)
         try:
             c = t.connect(timeout=90)
         except BROKEN:
-            return self._error(502, "連不到「%s」的團隊，正在重試。" % t.row["team"])
+            return self._error(502, tr("連不到「%s」的團隊，正在重試。") % t.row["team"])
         try:
-            head = {"Authorization": "Bearer " + t.row["token"], "Content-Type": "application/json"}
+            head = {"Authorization": "Bearer " + t.row["token"], "Content-Type": "application/json", "X-Lang": i18n.lang()}
             if upload:
                 head["Content-Length"] = str(n)
                 c.request("PUT", path, body=Limited(self.rfile, n), headers=head)
@@ -673,7 +692,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.app.hub.teams.allow_limit(tid, *m.groups())
             if r.status == 401:          # 是團隊不認得我，不是這裡沒登入；換個代碼，畫面才不會跳到登入頁
                 r.read()
-                return self._error(403, "你已經不在這個團隊裡了。")
+                return self._error(403, tr("你已經不在這個團隊裡了。"))
             size, keep = r.getheader("Content-Length"), ("Content-Disposition", "X-Truncated", "Cache-Control")
             extra = [(k, r.getheader(k)) for k in keep if r.getheader(k)]
             if size is None:
@@ -689,18 +708,32 @@ class Handler(BaseHTTPRequestHandler):
         except (link.LinkError, *BROKEN):
             self.close_connection = True
             if not getattr(self, "_started", False):
-                raise HubError("和「%s」的團隊連線中斷，請再試一次。" % t.row["team"])
+                raise HubError(tr("和「%s」的團隊連線中斷，請再試一次。") % t.row["team"])
         finally:
             c.close()
 
     def _static(self, path):
         name = {"/": "index.html"}.get(path, path.lstrip("/"))
-        if not re.fullmatch(r"[a-z]+\.(js|css|svg|html)", name) or not (WEB / name).is_file() or self.command != "GET":
+        words = re.fullmatch(r"lang/([A-Za-z-]+)\.json", name)
+        if self.command != "GET" or not (words and words.group(1) in dict(i18n.languages()) if words else re.fullmatch(r"[a-z0-9]+\.(js|css|svg|html)", name) and (WEB / name).is_file()):
             raise LookupError
-        raw = (WEB / name).read_bytes()
-        ctype = {"js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "html": "text/html"}[name.rsplit(".", 1)[1]]
-        self._head(200, ctype + "; charset=utf-8", len(raw), [("Cache-Control", "no-cache")])
+        raw = json.dumps(i18n.table(words.group(1)), ensure_ascii=False).encode("utf-8") if words else (WEB / name).read_bytes()
+        if name == "index.html":            # 語言要在畫面出現之前就決定好
+            raw = raw.replace(b"<html", ("<html data-lang=\"%s\" data-langs='%s'" % (self._language(), json.dumps(i18n.languages(), ensure_ascii=False).replace("'", "&#39;"))).encode("utf-8"), 1)
+        ctype = {"js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "html": "text/html", "json": "application/json"}[name.rsplit(".", 1)[1]]
+        tag = '"%s"' % hashlib.sha256(raw).hexdigest()[:20]
+        if self.headers.get("If-None-Match") == tag:        # 沒有變就不用再傳一次，用手機或從遠端開比較快
+            return self._head(304, ctype, None, [("ETag", tag), ("Cache-Control", "no-cache")])
+        extra = [("ETag", tag), ("Cache-Control", "no-cache"), ("Vary", "Accept-Encoding")]
+        if "gzip" in self.headers.get("Accept-Encoding", ""):
+            raw = gzip.compress(raw, 5, mtime=0)
+            extra.append(("Content-Encoding", "gzip"))
+        self._head(200, ctype + "; charset=utf-8", len(raw), extra)
         self.wfile.write(raw)
+
+    def _language(self):
+        """主人在設定頁選的語言；空字串是跟著瀏覽器。"""
+        return self.app.db.get_setting("lang") or ""
 
     def _events(self, allow=None):
         self.close_connection = True
@@ -761,7 +794,7 @@ class Handler(BaseHTTPRequestHandler):
         """把請求內容存成一個暫存檔，回傳 (代號, 大小)。"""
         n = int(self.headers.get("Content-Length") or 0)
         if not 0 <= n <= 500 * 1024 * 1024:
-            raise HubError("檔案超過 500 MB")
+            raise HubError(tr("檔案超過 500 MB"))
         self._unread = 0
         uid = secrets.token_hex(16)
         dest = self.app.uploads / uid
@@ -775,7 +808,7 @@ class Handler(BaseHTTPRequestHandler):
                 left -= len(chunk)
         if left:
             dest.unlink()
-            raise HubError("上傳中斷")
+            raise HubError(tr("上傳中斷"))
         return uid, n
 
     def _turn_file(self, tid, q):
@@ -789,9 +822,9 @@ class Handler(BaseHTTPRequestHandler):
         root = m["project_dir"] or self.app.hub.member(t["mission_id"], t["agent_id"])["dir"]
         return self._file(os.path.join(root, rel), os.path.basename(rel), q)
 
-    def _file(self, path, name, q, extra=()):
+    def _file(self, path, name, q, extra=(), at=0):
         if not os.path.isfile(path):
-            raise HubError("檔案已經不在了")
+            raise HubError(tr("檔案已經不在了"))
         ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
         size = os.path.getsize(path)
         if q.get("preview"):
@@ -801,25 +834,26 @@ class Handler(BaseHTTPRequestHandler):
                 with open(path, "rb") as f:
                     raw = f.read(200_000)
                 if b"\0" in raw:
-                    raise HubError("這不是文字檔，請下載後開啟")
+                    raise HubError(tr("這不是文字檔，請下載後開啟"))
                 self._head(200, "text/plain; charset=utf-8", len(raw), [("X-Truncated", str(int(size > 200_000)))])
                 self.wfile.write(raw)
                 return
         else:
-            self._head(200, "application/octet-stream", size,
+            self._head(200, "application/octet-stream", size - at,
                        [("Content-Disposition", "attachment; filename*=UTF-8''" + quote(name)), *extra])
         with open(path, "rb") as f:
+            f.seek(at)
             shutil.copyfileobj(f, self.wfile)
 
     def _mcp(self):
         ctx = self.app.hub.tokens.get(self._bearer())
         if ctx is None:
-            return self._error(401, "無效的工作憑證")
+            return self._error(401, tr("無效的工作憑證"))
         if self.command != "POST":
-            return self._error(405, "只支援 POST")
+            return self._error(405, tr("只支援 POST"))
         n = int(self.headers.get("Content-Length") or 0)
         if n > 32 * 1024 * 1024:
-            return self._error(413, "內容太大")
+            return self._error(413, tr("內容太大"))
         req = json.loads(self._all(n).decode("utf-8"))
         out = [r for r in (mcp.handle(self.app.hub, ctx, x) for x in (req if isinstance(req, list) else [req])) if r]
         if not out:
@@ -844,6 +878,9 @@ class GuestHandler(Handler):
     """給組員用的入口（加密連線）。只有加入、領工作，以及 people.guest 允許的功能。"""
     timeout = 75
 
+    def _language(self):
+        return ""                # 每位組員自己選，存在他的瀏覽器裡
+
     def setup(self):
         self.request.settimeout(15)
         self.request = self.server.tls.wrap_socket(self.request, server_side=True)
@@ -856,13 +893,13 @@ class GuestHandler(Handler):
             try:
                 return self._json(pl.join(self._body(SMALL)))
             except NeedName:
-                raise link.LinkError("請填你的名字")
+                raise link.LinkError(tr("請填你的名字"))
             except link.LinkError:
                 time.sleep(0.5)
                 raise
         if path.startswith("/link/"):
             who = pl.auth(self._bearer())
-            return self._link(who, path[6:], q) if who else self._error(401, "通行證無效")
+            return self._link(who, path[6:], q) if who else self._error(401, tr("通行證無效"))
         if path == "/api/ping":
             return self._json({"app": "agenthub", "guest": True})
         if not path.startswith("/api/"):
@@ -884,7 +921,7 @@ class GuestHandler(Handler):
             return self._json({"ok": True}, extra=[self._keep("", 0)])
         who = pl.auth(self._bearer()) or (pl.web_auth(token) if ours else None)
         if not who:
-            return self._error(401, "請先登入")
+            return self._error(401, tr("請先登入"))
         pid = who["id"]
         if path == "/api/events" and self.command == "GET":
             def allow(e):
@@ -941,7 +978,10 @@ class GuestHandler(Handler):
             return self._json({"events": pl.events, "tool": pl.tool, "done": pl.finish}[what](who, turn, d))
         if cmd == "GET" and what == "inbox":
             got = pl.inbox(who, turn, q.get("name"))
-            return self._json(got) if isinstance(got, list) else self._file(str(got), got.name, {}, [("X-Sha256", sha256(got))])
+            if isinstance(got, list):
+                return self._json(got)
+            at = min(max(0, int(q.get("at") or 0)), got.stat().st_size)          # 上次斷在這裡，從這裡接著傳
+            return self._file(str(got), got.name, {}, [("X-Sha256", sha256(got)), ("X-At", str(at))], at)
         if cmd == "PUT" and what == "upload":
             pl.job(who, turn)
             return self._upload(q)
@@ -990,4 +1030,4 @@ def serve(app, port):
             return Server(("127.0.0.1", p), handler)
         except OSError:
             continue
-    raise RuntimeError("找不到可用的連接埠")
+    raise RuntimeError(tr("找不到可用的連接埠"))

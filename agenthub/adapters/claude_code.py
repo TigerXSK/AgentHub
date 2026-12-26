@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .. import tools
 from .base import Adapter, Result, capture, classify, run_lines, short, which
+from ..i18n import later, tr
 
 HUB_TOOLS = "mcp__agenthub"
 READ_TOOLS = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"]
@@ -20,7 +21,7 @@ class ClaudeCode(Adapter):
     company = "Anthropic"
     efforts = ("low", "medium", "high", "xhigh", "max")
     usage_source = "claude"
-    login_hint = "在終端機執行 claude auth login，完成後按「重新偵測」。"
+    login_hint = later("在終端機執行 claude auth login，完成後按「重新偵測」。")
     home_env = "CLAUDE_CONFIG_DIR"
     other_logins = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
 
@@ -41,7 +42,7 @@ class ClaudeCode(Adapter):
     def detect(self):
         exe = self.find()
         if not exe:
-            return {"installed": False, "login": None, "detail": "找不到 claude 指令",
+            return {"installed": False, "login": None, "detail": tr("找不到 claude 指令"),
                     "install": "https://code.claude.com/docs/en/setup"}
         code, ver = capture([exe, "--version"], env=self.env())
         login, who = self.login_status(exe)
@@ -77,10 +78,10 @@ class ClaudeCode(Adapter):
         return {"windows": win} if win else None
 
     def models(self, config=None):
-        return [{"id": "claude-fable-5-2", "name": "Fable 5.2", "note": "最強，最貴"},
-                {"id": "claude-opus-5-6", "name": "Opus 5.6", "note": "適合當 leader"},
-                {"id": "claude-sonnet-5-6", "name": "Sonnet 5.6", "note": "均衡"},
-                {"id": "claude-haiku-5-5", "name": "Haiku 5.5", "note": "最快、最便宜"}]
+        return [{"id": "claude-fable-5-2", "name": "Fable 5.2", "note": tr("最強，最貴")},
+                {"id": "claude-opus-5-6", "name": "Opus 5.6", "note": tr("適合當 leader")},
+                {"id": "claude-sonnet-5-6", "name": "Sonnet 5.6", "note": tr("均衡")},
+                {"id": "claude-haiku-5-5", "name": "Haiku 5.5", "note": tr("最快、最便宜")}]
 
     def command(self, t, mcp_file):
         exe = t.agent["config"].get("path") or self.find()
@@ -161,7 +162,7 @@ class ClaudeCode(Adapter):
             elif kind == "result":
                 st["used"] = o.get("modelUsage") or {}
                 if o.get("is_error") or not st["done"]:
-                    st["err"] = str(o.get("result") or "; ".join(map(str, o.get("errors") or [])) or "沒有壓縮")
+                    st["err"] = str(o.get("result") or "; ".join(map(str, o.get("errors") or [])) or tr("沒有壓縮"))
                 return True
         t.emit("read")
         code, err = self.talk(t, "/compact " + " ".join(t.prompt.split()), on_line)
@@ -175,7 +176,7 @@ class ClaudeCode(Adapter):
                 t.emit("usage", key="cc:compact:%s:%s" % (st["id"] or t.session_id, model), model=u.get("canonicalModel") or model, i=d["inputTokens"], cr=d["cacheReadInputTokens"],
                        w5=max(0, d["cacheCreationInputTokens"] - w1), w1=w1, o=d["outputTokens"], r=d["thinkingTokens"])
         if st["done"] is None or st["err"]:
-            msg = st["err"] or err[-800:] or "Claude Code 結束碼 %s" % code
+            msg = st["err"] or err[-800:] or tr("Claude Code 結束碼 %s") % code
             return Result(False, error=msg, kind=classify(msg))
         after, most, _ = self.measure(t)
         t.emit("context", n=after or st["done"].get("post_tokens"), max=most)
@@ -224,7 +225,7 @@ class ClaudeCode(Adapter):
                 elif et == "content_block_start":
                     b = ev.get("content_block") or {}
                     if b.get("type") == "thinking":
-                        t.emit("live", text="思考中…", reset=True)
+                        t.emit("live", text=tr("思考中…"), reset=True)
                     elif b.get("type") == "text" and not o.get("parent_tool_use_id"):
                         t.emit("live", text="", reset=True)
                 elif et == "content_block_delta" and not o.get("parent_tool_use_id"):
@@ -234,7 +235,8 @@ class ClaudeCode(Adapter):
             elif kind == "assistant":
                 m = o.get("message") or {}
                 if o.get("error") or o.get("is_api_error_message"):
-                    st["kind"] = "auth" if "auth" in str(o.get("error")) else classify(str(o.get("error")))
+                    kind = "auth" if "auth" in str(o.get("error")) else classify(str(o.get("error")))
+                    st["kind"] = "" if kind == "error" else kind            # 代號看不出來的，再從訊息判斷
                 if m.get("id") and not str(m.get("model", "")).startswith("<"):
                     usage(m["id"], m.get("model"), m.get("usage") or {}, False)      # 這裡的輸出字數還沒算完，長度以上面串流的為準
                 for b in m.get("content") or []:
@@ -248,14 +250,14 @@ class ClaudeCode(Adapter):
                     if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error"):
                         why = b.get("content")
                         why = why if isinstance(why, str) else "".join(x.get("text", "") for x in why or [] if isinstance(x, dict))
-                        t.emit("activity", kind="tool", title="沒成功：" + short(why, 110), detail=why[:2000])
+                        t.emit("activity", kind="tool", title=tr("沒成功：") + short(why, 110), detail=why[:2000])
             elif kind == "rate_limit_event":
                 win = limit_windows(o.get("rate_limit_info") or {})
                 if win:
                     t.emit("limits", win=win)
             elif kind == "result":
                 if o.get("is_error") or o.get("subtype") != "success":
-                    st["err"] = o.get("result") or "; ".join(map(str, o.get("errors") or [])) or o.get("subtype") or "失敗"
+                    st["err"] = o.get("result") or "; ".join(map(str, o.get("errors") or [])) or o.get("subtype") or tr("失敗")
                 st["final"] = o.get("result") or ""
                 most = ((o.get("modelUsage") or {}).get(st["main"]) or {}).get("contextWindow")
                 if st["ctx"] and most:
@@ -265,7 +267,7 @@ class ClaudeCode(Adapter):
         code, err = self.talk(t, t.prompt, on_line)
         if st["final"] is not None and not st["err"]:
             return Result(True, st["final"])
-        msg = st["err"] or err[-800:] or "Claude Code 結束碼 %s，沒有回傳結果" % code
+        msg = st["err"] or err[-800:] or tr("Claude Code 結束碼 %s，沒有回傳結果") % code
         return Result(False, error=msg, kind=st["kind"] or classify(msg))
 
 
@@ -312,6 +314,6 @@ def tool_title(name, i):
         return short(tools.title(name.split("__")[-1], i), 120)
     target = i.get("file_path") or i.get("path") or i.get("command") or i.get("pattern") or i.get("url") \
         or i.get("query") or i.get("description") or ""
-    names = {"Read": "讀取", "Write": "寫入", "Edit": "修改", "Bash": "執行", "PowerShell": "執行", "Grep": "搜尋",
-             "Glob": "找檔案", "WebSearch": "搜尋網路", "WebFetch": "開網頁", "Agent": "子 agent", "Task": "子 agent"}
+    names = {"Read": tr("讀取"), "Write": tr("寫入"), "Edit": tr("修改"), "Bash": tr("執行"), "PowerShell": tr("執行"), "Grep": tr("搜尋"),
+             "Glob": tr("找檔案"), "WebSearch": tr("搜尋網路"), "WebFetch": tr("開網頁"), "Agent": tr("子 agent"), "Task": tr("子 agent")}
     return "%s %s" % (names.get(name, name), short(target, 120))

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from . import pricing, usage_file, usage_scan
 from .paths import WINDOWS
+from .i18n import tr
 
 SOURCE_NAMES = {"claude": "Claude Code", "codex": "Codex"}
 
@@ -114,7 +115,7 @@ class Usage:
         out = p.stdout.decode("utf-8", "replace")
         if "AGENTHUB1:" not in out:
             err = p.stderr.decode("utf-8", "replace").strip().splitlines()
-            raise RuntimeError(err[-1] if err else "遠端沒有回傳資料（結束碼 %s）" % p.returncode)
+            raise RuntimeError(err[-1] if err else tr("遠端沒有回傳資料（結束碼 %s）") % p.returncode)
         return json.loads(zlib.decompress(base64.b64decode(out.split("AGENTHUB1:")[1].split()[0])))
 
     def find_hosts(self, aliases):
@@ -123,7 +124,7 @@ class Usage:
             try:
                 return alias, self.remote({"alias": alias}, "remote_probe()", 40), None
             except subprocess.TimeoutExpired:
-                return alias, None, "連線逾時"
+                return alias, None, tr("連線逾時")
             except (OSError, RuntimeError, ValueError) as e:
                 return alias, None, str(e)[:200]
         groups, fail, none = [], [], []
@@ -163,7 +164,7 @@ class Usage:
             self.db.set_setting(key, data["state"])
             self.remote_status[host["alias"]] = {"state": "ok", "ts": time.time(), "new": n, "host": data["host"]}
         except subprocess.TimeoutExpired:
-            self.remote_status[host["alias"]] = {"state": "error", "ts": time.time(), "error": "連線逾時"}
+            self.remote_status[host["alias"]] = {"state": "error", "ts": time.time(), "error": tr("連線逾時")}
         except (OSError, RuntimeError, ValueError) as e:
             self.remote_status[host["alias"]] = {"state": "error", "ts": time.time(), "error": str(e)[:300]}
         self.notify("hosts")
@@ -181,9 +182,9 @@ class Usage:
     def import_file(self, path, pair=None):
         head, events = usage_file.load(path)
         if pair is not None and head.get("pair") != pair:
-            raise ValueError("不是從這裡下載的小工具寫的")
+            raise ValueError(tr("不是從這裡下載的小工具寫的"))
         if usage_file.is_me(head["host"]):
-            raise ValueError("這是目前這台電腦的紀錄，本來就算進去了")
+            raise ValueError(tr("這是目前這台電腦的紀錄，本來就算進去了"))
         with self.lock:
             n = self.ingest(events, head["host"])
         files = self.db.get_setting("usage_files", {})

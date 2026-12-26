@@ -13,6 +13,7 @@ import threading
 from .adapters.base import clean_env, end_with_us
 from .db import now
 from .paths import WINDOWS
+from .i18n import tr
 
 KEEP = 400_000           # 保留最近這麼多字，重新整理頁面時可以還原畫面
 MOST = 8
@@ -64,7 +65,7 @@ class Terminal:
             try:
                 self.pty.write(text.encode("utf-8", "replace"))
             except OSError:
-                raise TerminalError("終端機已經結束了")
+                raise TerminalError(tr("終端機已經結束了"))
 
     def resize(self, cols, rows):
         if self.alive:
@@ -88,20 +89,20 @@ class Terminals:
             for t in [t for t in self.all.values() if not t.alive]:
                 self.all.pop(t.id)
             if len(self.all) >= MOST:
-                raise TerminalError("最多同時開 %d 個終端機，請先關掉不用的" % MOST)
+                raise TerminalError(tr("最多同時開 %d 個終端機，請先關掉不用的") % MOST)
             if not os.path.isdir(cwd):
-                raise TerminalError("找不到資料夾：%s" % cwd)
+                raise TerminalError(tr("找不到資料夾：%s") % cwd)
             try:
                 t = Terminal(cwd, cols, rows, mission)
             except (OSError, AttributeError) as e:
-                raise TerminalError("開不了終端機：%s" % e)
+                raise TerminalError(tr("開不了終端機：%s") % e)
             self.all[t.id] = t
             return t
 
     def get(self, tid):
         t = self.all.get(tid)
         if not t:
-            raise TerminalError("這個終端機已經關掉了")
+            raise TerminalError(tr("這個終端機已經關掉了"))
         return t
 
     def close(self, tid=None):
@@ -225,7 +226,7 @@ class _ConPty:
         if hr:
             os.close(self.r)
             os.close(self.w)
-            raise OSError("這個版本的 Windows 不支援（需要 Windows 10 1809 以後）")
+            raise OSError(tr("這個版本的 Windows 不支援（需要 Windows 10 1809 以後）"))
         size = ctypes.c_size_t()
         k.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
         attrs = ctypes.create_string_buffer(size.value)

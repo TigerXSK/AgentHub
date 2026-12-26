@@ -1,5 +1,6 @@
 """轉接器共用部分：一回合的輸入輸出，以及子程序管理。"""
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -7,6 +8,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
+from ..i18n import tr
 
 WINDOWS = os.name == "nt"
 
@@ -88,7 +90,7 @@ class Adapter:
 
     def compact(self, turn):
         """壓縮 turn.session_id 這段對話；turn.prompt 是要保留的重點，可能是空的。成功時 emit("compacted", before, after)。"""
-        return Result(False, error="這種 agent 沒有壓縮功能", kind="error")
+        return Result(False, error=tr("這種 agent 沒有壓縮功能"), kind="error")
 
 
 # ---- 子程序 ----
@@ -137,7 +139,7 @@ def popen(args, cwd, env):
         kw["creationflags"] = 0x08000000 | 0x00000200   # 不開視窗、獨立程序群組
     else:
         kw["start_new_session"] = True
-    p = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    p = subprocess.Popen(argv(args), cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, **kw)
     if WINDOWS:
         end_with_us(int(p._handle))
@@ -180,7 +182,7 @@ def run_lines(args, stdin_text, cwd, env, on_line, cancel):
 
     def drain():
         for line in p.stderr:
-            err.append(line.decode("utf-8", "replace"))
+            err.append(words(line))
             del err[:-60]
 
     def watch():
@@ -200,7 +202,7 @@ def run_lines(args, stdin_text, cwd, env, on_line, cancel):
         t.start()
     try:
         for raw in p.stdout:
-            line = raw.decode("utf-8", "replace").rstrip("\r\n")
+            line = words(raw).rstrip("\r\n")
             if line and on_line(line):
                 done.set()
     except BaseException:
@@ -213,12 +215,27 @@ def run_lines(args, stdin_text, cwd, env, on_line, cancel):
     return p.returncode, "".join(err).strip()
 
 
+def words(raw):
+    """程式印出來的字：通常是 UTF-8；Windows 自己的錯誤訊息則是系統的編碼。"""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("oem" if WINDOWS else "utf-8", "replace")
+
+
+def argv(args):
+    """Windows 執行 .cmd 時，路徑裡的逗號、& 等符號會被當成分隔，所以路徑一律加引號。"""
+    if WINDOWS and str(args[0]).lower().endswith((".cmd", ".bat")):
+        return '"%s" %s' % (args[0], subprocess.list2cmdline(args[1:]))
+    return args
+
+
 def capture(args, timeout=20, env=None):
     """跑一個很快的查詢指令，回傳 (結束碼, 輸出)。"""
     try:
-        r = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        r = subprocess.run(argv(args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                            timeout=timeout, env=env, creationflags=0x08000000 if WINDOWS else 0)
-        return r.returncode, r.stdout.decode("utf-8", "replace").strip()
+        return r.returncode, words(r.stdout).strip()
     except (OSError, subprocess.TimeoutExpired) as e:
         return -1, str(e)
 
@@ -262,14 +279,21 @@ def short(v, n=160):
 
 
 AUTH_WORDS = ("authenticate", "authentication", "login", "log in", "sign in", "unauthorized", "401", "api key",
-              "logged out", "登入")
+              "logged out", "logged in", "登入")
 LIMIT_WORDS = ("rate limit", "usage limit", "quota", "limit reached", "too many requests", "429", "credit")
 
 
+BUSY = re.compile(r"overloaded|unable to connect|could not connect|failed to connect|connection (error|refused|reset|closed)|enotfound|econnrefused|econnreset|etimedout|"
+                  r"eai again|getaddrinfo|fetch failed|network error|error sending request|service unavailable|internal server error|server error|bad gateway|"
+                  r"gateway timeout|stream disconnected|\b(500|502|503|504|529)\b")
+LONG = re.compile(r"(prompt|input|conversation|context) (is|was) too (long|large)|context length|maximum context|exceeds? the context|context window")
+
+
 def classify(msg):
-    low = (msg or "").lower()
+    """失敗的原因：limit 額度、auth 登入、long 對話太長、busy 暫時連不上（等一下會自己好）、error 其他。"""
+    low = (msg or "").lower().replace("_", " ")
     if any(w in low for w in LIMIT_WORDS):
         return "limit"
     if any(w in low for w in AUTH_WORDS):
         return "auth"
-    return "error"
+    return "long" if LONG.search(low) else "busy" if BUSY.search(low) else "error"

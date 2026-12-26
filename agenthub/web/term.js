@@ -1,5 +1,6 @@
 // 終端機畫面：解讀 VT/xterm 控制碼，把字畫成一列一列的元素。不用第三方套件。
 import { h, api, toast, copyText } from "./ui.js";
+import { tr } from "./i18n.js";
 
 const KEEP = 3000;             // 往上捲可以看到的行數
 const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|[\u{1f300}-\u{1f64f}\u{1f680}-\u{1f6ff}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]/u;
@@ -256,8 +257,8 @@ export function termSize(stage) {
 
 /** 接上伺服器的一個終端機。el 放進畫面後會自動量大小。 */
 export function terminal(info, on = {}) {
-  const box = h("div", { class: "rows" }), input = h("textarea", { "aria-label": "終端機輸入", autocapitalize: "off", autocomplete: "off", spellcheck: "false", rows: 1 });
-  const el = h("div", { class: "vt", role: "group", "aria-label": "終端機" }, input, box);
+  const box = h("div", { class: "rows" }), input = h("textarea", { "aria-label": tr("終端機輸入"), autocapitalize: "off", autocomplete: "off", spellcheck: "false", rows: 1 });
+  const el = h("div", { class: "vt", role: "group", "aria-label": tr("終端機") }, input, box);
   const scr = new Screen(info.cols || 80, info.rows || 24, (t) => send(t));
   let at = 0, es = null, closed = false, alive = info.alive !== false, frame = 0, dropped = 0, cw = 0, lh = LH, lastTitle = "", queue = "", busy = false;
 
@@ -270,17 +271,23 @@ export function terminal(info, on = {}) {
     try { await api("POST", "terminals/" + info.id, { input: t }); } catch (e) { toast(e.message, "bad"); }
     busy = false; flush();
   }
+  /** 看得到的時候才接著收輸出：瀏覽器能同時保持的連線很少，開著很多終端機時會把整個畫面卡住。程式照常執行，再看時從上次的地方接著讀。 */
+  function sync() {
+    const show = !closed && alive && el.clientWidth > 0 && !document.hidden;
+    if (show && !es) listen(); else if (!show && es) { es.close(); es = null; }
+  }
   function listen() {
     es = new EventSource("/api/terminals/" + info.id + "/stream?from=" + at);
     es.onmessage = (m) => {
       const d = JSON.parse(m.data);
       if (d.text) { scr.write(d.text); at = d.next; paint(); }
-      if (!d.alive) { alive = false; es.close(); paint(); on.end?.(); }
+      if (!d.alive) { alive = false; sync(); paint(); on.end?.(); }
     };
-    es.onerror = () => { es.close(); if (!closed && alive) setTimeout(async () => {
-      if (closed) return;
+    es.onerror = () => { es.close(); setTimeout(async () => {
+      if (closed || !alive) return;
       const all = await api("GET", "terminals").catch(() => null);
-      if (all && !all.some((t) => t.id === info.id)) { alive = false; on.end?.(); } else listen();
+      if (all && !all.some((t) => t.id === info.id)) { alive = false; on.end?.(); }
+      es = null; sync();
     }, 1500); };
   }
 
@@ -306,6 +313,7 @@ export function terminal(info, on = {}) {
   }
   let sizing = 0;
   function measure() {
+    sync();
     if (!el.clientWidth || closed) return;
     cw = cellWidth(box);
     const { cols, rows } = room(el, cw);
@@ -345,6 +353,7 @@ export function terminal(info, on = {}) {
   const clean = (t) => t.replace(/[ \u00a0]+$/gm, "");
 
   watch.observe(el);
-  measure(); setTimeout(() => { measure(); if (!closed) listen(); });
-  return { el, id: info.id, screen: scr, focus: () => input.focus({ preventScroll: true }), get alive() { return alive; }, close: () => { closed = true; es?.close(); watch.disconnect(); cancelAnimationFrame(frame); clearTimeout(sizing); } };
+  document.addEventListener("visibilitychange", sync);
+  measure(); setTimeout(measure);
+  return { el, id: info.id, screen: scr, focus: () => input.focus({ preventScroll: true }), get alive() { return alive; }, close: () => { closed = true; sync(); document.removeEventListener("visibilitychange", sync); watch.disconnect(); cancelAnimationFrame(frame); clearTimeout(sizing); } };
 }

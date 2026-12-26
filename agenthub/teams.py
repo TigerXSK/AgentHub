@@ -4,7 +4,6 @@
 裡執行 agent，再把進度、用量與結果送回去。可以做什麼（權限）、一天最多用多少，都在這台電腦上把關，
 對方改不了。
 """
-import hashlib
 import http.client
 import json
 import logging
@@ -12,6 +11,7 @@ import os
 import re
 import secrets
 import socket
+import ssl
 import sys
 import threading
 import time
@@ -25,6 +25,7 @@ from .adapters.base import Result, Turn
 from .db import now
 from .paths import WINDOWS, default_workspace, safe_filename, slug, write_private
 from .people import GIVE_UP, POLL, allowed, clean, day_start, fill_paths, new_range
+from .i18n import lang, tr
 
 log = logging.getLogger("agenthub")
 BROKEN = (OSError, http.client.HTTPException, ValueError)
@@ -69,7 +70,7 @@ class Client:
         if not self.con or not self.con.sock:      # 對方可能在上一個回應後關了連線
             self.con = self.team.connect(timeout)
         self.con.sock.settimeout(timeout)
-        head = {"Authorization": "Bearer " + self.team.row["token"]}
+        head = {"Authorization": "Bearer " + self.team.row["token"], "X-Lang": lang()}
         if file:
             head["Content-Length"] = str(os.path.getsize(file))
             with open(file, "rb") as f:
@@ -84,7 +85,7 @@ class Client:
         d = json.loads(data.decode("utf-8")) if data else {}
         if r.status == 200:
             return d
-        msg = str(d.get("error") or "對方回應錯誤（%d）" % r.status)
+        msg = str(d.get("error") or tr("對方回應錯誤（%d）") % r.status)
         raise {401: Out, 410: Over}.get(r.status, Refused)(msg)
 
 
@@ -141,12 +142,12 @@ class Team:
                     threading.Thread(target=self._fetch, args=(f,), daemon=True).start()
             except Out as e:
                 self.out = True
-                self._state(False, "你已經不在這個團隊裡了。")
+                self._state(False, tr("你已經不在這個團隊裡了。"))
                 for w in list(self.works.values()):
                     w.halt()
                 return
             except (link.LinkError, *BROKEN) as e:
-                self._state(False, str(e) if isinstance(e, link.LinkError) else "連線中斷，正在重試。")
+                self._state(False, str(e) if isinstance(e, link.LinkError) else tr("連線中斷，正在重試。"))
                 self.sent = ""            # 下次先真的連上再說「已連線」
                 if self.stop.wait(delay):
                     return
@@ -171,8 +172,8 @@ class Team:
         login = self.hub.accounts.state.get(acc, {}).get("login") if acc else d.get("login")
         name = self.row["me"]
         if d.get("installed") is False:
-            return "%s 的電腦上沒有安裝 %s。" % (name, self.hub.adapters[a["provider"]].label)
-        return "%s 需要重新登入 %s。" % (name, self.hub.adapters[a["provider"]].label) if login is False else ""
+            return tr("%s 的電腦上沒有安裝 %s。") % (name, self.hub.adapters[a["provider"]].label)
+        return tr("%s 需要重新登入 %s。") % (name, self.hub.adapters[a["provider"]].label) if login is False else ""
 
     def describe(self):
         h, out, accs = self.hub, [], set()
@@ -227,7 +228,7 @@ class Team:
         try:
             row = self.hub.db.one("SELECT * FROM shared_turns WHERE team=? AND turn=?", self.id, int(f["turn"]))
             if not row or f["path"] not in json.loads(row["changed"]):
-                raise filelib.FileError("找不到這個檔案")
+                raise filelib.FileError(tr("找不到這個檔案"))
             p = self.hub.files.resolve(f["path"], [row["cwd"]])
             c.call("PUT", "/link/fetch?id=" + f["id"], file=p, timeout=120)
         except filelib.FileError as e:
@@ -246,7 +247,7 @@ class Team:
         d = self.row["dirs"].get(key)
         if not d:
             base = Path(self.hub.db.get_setting("workspace") or default_workspace()).expanduser()
-            d = str(base / ("%s的團隊" % slug(self.row["team"], 20)) / ("%s-%s" % (slug(mission["title"], 30), slug(mission["id"][:4]))) / slug(agent["name"]))
+            d = str(base / (tr("%s的團隊") % slug(self.row["team"], 20)) / ("%s-%s" % (slug(mission["title"], 30), slug(mission["id"][:4]))) / slug(agent["name"]))
             if d in self.row["dirs"].values():
                 d += "-" + agent["id"][:4]
             self.row["dirs"][key] = d
@@ -289,9 +290,9 @@ class Work:
                     raise
             except BROKEN:
                 if time.time() > end:
-                    raise link.LinkError("和團隊的連線中斷太久")
+                    raise link.LinkError(tr("和團隊的連線中斷太久"))
             if self.team.stop.wait(delay):
-                raise link.LinkError("AgentHub 正在關閉")
+                raise link.LinkError(tr("AgentHub 正在關閉"))
             delay = min(10, delay * 2)
 
     def push(self, kind, kw):
@@ -330,24 +331,51 @@ class Work:
         box = Path(self.dir) / "inbox"
         for f in self.ask(self.toolc, "GET", "inbox"):
             name = str(f["name"])
-            if name != safe_filename(name) or (box / name).exists():
+            if name != safe_filename(name, cut=False) or (box / name).exists():
                 continue
-            r = self.ask(self.toolc, "GET", "inbox?name=" + quote(name), raw=True)
-            tmp, want, h = box / (".part-" + uuid.uuid4().hex), r.getheader("X-Sha256"), hashlib.sha256()
+            tmp = box / (".part-" + uuid.uuid4().hex)
             try:
-                with open(tmp, "wb") as out:
-                    while True:
-                        chunk = r.read(1 << 20)
-                        if not chunk:
-                            break
-                        h.update(chunk)
-                        out.write(chunk)
-                if h.hexdigest() != want:
-                    raise link.LinkError("檔案「%s」傳輸不完整" % name)
+                self._pull(name, tmp)
                 os.replace(tmp, box / name)
             finally:
                 if tmp.exists():
                     tmp.unlink()
+
+    def _pull(self, name, tmp):
+        """下載一個檔案。傳到一半斷線就從斷掉的地方接著傳；太久沒有進展才放棄。"""
+        at, last, delay, wrong = 0, time.time(), 0.5, 0
+        tmp.touch()
+        while True:
+            r = self.ask(self.toolc, "GET", "inbox?name=%s&at=%d" % (quote(name), at), raw=True)
+            whole, left = r.getheader("X-Sha256"), int(r.getheader("Content-Length") or 0)
+            try:
+                with open(tmp, "r+b") as out:
+                    out.truncate(int(r.getheader("X-At") or 0))        # 舊版的對方不會接著傳，那就從頭來
+                    out.seek(0, 2)
+                    while left:
+                        chunk = r.read(min(left, 1 << 18))
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        left -= len(chunk)
+                    if not left:
+                        r.read()                   # 讀到底，這條連線才能接著用
+            except (http.client.HTTPException, ConnectionError, socket.timeout, ssl.SSLError):
+                pass
+            size = tmp.stat().st_size
+            if not left:
+                if filelib.sha256(tmp) == whole:
+                    return
+                size, wrong = 0, wrong + 1           # 內容不對：從頭再拿一次，還是不對就說清楚
+            if size > at:
+                last, delay = time.time(), 0.5
+            if wrong > 1 or time.time() - last > GIVE_UP:
+                raise link.LinkError(tr("檔案「%s」傳輸不完整") % name)
+            at = size
+            self.toolc.close()
+            if self.cancel.is_set() or self.team.stop.wait(delay):
+                raise link.LinkError(tr("檔案「%s」傳輸不完整") % name)
+            delay = min(10, delay * 2)
 
     def _upload(self, args):
         """工具參數裡的檔案先傳到對方的指揮台，再換成代號。"""
@@ -359,7 +387,7 @@ class Work:
                 for p in paths:
                     src = self.hub.files.resolve(str(p), [self.cwd, self.dir])
                     if src.stat().st_size > filelib.MAX_BYTES:
-                        raise filelib.FileError("檔案超過 500 MB：%s" % src.name)
+                        raise filelib.FileError(tr("檔案超過 500 MB：%s") % src.name)
                     r = self.ask(self.toolc, "PUT", "upload?name=" + quote(src.name), file=src)
                     out.append({"upload": r["id"], "name": r["name"]})
                 args[k] = out
@@ -375,7 +403,7 @@ class Work:
         except filelib.FileError as e:
             return str(e), True
         except (link.LinkError, OSError, http.client.HTTPException) as e:
-            return "工具執行失敗：%s" % e, True
+            return tr("工具執行失敗：%s") % e, True
 
     # ---- 用量：先記在自己的帳本，再回報 ----
     def _emit(self, kind, kw):
@@ -449,9 +477,9 @@ class Work:
             r = Result(False, error=str(e), kind="error")
         except Exception as e:
             log.error("team turn %s: %s", self.turn, traceback.format_exc())
-            r = Result(False, error="AgentHub 內部錯誤：%s" % e, kind="error")
+            r = Result(False, error=isinstance(e, OSError) and filelib.trouble(e) or tr("AgentHub 內部錯誤：%s") % e, kind="error")
         if self.over:
-            r = Result(False, error="%s%s" % (self.team.row["me"] + " ", "今天給團隊的額度用完了。" if self.over == "share" else "的訂閱額度快用完了，先停下來保留給他自己用。"), kind=self.over)
+            r = Result(False, error=(tr("%s 今天給團隊的額度用完了。") if self.over == "share" else tr("%s 的訂閱額度快用完了，先停下來保留給他自己用。")) % self.team.row["me"], kind=self.over)
         elif self.cancel.is_set() and not r.ok:
             r.kind = "cancelled"
         self.hub.tokens.pop(self.token, None)
@@ -476,21 +504,21 @@ class Work:
         a = self.agent = h.agent(str(j["agent"]))
         self.sid, me = str(j.get("session") or ""), team.row["me"]
         if not a or a["owner"] or a["archived"] or a["id"] not in team.row["shares"]:
-            return Result(False, error="%s 目前沒有提供這個 agent。" % me, kind="error"), "", []
+            return Result(False, error=tr("%s 目前沒有提供這個 agent。") % me, kind="error"), "", []
         ad = h.adapters[a["provider"]]
         self._check_cap()
         if self.over:
             return Result(False), "", []
         used = h.usage.limit_used(ad.usage_source, a["config"].get("account", "")) if ad.usage_source else None
         if used is not None and used >= h.setting("limit_stop") and not self._limit_ok():
-            return Result(False, error="%s 的 %s 訂閱額度已用 %.0f%%，超過他設定的保護線。" % (me, ad.label, used), kind="limit"), "", []
+            return Result(False, error=tr("%s 的 %s 訂閱額度已用 %.0f%%，超過他設定的保護線。") % (me, ad.label, used), kind="limit"), "", []
         self.dir = team.folder(j["mission"], a)
         self.cwd = team.row["folders"].get(j["mission"]["id"]) or self.dir
         if not os.path.isdir(self.cwd):
-            return Result(False, error="%s 設定的專案資料夾不見了，請他重新選擇。" % me, kind="error"), "", []
+            return Result(False, error=tr("%s 設定的專案資料夾不見了，請他重新選擇。") % me, kind="error"), "", []
         job = str(j.get("job") or "")
         if job and (job != "compact" or not ad.compacts or not self.sid):
-            return Result(False, error="%s 的 AgentHub 不會做這件事。" % me, kind="error"), "", []
+            return Result(False, error=tr("%s 的 AgentHub 不會做這件事。") % me, kind="error"), "", []
         if not job:
             self.sync()
         known = [m["id"] for m in (h.detected.get(a["provider"]) or {}).get("models") or []]
@@ -568,17 +596,17 @@ class Teams:
     def get(self, tid):
         t = self.teams.get(tid)
         if not t:
-            raise link.LinkError("找不到這個團隊")
+            raise link.LinkError(tr("找不到這個團隊"))
         return t
 
     def join(self, code, name, address=""):
         d, name = link.decode_invite(code), clean(name, 20)
         if not name:
-            raise link.LinkError("請填你的名字")
+            raise link.LinkError(tr("請填你的名字"))
         if any(t.row["fp"] == d["fingerprint"] and not t.out for t in self.teams.values()):
-            raise link.LinkError("你已經在這個團隊裡了")
+            raise link.LinkError(tr("你已經在這個團隊裡了"))
         if self.hub.people.server and self.hub.people.cert()[2] == d["fingerprint"]:
-            raise link.LinkError("這是你自己開的團隊，請把邀請傳給別人")
+            raise link.LinkError(tr("這是你自己開的團隊，請把邀請傳給別人"))
         manual = str(address or "").strip()
         addr = link.reach([link.parse_address(manual)] if manual else d["addrs"], d["fingerprint"])
         c = link.Connection(addr[0], addr[1], d["fingerprint"])
@@ -587,11 +615,11 @@ class Teams:
             r = c.getresponse()
             got = json.loads(r.read().decode("utf-8"))
         except BROKEN:
-            raise link.LinkError("連上了，但對方沒有正常回應，請再試一次")
+            raise link.LinkError(tr("連上了，但對方沒有正常回應，請再試一次"))
         finally:
             c.close()
         if r.status != 200:
-            raise link.LinkError(str(got.get("error") or "對方拒絕了"))
+            raise link.LinkError(str(got.get("error") or tr("對方拒絕了")))
         row = {"id": re.sub(r"[^0-9a-f]", "", str(got["id"]))[:12], "team": clean(got["team"], 20) or d["name"], "me": clean(got["name"], 20), "token": str(got["token"]),
                "pass": str(got.get("passcode") or ""),
                "fp": d["fingerprint"], "addrs": [list(a) for a in d["addrs"]], "manual": manual, "shares": {}, "folders": {}, "dirs": {}}
@@ -631,11 +659,11 @@ class Teams:
             s = d["share"]
             a = self.hub.agent(str(s["agent"]))
             if not a or a["owner"]:
-                raise link.LinkError("找不到這個 agent")
+                raise link.LinkError(tr("找不到這個 agent"))
             if s.get("on"):
                 cap = None if s.get("cap") in (None, "") else float(s["cap"])
                 if cap is not None and not 0 <= cap < 1e6:
-                    raise link.LinkError("金額不正確")
+                    raise link.LinkError(tr("金額不正確"))
                 t.row["shares"][a["id"]] = {"cap": cap, "allow": new_range(a["permission"], dict(t.row["shares"][a["id"]], on=True) if a["id"] in t.row["shares"] else None, s.get("allow"))}
             else:
                 t.row["shares"].pop(a["id"], None)
@@ -645,7 +673,7 @@ class Teams:
         if "folder" in d:
             mid, path = str(d["folder"]["mission"])[:40], str(d["folder"].get("path") or "").strip()
             if path and not os.path.isdir(os.path.expanduser(path)):
-                raise link.LinkError("找不到資料夾：%s" % path)
+                raise link.LinkError(tr("找不到資料夾：%s") % path)
             if path:
                 t.row["folders"][mid] = str(Path(path).expanduser().resolve())
             else:

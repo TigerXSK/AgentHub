@@ -2,6 +2,7 @@
 import json
 
 from .base import Adapter, Result, capture, classify, clean_env, run_lines, short, split_command, which
+from ..i18n import later, tr
 
 
 class Antigravity(Adapter):
@@ -12,12 +13,12 @@ class Antigravity(Adapter):
     efforts = ("low", "medium", "high", "xhigh", "max")
     mcp = False
     verified = False
-    login_hint = "在終端機執行 agy 並完成登入，再按「重新偵測」。"
+    login_hint = later("在終端機執行 agy 並完成登入，再按「重新偵測」。")
 
     def detect(self):
         exe = which("agy")
         if not exe:
-            return {"installed": False, "login": None, "detail": "找不到 agy 指令",
+            return {"installed": False, "login": None, "detail": tr("找不到 agy 指令"),
                     "install": "https://antigravity.google/docs/cli"}
         return {"installed": True, "path": exe, "version": capture([exe, "--version"])[1][:40], "login": None}
 
@@ -67,25 +68,25 @@ class Antigravity(Adapter):
                    r=u.get("thinking_tokens") or 0)
         if r.get("status") == "SUCCESS":
             return Result(True, r.get("response") or "")
-        e = str(r.get("error") or err[-800:] or "結束碼 %s" % code)
+        e = str(r.get("error") or err[-800:] or tr("結束碼 %s") % code)
         return Result(False, error=e, kind=classify(e))
 
 
 class CustomCLI(Adapter):
     """任何能從 stdin 讀提示、把答案印到 stdout 的指令。"""
     id = "custom"
-    label = "自訂指令"
-    company = "自訂"
+    label = later("自訂指令")
+    company = later("自訂")
     mcp = False
-    login_hint = "請在終端機確認這個指令可以單獨執行。"
+    login_hint = later("請在終端機確認這個指令可以單獨執行。")
 
     def detect(self):
-        return {"installed": True, "login": None, "detail": "從 stdin 讀提示、把答案印到 stdout 的任何指令"}
+        return {"installed": True, "login": None, "detail": tr("從 stdin 讀提示、把答案印到 stdout 的任何指令")}
 
     def run(self, t):
         cmd = t.agent["config"].get("command") or ""
         if not cmd.strip():
-            return Result(False, error="尚未設定指令", kind="error")
+            return Result(False, error=tr("尚未設定指令"), kind="error")
         args = [p.replace("{model}", t.model or "").replace("{effort}", t.effort or "") for p in split_command(cmd)]
         args[0] = which(args[0]) or args[0]
         out = []
@@ -101,5 +102,5 @@ class CustomCLI(Adapter):
         text = "\n".join(out).strip()
         if code == 0:
             return Result(True, text)
-        msg = err[-800:] or short(text, 400) or "結束碼 %s" % code
+        msg = err[-800:] or short(text, 400) or tr("結束碼 %s") % code
         return Result(False, error=msg, kind=classify(msg))

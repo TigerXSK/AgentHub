@@ -19,7 +19,7 @@ import webbrowser
 from pathlib import Path
 
 if sys.version_info < (3, 8):
-    sys.exit("需要 Python 3.8 以上，目前是 %s" % sys.version.split()[0])
+    sys.exit("AgentHub needs Python 3.8 or later; this is %s. 需要 Python 3.8 以上。" % sys.version.split()[0])
 
 from .accounts import homes
 from .db import DB
@@ -27,6 +27,8 @@ from .hub import Hub
 from .paths import data_dir, write_private
 from .server import App, Events, instance_id, serve
 from .usage import SOURCE_NAMES, Usage
+from . import i18n
+from .i18n import listed, tr
 
 
 def load_key(data):
@@ -87,7 +89,7 @@ def print_usage(days):
     def n(x):
         x = x or 0
         return "%.1fM" % (x / 1e6) if x >= 1e6 else "%.1fK" % (x / 1e3) if x >= 1e3 else str(x)
-    print("範圍：%s" % ("全部" if not days else "今天" if days == 1 else "最近 %d 天" % days))
+    print(tr("範圍：%s") % (tr("全部") if not days else tr("今天") if days == 1 else tr("最近 %d 天") % days))
     print("%-24s %8s %9s %9s %9s %10s" % ("agent / model", "calls", "input", "cached", "output", "USD"))
     for title, rows in (("source", r["sources"]), ("model", r["models"])):
         for x in rows:
@@ -96,14 +98,14 @@ def print_usage(days):
     names = {a["id"]: a["name"] for a in db.get_setting("accounts", [])}
     for x in r["limits"]:
         if not x["expired"]:
-            who = SOURCE_NAMES.get(x["source"], x["source"]) + ("・" + names.get(x["account"], "已移除的帳號") if x["account"] else "")
-            print("訂閱額度 %s（%s 分鐘視窗）：已用 %.0f%%" % (who, x["win"], x["used"]))
+            who = SOURCE_NAMES.get(x["source"], x["source"]) + ("・" + names.get(x["account"], tr("已移除的帳號")) if x["account"] else "")
+            print(tr("訂閱額度 %s（%s 分鐘視窗）：已用 %.0f%%") % (who, x["win"], x["used"]))
 
 
 def show_link(link, no_browser):
-    print("\n  請用瀏覽器開啟：%s\n" % link)
+    print(tr("\n  請用瀏覽器開啟：%s\n") % link)
     if os.environ.get("SSH_CONNECTION"):
-        print("  你是用 SSH 連進來的。請在自己的電腦另開終端機執行：\n    ssh -N -L {0}:127.0.0.1:{0} {1}\n  再開啟上面的連結。\n".format(
+        print(tr("  你是用 SSH 連進來的。請在自己的電腦另開終端機執行：\n    ssh -N -L {0}:127.0.0.1:{0} {1}\n  再開啟上面的連結。\n").format(
             link.split("/#")[0].rsplit(":", 1)[1], socket.gethostname()))
     elif not no_browser:
         webbrowser.open(link)
@@ -114,13 +116,14 @@ def main():
         if s and hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8", errors="replace")
     from . import cli
+    i18n.from_file(data_dir() / "agenthub.db")
     if sys.argv[1:2] and sys.argv[1] in cli.COMMANDS:
         sys.exit(cli.main(sys.argv[1:]))
-    ap = argparse.ArgumentParser(prog="agenthub", description="多 AI agent 指揮台", epilog="不用瀏覽器的指令：%s。後面加 -h 看用法。" % "、".join(cli.COMMANDS))
-    ap.add_argument("command", nargs="?", choices=["open", "serve", "usage"], default="open", help="open 在背景執行（預設），serve 在這個視窗執行，usage 印出用量")
+    ap = argparse.ArgumentParser(prog="agenthub", description=tr("多 AI agent 指揮台"), epilog=tr("不用瀏覽器的指令：%s。後面加 -h 看用法。") % listed(cli.COMMANDS))
+    ap.add_argument("command", nargs="?", choices=["open", "serve", "usage"], default="open", help=tr("open 在背景執行（預設），serve 在這個視窗執行，usage 印出用量"))
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--no-browser", action="store_true", help="不要自動開啟瀏覽器")
-    ap.add_argument("--days", type=int, default=7, help="usage 的天數，0 為全部")
+    ap.add_argument("--no-browser", action="store_true", help=tr("不要自動開啟瀏覽器"))
+    ap.add_argument("--days", type=int, default=7, help=tr("usage 的天數，0 為全部"))
     a = ap.parse_args()
     if a.command == "usage":
         return print_usage(a.days)
@@ -131,15 +134,15 @@ def main():
     if a.command == "open":
         hub = cli.Hub()
         if not url:
-            print("\n  正在啟動 AgentHub…", flush=True)
+            print(tr("\n  正在啟動 AgentHub…"), flush=True)
         try:
             hub.up(a.port)
         except cli.Fail as e:
             sys.exit("\n  %s\n" % e)
-        print("\n  AgentHub %s在背景執行。這個視窗可以關掉，要停止請在網頁左下角的選單按「關閉 AgentHub」。" % ("已經" if url else "開始"))
+        print((tr("\n  AgentHub 已經在背景執行。") if url else tr("\n  AgentHub 開始在背景執行。")) + tr("這個視窗可以關掉，要停止請在網頁左下角的選單按「關閉 AgentHub」。"))
         return show_link(hub.url + "/#key=" + key, a.no_browser)
     if url:
-        print("AgentHub 已經在執行。")
+        print(tr("AgentHub 已經在執行。"))
         return show_link(url + "/#key=" + key, a.no_browser)
     h = logging.handlers.RotatingFileHandler(str(data / "agenthub.log"), maxBytes=2_000_000, backupCount=2, encoding="utf-8")
     logging.basicConfig(level=logging.INFO, handlers=[h], format="%(asctime)s %(levelname)s %(message)s")
@@ -166,12 +169,12 @@ def main():
     threading.Thread(target=background, args=(db, usage, hub, app.events), daemon=True).start()
 
     link = hub.base_url + "/#key=" + key
-    print("\n  AgentHub 指揮台已啟動")
+    print(tr("\n  AgentHub 指揮台已啟動"))
     show_link(link, a.no_browser)
-    print("  要結束時按 Ctrl+C，或直接關閉這個視窗。", flush=True)
+    print(tr("  要結束時按 Ctrl+C，或直接關閉這個視窗。"), flush=True)
     while not stop.wait(1):
         pass
-    print("  正在停止…", flush=True)
+    print(tr("  正在停止…"), flush=True)
     hub.close()
     httpd.shutdown()
     httpd.server_close()

@@ -19,6 +19,7 @@ import threading
 import time
 
 from .paths import WINDOWS, write_private
+from .i18n import tr
 
 PROTOCOL = 1                 # 兩邊的 AgentHub 必須相同
 PORT = 8766
@@ -158,7 +159,7 @@ class Connection(http.client.HTTPConnection):
             raise
         if not secrets.compare_digest(got, self.fingerprint):
             self.close()
-            raise LinkError("對方的身分和邀請碼不符，已停止連線。請向開團隊的人要一份新的邀請。")
+            raise LinkError(tr("對方的身分和邀請碼不符，已停止連線。請向開團隊的人要一份新的邀請。"))
         self.sock.settimeout(self.after)
 
 
@@ -192,7 +193,7 @@ def reach(addrs, fingerprint, timeout=6):
             return got[0]
     if wrong:
         raise wrong[0]
-    raise LinkError("連不到對方的電腦。請確認他的 AgentHub 開著。你們不在同一個網路的話，請他打開「從任何地方加入」，再給你一份新的邀請。")
+    raise LinkError(tr("連不到對方的電腦。請確認他的 AgentHub 開著。你們不在同一個網路的話，請他打開「從任何地方加入」，再給你一份新的邀請。"))
 
 
 def addresses():
@@ -236,7 +237,7 @@ def parse_address(text, port=PORT):
         return m.group(1).lower(), int(m.group(2) or 443)
     m = re.fullmatch(r"\s*([A-Za-z0-9._-]+)(?::(\d{1,5}))?\s*", text or "")
     if not m or not 0 < int(m.group(2) or port) < 65536:
-        raise LinkError("位址的格式不對，請填像 192.168.1.20 或 192.168.1.20:8766")
+        raise LinkError(tr("位址的格式不對，請填像 192.168.1.20 或 192.168.1.20:8766"))
     return m.group(1), int(m.group(2) or port)
 
 
@@ -276,7 +277,7 @@ def decode_invite(text):
         if len(out["fingerprint"]) != 64:
             raise ValueError
     except (AttributeError, ValueError, KeyError, TypeError, LinkError):
-        raise LinkError("這不是有效的邀請碼。請把對方給你的整段文字貼上。")
+        raise LinkError(tr("這不是有效的邀請碼。請把對方給你的整段文字貼上。"))
     if out["v"] != PROTOCOL:
-        raise LinkError("你和對方的 AgentHub 版本不同，請兩邊都更新到最新版。")
+        raise LinkError(tr("你和對方的 AgentHub 版本不同，請兩邊都更新到最新版。"))
     return out

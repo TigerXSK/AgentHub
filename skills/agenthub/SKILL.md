@@ -22,8 +22,8 @@ Talk to the user in the language they use. The program prints its messages in th
 - If you have a tool that asks questions with options (such as AskUserQuestion in Claude Code), use it, so the user can choose instead of typing.
 - Let the user pick how far the agents may go, and explain the choices as they are, without choosing for them: `read` reads files; `edit` reads and edits files (only in each task's own folder); `auto` reads and edits files and runs commands. Everyone on the team can see what the user picked.
 - Use `--cap none` only when the user says there should be no limit.
-- Invite codes and web sign-in links work like passes. Never write them to files, commits or public places; give them only to the user.
-- You need internet access, write access to `~/.agenthub`, and permission to run a program in the background. If a sandbox blocks this, ask the user for permission instead of working around it.
+- Invite codes and web sign-in links work like passes. Never write them to files, commits or public places; give them only to the user. Putting the invite code in the `AH join` command as shown below is fine; the program needs it there. Don't wrap the command in a script to hide the code; the user has to be able to read what they approve.
+- You need internet access, write access to `~/.agenthub`, and permission to run a program in the background. If your commands run in a sandbox (as in Codex), run the `git` and `AH` commands below outside it from the start, asking the user for permission each time and saying in a few words what the command does. Inside the sandbox, Python may not be found and the background program stops when the command ends. Never work around a sandbox.
 - Don't turn on automatic start (`AH autostart on`) or change shell settings yourself. Do it only when the user asks.
 
 ## Join a team

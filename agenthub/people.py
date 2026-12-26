@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import REPO, link, quota, tools
+from . import REPO, carry, files as filelib, link, quota, tools
 from .adapters.base import Result, short
 from .db import new_id, now
 from .public import Public
@@ -543,14 +543,14 @@ class People:
                                   min(now(), float(w.get("ts") or now())), account=acc)
 
     # ---- 把一回合交給組員 ----
-    def run(self, c, prompt, mates, leader):
+    def run(self, c, prompt, mates, leader, give=None):
         """阻塞到做完為止；回傳 (結果, 改過的檔案)。"""
         m = c.member
         job = Job(c, {
             "turn": c.turn_id, "agent": m["remote"]["rid"], "mission": {"id": c.mission["id"], "title": c.mission["title"]},
             "leader": c.is_leader, "teammates": [x["name"] for x in mates if x["agent_id"] != m["agent_id"]],
             "leader_name": "" if c.is_leader else leader, "prompt": prompt, "model": m["use_model"], "effort": m["use_effort"],
-            "session": m["session_id"] or "", "job": c.job})
+            "session": m["session_id"] or "", "job": c.job, "give": give and {"age": now() - give["since"], "sent": give["sent"][-500:]}})
         with self.cond:
             self.jobs[job.turn] = job
             self.cond.notify_all()
@@ -685,6 +685,9 @@ class People:
         ok = bool(d.get("ok"))
         j.touched = [str(p)[:400] for p in (d.get("changed") or [])[:50]]
         j.result = Result(ok, text=str(d.get("text") or "")[:400000], error="" if ok else str(d.get("error") or tr("沒有說明原因"))[:4000], kind="" if ok else kind)
+        if ok and d.get("give") or d.get("left"):
+            up = [x for x in (d.get("give") or [])[:50] if isinstance(x, dict) and re.fullmatch(r"[0-9a-f]{32}", str(x.get("upload"))) and not filelib.is_secret(str(x.get("name")))]
+            j.c.give = [(self.hub.data / "uploads" / x["upload"], str(x["name"])) for x in up if (self.hub.data / "uploads" / x["upload"]).is_file()], [str(x)[:400] for x in (d.get("left") or [])[:50]]
         if d.get("notes"):
             self.hub.post(j.c.mission["id"], "system", j.c.agent["id"], str(d["notes"])[:8000], kind="notice")
         j.done.set()
@@ -895,7 +898,10 @@ class People:
             return [dict(m, dir="", project_dir="") for m in h.missions(q.get("archived") == "1") if self.visible(m["id"], pid)]
         if key == ("GET", "missions", 2):
             self._mission(parts[1], pid)
-            return self._strip(h.mission_view(parts[1], max(1, min(5000, int(q.get("limit", 200))))))
+            return self._strip(h.mission_view(parts[1], max(1, min(5000, int(q.get("limit", 200)))), str(q.get("agent") or "")))
+        if key == ("GET", "missions", 3) and sub == "carry":
+            self._mission(parts[1], pid)
+            return carry.look(h, parts[1], True)
         if key == ("GET", "missions", 3) and sub == "tree":
             self.may_browse(person, parts[1])
             return app.tree(parts[1], q, True)
@@ -906,10 +912,14 @@ class People:
             if not set(body.get("members") or []) <= ok:
                 raise Denied(tr("有 agent 目前沒有提供給團隊使用"))
             keep = ("title", "members", "leader_id", "leader_model", "models", "budget_usd", "stop_pct", "rules", "max_auto_turns", "peer_chat", "batch_reports", "caps", "people")
-            ups = app.take_uploads(body.get("uploads"))
+            ups, prev, note = app.take_uploads(body.get("uploads")), body.get("carry"), None
+            if isinstance(prev, dict):
+                self._mission(str(prev.get("mission")), pid)
+                more, note = carry.bring(h, str(prev["mission"]), prev, True)
+                ups += more
             m = h.create_mission({k: body[k] for k in keep if k in body}, person=pid)
             if str(body.get("text", "")).strip() or ups:
-                h.user_send(m["id"], str(body.get("text", "")), None, ups, person=pid)
+                h.user_send(m["id"], str(body.get("text", "")), None, ups, person=pid, note=note)
             return {"id": m["id"]}
         if key == ("PATCH", "missions", 2):
             self._manage(person, parts[1])

@@ -5,6 +5,7 @@
 import codecs
 import os
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -24,13 +25,15 @@ class TerminalError(RuntimeError):
 
 
 class Terminal:
-    def __init__(self, cwd, cols, rows, mission=""):
+    def __init__(self, cwd, cols, rows, mission="", run=None, env=None, title=""):
+        self.title = title
         self.id, self.cwd, self.mission, self.created = secrets.token_hex(8), str(cwd), mission, now()
         self.cond = threading.Condition()
         self.text, self.base, self.alive = "", 0, True       # base：text 第一個字在整段輸出裡的位置
         self.shell = _shell()
+        go = _with(self.shell, run) if run else self.shell
         self.size = _size(cols, rows)
-        self.pty = (_ConPty if WINDOWS else _Pty)(self.shell, self.cwd, *self.size)
+        self.pty = (_ConPty if WINDOWS else _Pty)(go, self.cwd, *self.size, env or {})
         threading.Thread(target=self._pump, name="terminal", daemon=True).start()
 
     def _pump(self):
@@ -76,7 +79,7 @@ class Terminal:
         self.pty.kill()
 
     def info(self):
-        return {"id": self.id, "cwd": self.cwd, "mission": self.mission, "alive": self.alive, "created": self.created,
+        return {"id": self.id, "cwd": self.cwd, "mission": self.mission, "alive": self.alive, "created": self.created, "title": self.title,
                 "shell": os.path.splitext(os.path.basename(self.shell[0]))[0], "cols": self.size[0], "rows": self.size[1]}
 
 
@@ -84,7 +87,7 @@ class Terminals:
     def __init__(self):
         self.all, self.lock = {}, threading.Lock()
 
-    def open(self, cwd, cols=80, rows=24, mission=""):
+    def open(self, cwd, cols=80, rows=24, mission="", **kw):
         with self.lock:
             for t in [t for t in self.all.values() if not t.alive]:
                 self.all.pop(t.id)
@@ -93,7 +96,7 @@ class Terminals:
             if not os.path.isdir(cwd):
                 raise TerminalError(tr("找不到資料夾：%s") % cwd)
             try:
-                t = Terminal(cwd, cols, rows, mission)
+                t = Terminal(cwd, cols, rows, mission, **kw)
             except (OSError, AttributeError) as e:
                 raise TerminalError(tr("開不了終端機：%s") % e)
             self.all[t.id] = t
@@ -125,18 +128,35 @@ def _shell():
     return [sh if os.path.exists(sh) else shutil.which("bash") or "/bin/sh"]
 
 
+def _env(extra):
+    """自己用的終端機要有顏色；clean_env 關掉顏色是為了讀 agent 的輸出。"""
+    env = clean_env(**dict(extra))
+    if "NO_COLOR" not in os.environ:
+        env.pop("NO_COLOR", None)
+    return env
+
+
+def _with(shell, run):
+    """打開終端機就先執行 run；程式結束後留在 shell 裡，可以接著打別的指令。"""
+    if not WINDOWS:
+        return [shell[0], "-c", "%s; exec %s" % (shlex.join(run), shlex.quote(shell[0]))]
+    if os.path.basename(shell[0]).lower().startswith("cmd"):
+        return '%s /d /k "%s"' % (subprocess.list2cmdline(shell[:1]), subprocess.list2cmdline(run))        # cmd 只認最外層這一對引號
+    return shell + ["-NoExit", "-Command", "& " + " ".join("'%s'" % x.replace("'", "''") for x in run)]
+
+
 class _Pty:
     """Linux／macOS。"""
     # 讓新的 shell 取得這個終端的控制權，Ctrl+C 才有作用；另開一個小程式來做，不在多執行緒的程式裡直接 fork
     TAKE = "import fcntl,os,sys,termios;fcntl.ioctl(0,termios.TIOCSCTTY,0);os.execvp(sys.argv[1],sys.argv[1:])"
 
-    def __init__(self, shell, cwd, cols, rows):
+    def __init__(self, shell, cwd, cols, rows, extra=()):
         import pty
         self.fd, child = pty.openpty()
         self.lock = threading.Lock()
         try:
             self.resize(cols, rows)
-            env = dict(clean_env(), TERM="xterm-256color", COLORTERM="truecolor")
+            env = dict(_env(extra), TERM="xterm-256color", COLORTERM="truecolor")
             self.p = subprocess.Popen([sys.executable, "-I", "-c", self.TAKE] + shell, cwd=cwd, env=env, stdin=child, stdout=child, stderr=child,
                                       start_new_session=True, close_fds=True)
         except Exception:
@@ -184,7 +204,7 @@ class _Pty:
 class _ConPty:
     """Windows 10 1809 以後內建的虛擬終端。"""
 
-    def __init__(self, shell, cwd, cols, rows):
+    def __init__(self, shell, cwd, cols, rows, extra=()):
         import ctypes
         import msvcrt
         from ctypes import wintypes as w
@@ -235,9 +255,9 @@ class _ConPty:
         si, pi = StartupInfo(), ProcessInfo()
         # 明確指定「沒有標準輸入輸出」，否則 AgentHub 自己被重新導向時，shell 會寫到那裡去而不是這個終端
         si.cb, si.flags, si.attrs = ctypes.sizeof(si), 0x100, ctypes.addressof(attrs)
-        env = "".join("%s=%s\0" % kv for kv in sorted(clean_env().items(), key=lambda x: x[0].upper())) + "\0"
+        env = "".join("%s=%s\0" % kv for kv in sorted(_env(extra).items(), key=lambda x: x[0].upper())) + "\0"
         k.SetConsoleCtrlHandler(None, False)        # AgentHub 若在背景啟動，子程式會一起忽略 Ctrl+C；在這裡恢復
-        done = k.CreateProcessW(None, ctypes.create_unicode_buffer(subprocess.list2cmdline(shell)), None, None, False, 0x00080400,
+        done = k.CreateProcessW(None, ctypes.create_unicode_buffer(shell if isinstance(shell, str) else subprocess.list2cmdline(shell)), None, None, False, 0x00080400,
                                 ctypes.create_unicode_buffer(env, len(env)), cwd, ctypes.byref(si), ctypes.byref(pi))
         err = ctypes.get_last_error()
         k.DeleteProcThreadAttributeList(attrs)

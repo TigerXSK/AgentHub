@@ -90,6 +90,7 @@ export function agentDialog(cur, preset) {
           ["demo", "custom", "live"].includes(p.id) ? (p.id === "custom" ? h("p", { class: "note" }, icon("info"), tr("自訂指令能做什麼由它自己決定，AgentHub 無法限制。")) : null)
             : h("fieldset", { style: { border: 0, padding: 0, margin: 0 } }, h("legend", { style: { "font-weight": 600, "font-size": "14px", "margin-bottom": "5px" } }, withHelp(h("span", {}, tr("權限")), tr("決定他能不能改檔案、執行指令。不確定時先選中間的，不夠用再放寬。"))), h("div", { class: "radio" }, perms.map((k) => h("label", {}, h("input", { type: "radio", name: "perm", checked: (apiKind && c.permission !== "read" ? "edit" : c.permission) === k, onchange: () => { c.permission = k; } }), h("span", {}, PERM[k][0], h("small", {}, (p.id === "codex" && PERM_CODEX[k]) || PERM[k][1])))))),
           ["claude", "codex"].includes(p.id) && toggle(tr("載入我自己的 MCP 與外掛設定"), !!c.config.user_mcp, (v) => { c.config.user_mcp = v; }, tr("預設關閉。開啟後每回合會多用一些 token。")),
+          ["claude", "codex"].includes(p.id) && toggle(tr("他可以自己再開 subagent"), !!c.config.subagents, (v) => { c.config.subagents = v; }, tr("預設關閉。subagent 是他臨時分身出去做事的小幫手，會多用額度，做了什麼也不會一一列出來。")),
           p.sandbox === "elevated" && !c.config.account && toggle(tr("可以執行裝在我個人資料夾的程式，例如 Python"), !!c.config.user_sandbox, (v) => { c.config.user_sandbox = v; }, tr("你的 Codex 用獨立帳號隔離，比較安全，但那個帳號執行不了裝在個人資料夾的程式。開啟後，這個 agent 改用 Codex 的一般沙箱，隔離較弱。")),
           h("p", { class: "muted small" }, tr("「儲存並測試」會再送一句話給他，確認登入和模型都能用。會花一點點額度，結果顯示在他的卡片上。")),
         ],
@@ -131,7 +132,7 @@ export function teamView() {
   const draw = () => {
     const list = active().filter((a) => !a.owner), main = S.providers.filter((p) => ["claude", "codex", "antigravity"].includes(p.id)), more = S.providers.filter((p) => p.api);
     fill(page,
-      h("header", {}, h("div", {}, h("h1", {}, tr("我的 agent")), h("p", {}, tr("agent 就是幫你做事的 AI。把不同公司的 AI 加進來，每次開任務時再決定誰參加、誰當 leader。要找人一起工作，請到「組員」頁。"))), button(tr("加入 agent"), () => agentDialog(), { class: "primary", icon: "plus" })),
+      h("header", {}, h("div", {}, h("h1", {}, tr("我的 agent")), h("p", {}, tr("agent 就是幫你做事的 AI。把不同公司的 AI 加進來，每次開任務時再決定誰參加、誰當 leader。每個任務都是新的對話，他不記得其他任務的內容；要接著做，開新任務時選「接續之前的任務」。"))), button(tr("加入 agent"), () => agentDialog(), { class: "primary", icon: "plus" })),
       h("section", {}, list.length ? h("div", { class: "agents" }, list.map(card)) : h("div", { class: "card" }, empty(tr("還沒有 agent"), tr("從下面選一家開始。")))),
       h("section", {}, h("div", { class: "cardhead", style: { "margin-bottom": "10px" } }, withHelp(h("h2", {}, tr("這台電腦上可用的 AI")), [tr("AgentHub 直接用你電腦上已經裝好、登入好的 Claude Code 和 Codex，不會看到你的密碼。"), tr("剛安裝或剛登入，按「重新偵測」。同一家想用第二個帳號，按「加另一個帳號」，額度會分開算。")]), button(tr("重新偵測"), (e) => redetect(e.currentTarget), { class: "tiny", icon: "refresh", size: 14 })), h("div", { class: "providers" }, main.map(provCard))),
       h("section", {}, h("h2", {}, tr("用 API key 或本機模型")), h("div", { class: "card provlist" }, more.map(provRow))),
@@ -153,7 +154,7 @@ export function teamView() {
   }
 
   async function copy(a) {
-    let n = 2; while (active().some((x) => x.name === a.name + " " + n)) n++;
+    let n = 2; while (S.agents.some((x) => !x.archived && x.name === a.name + " " + n)) n++;
     const b = await act(null, () => api("POST", "agents", { name: a.name + " " + n, provider: a.provider, model: a.model, effort: a.effort, role: a.role, permission: a.permission, config: a.config }));
     if (b) { await refresh(); draw(); agentDialog(b); }
   }

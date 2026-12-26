@@ -210,10 +210,12 @@ export function termPane(ctx) {
     for (const i of list.filter((x) => x.mission === ctx.id && x.alive)) add(i);
     if (all.length) pick(all.at(-1)); else draw();
   }
-  async function make(who) {
-    const info = await act(null, () => api("POST", "terminals", { mission: ctx.id, who, ...termSize(stage) }));
+  async function make(who, talk) {
+    const info = await act(null, () => api("POST", "terminals", { mission: ctx.id, who, talk, ...termSize(stage) }));
     if (info) { pick(add(info)); }
   }
+  /** 打開某個 agent 的對話（副本）。 */
+  async function talk(who) { if (!started) ready = start(); await ready; await make(who, true); }
   function plus(e) {
     const d = ctx.data(), mine = d.members.filter((x) => !x.owner);
     if (d.mission.project_dir && !d.mission.split || mine.length < 2) return make(mine[0]?.agent_id);
@@ -233,12 +235,12 @@ export function termPane(ctx) {
   }
   function draw() {
     if (!started) { ready = start(); return; }
-    const mine = ctx.data().members.filter((x) => !x.owner), name = (t) => ctx.data().mission.project_dir && !ctx.data().mission.split ? t.info.shell : mine.find((x) => x.dir && (t.info.cwd.toLowerCase() + "/").replaceAll("\\", "/").startsWith(x.dir.toLowerCase().replaceAll("\\", "/") + "/"))?.name || t.info.shell;
+    const mine = ctx.data().members.filter((x) => !x.owner), name = (t) => t.info.title ? t.info.title : ctx.data().mission.project_dir && !ctx.data().mission.split ? t.info.shell : mine.find((x) => x.dir && (t.info.cwd.toLowerCase() + "/").replaceAll("\\", "/").startsWith(x.dir.toLowerCase().replaceAll("\\", "/") + "/"))?.name || t.info.shell;
     fill(tabs, all.map((t) => h("span", { class: "t-tab" + (t === cur ? " on" : "") }, h("button", { type: "button", role: "tab", "aria-selected": String(t === cur), title: t.info.shell + "\n" + t.info.cwd, onclick: () => pick(t) }, icon("term", 15), name(t) + (t.dead ? tr("（已結束）") : "")),
       h("button", { type: "button", class: "bare", "aria-label": tr("關閉這個終端機"), title: tr("關閉"), onclick: () => shut(t) }, icon("x", 13)))),
     all.length ? h("button", { type: "button", class: "bare", "aria-label": tr("開新的終端機"), title: tr("開新的終端機"), "aria-haspopup": "menu", onclick: plus }, icon("plus", 16)) : null);
     tabs.hidden = !all.length;
     if (!all.length) fill(stage, empty(tr("終端機"), tr("在任務資料夾裡執行指令，看 agent 寫好的程式跑起來的樣子。"), h("button", { type: "button", class: "btn primary", onclick: plus }, icon("plus"), tr("開啟終端機"))));
   }
-  return { el, draw, focus: () => cur?.term?.focus(), openFirst: () => ready?.then(() => { if (!all.length) stage.querySelector("button")?.click(); }), refresh: () => {}, close: () => { for (const t of all) t.term?.close(); } };
+  return { el, draw, talk, focus: () => cur?.term?.focus(), openFirst: () => ready?.then(() => { if (!all.length) stage.querySelector("button")?.click(); }), refresh: () => {}, close: () => { for (const t of all) t.term?.close(); } };
 }

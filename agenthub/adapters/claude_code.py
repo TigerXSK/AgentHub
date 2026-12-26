@@ -120,6 +120,10 @@ class ClaudeCode(Adapter):
                     pass
         return model_list(got)
 
+    def reopen(self, agent, sid, model):
+        """在終端機接著聊的指令：開一份副本，原本那段對話不受影響。"""
+        return [agent["config"].get("path") or self.find(), "--resume", sid, "--fork-session", "--model", model]
+
     def command(self, t, mcp_file):
         exe = t.agent["config"].get("path") or self.find()
         a = [exe, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
@@ -132,16 +136,19 @@ class ClaudeCode(Adapter):
             a += ["--settings", json.dumps({"permissions": {"blockReadsOutsideWorkingDirectories": True}})]
         if mcp_file:
             a += ["--mcp-config", mcp_file]
+        subs = ["Agent"] if t.agent["config"].get("subagents") else []         # 自己再開 subagent：預設不行，用量才看得清楚
         if t.permission == "read":
-            a += ["--permission-mode", "dontAsk", "--tools", ",".join(READ_TOOLS),
-                  "--allowedTools", ",".join(READ_TOOLS + [HUB_TOOLS])]
+            a += ["--permission-mode", "dontAsk", "--tools", ",".join(READ_TOOLS + subs),
+                  "--allowedTools", ",".join(READ_TOOLS + subs + [HUB_TOOLS])]
         elif t.permission == "edit":
-            a += ["--permission-mode", "acceptEdits", "--tools", ",".join(EDIT_TOOLS),
-                  "--allowedTools", ",".join(READ_TOOLS + [HUB_TOOLS])]
+            a += ["--permission-mode", "acceptEdits", "--tools", ",".join(EDIT_TOOLS + subs),
+                  "--allowedTools", ",".join(READ_TOOLS + subs + [HUB_TOOLS])]
         elif t.permission == "auto":
-            a += ["--permission-mode", "auto", "--allowedTools", ",".join(READ_TOOLS + [HUB_TOOLS])]
+            a += ["--permission-mode", "auto", "--allowedTools", ",".join(READ_TOOLS + subs + [HUB_TOOLS])]
         else:
             a += ["--permission-mode", "bypassPermissions"]
+        if not subs and t.permission in ("auto", "full"):
+            a += ["--disallowedTools", "Agent,Task"]
         for d in t.extra_dirs:
             a += ["--add-dir", d]
         if t.session_id:

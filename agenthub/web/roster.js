@@ -10,7 +10,7 @@ export const baseName = (p) => PRODUCTS[p.id] || p.label.replace(/ API$|（.*$| 
 /** 名字不能重複，重複就加上號碼。 */
 export function freeName(base, but) {
   let n = base, i = 2;
-  while (active().some((a) => a.name.toLowerCase() === n.toLowerCase() && a.id !== but)) n = base + " " + i++;
+  while (S.agents.some((a) => !a.archived && a.name.toLowerCase() === n.toLowerCase() && a.id !== but)) n = base + " " + i++;
   return n;
 }
 /** 預設用哪個模型：這個帳號能用的裡面，建議的那個，沒有就第一個。 */

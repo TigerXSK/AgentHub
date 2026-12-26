@@ -167,11 +167,18 @@ class Codex(Adapter):
                 return capture([exe, "sandbox", *self.walls(False), "-P", "agenthub", "-C", os.path.join(d, "in"), "--", *args], timeout=30, env=env)[1]
             return "seen-in" in see("a.txt") and "seen-out" not in see("../out/a.txt")
 
+    def reopen(self, agent, sid, model):
+        """在終端機接著聊的指令：開一份副本，原本那段對話不受影響。"""
+        exe = agent["config"].get("path") or self.find()
+        alone = "--no-daemon" in capture([exe, "fork", "--help"], timeout=15)[1]        # 桌面版附的 Codex 沒有背景服務，要單獨執行
+        return [exe, "fork", *(["--no-daemon"] if alone else []), "-m", model, sid]
+
     def command(self, t):
         exe = t.agent["config"].get("path") or self.find()
         a = [exe, "exec", "--json", "--skip-git-repo-check", "-C", t.cwd, "-m", t.model]
         if t.effort:
             a += ["-c", "model_reasoning_effort=" + t.effort]
+        a += ["--enable" if t.agent["config"].get("subagents") else "--disable", "multi_agent"]       # 自己再開 subagent：預設不行
         walls = t.inside and t.permission in ("read", "edit")
         if t.inside or not t.agent["config"].get("user_mcp"):
             a.append("--ignore-user-config")   # 不載入桌面版的外掛與 MCP；登入不受影響

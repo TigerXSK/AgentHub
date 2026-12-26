@@ -58,6 +58,18 @@ Type `/` in the message box to list commands such as `/compact`, `/model` and `/
 
 If a term has a "?" next to it, hover or click for an explanation.
 
+**How much of the conversation to show.** Switch at the top of a task:
+
+- **Leader only** (default): your conversation with the leader. What the other agents say to each other is folded into one line you can open. Decisions waiting for you, errors and files for you are always shown.
+- **Everything**: every message between agents.
+- **One agent**: click the arrow beside the task name on the left, then the agent's name. You see the work it received, the steps it took and what it reported, and you can write to it directly.
+
+This only changes what you see, not how the agents work or what it costs.
+
+**Carry on in a terminal.** For Claude Code and Codex on your own computer, choose "Open this conversation in a terminal" from the agent's "⋯" menu. It opens a copy of the conversation in the original tool. What you say there does not come back to the task or count toward its usage, but it does use the same account's limits. Closing the terminal doesn't affect the agent's work.
+
+**Continue an earlier task.** Every task is a new conversation, and agents don't remember other tasks. To carry on, press "Continue an earlier task" when you start a new one, or "Continue in a new task…" in the menu of the task name. It brings in the earlier conclusion and the files you tick. The conversation itself is not carried over, which saves usage.
+
 **Archiving and deleting.** Use "⋯" next to a task to archive it. That only hides it from the list; the conversation and files stay. "Show archived" below the list brings it back, and you can unarchive it. Only archived tasks can be deleted permanently: the conversation is erased and can't be recovered, the task folder is deleted only if you tick the box, and your project folder and usage that was already counted are never touched.
 
 ![Dark mode and file preview](docs/files-dark.png)
@@ -227,6 +239,8 @@ Other `/` commands of Claude Code and Codex are not passed on.
 
 - Normally you only talk to the leader. You can also write to one agent directly, or to everyone.
 - Agents are woken only when there is something new for them, so idle agents use nothing. The leader reads the results of assigned work once all of it is in. If everyone has stopped but the task isn't finished, the leader is reminded once.
+- When the leader lacks hands or skills, it can propose a helper and say which AI, what for and why. The helper joins only after you press "Add". It takes part in this task only, has the same permissions as the leader, and a task can have at most 3.
+- When an agent finishes assigned work, the files it made or changed in that turn are attached to its report, so they also reach other computers. The limit is 20 files and 50 MB at a time; anything beyond that is listed by name.
 - Files are copied to the recipient's `inbox` with a version number and a hash; files with the same name never overwrite each other. The limit is 500 MB per file.
 - Files delivered to you appear in the conversation and in the "Files for you" folder inside the task folder.
 - Agents can only send files from their own work folder. Files such as `.env` and keys are blocked.
@@ -242,6 +256,8 @@ Set for each agent:
 | Can edit files (default) | Change files in the work folder. Claude Code can't run commands; Codex runs them inside its sandbox |
 | Can edit files and run commands | Checked by Claude Code's or Codex's own automatic review |
 | No restrictions | Can do anything without asking you. Use it only where breaking things doesn't matter |
+
+Claude Code and Codex can both start subagents, temporary helpers of their own. They use more of your plan and what they do isn't listed step by step, so this is off by default. You can turn it on in the agent's settings.
 
 By default every agent has its own folder. To have everyone work in one folder, press "Separate folders" when you start a task and choose "Choose a project folder…".
 

@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import branches
 from . import files as filelib
-from . import quota, tools, vendors
+from . import carry, helpers, quota, tools, vendors
 from .accounts import Accounts, homes
 from .adapters import build
 from .adapters.base import Result, Turn, short
@@ -73,6 +73,8 @@ class Ctx:
         self.split = bool(mission["split"]) and not agent["owner"]          # 他有自己的 git 分支
         self.cwd = mission["project_dir"] or member["dir"]        # 用分支時，開工前會換成他自己的那一份
         self.job = self.focus = ""   # job="compact"：這一回合只壓縮對話，focus 是要保留的重點
+        self.give = None             # 要附在回報裡的檔案：([(路徑, 名稱)], [沒附上的])
+        self.helper = helpers.allowed(None, mission, agent)
         self.packed = None           # 這一回合壓縮過：{before, after}
         self.was = ("idle", "")      # 壓縮前的狀態，做完要還原
 
@@ -460,7 +462,7 @@ class Hub:
         for k in ("path", "command", "base_url", "key_env", "folder", "kind"):
             if k in d.get("config", {}):
                 cfg[k] = str(d["config"][k]).strip()
-        for k in ("user_mcp", "user_sandbox"):
+        for k in ("user_mcp", "user_sandbox", "subagents"):
             if k in d.get("config", {}):
                 cfg[k] = bool(d["config"][k])
         for k in ("pace", "cost", "grow"):
@@ -700,6 +702,19 @@ class Hub:
         except branches.BranchError as e:
             raise HubError(str(e))
 
+    def talk(self, mid, aid):
+        """在終端機打開某個 agent 在這個任務裡的對話：(要執行的指令, 資料夾, 環境變數, 名稱)。開的是副本，他還在工作也沒關係。"""
+        m, x = self.mission(mid), self.member(mid, aid)
+        if not x or x["owner"]:
+            raise HubError(tr("只能打開自己電腦上的 agent 的對話"))
+        a, ad = self.agent(aid), self.adapters[x["provider"]]
+        if not hasattr(ad, "reopen"):
+            raise HubError(tr("%s 的對話不能在終端機打開") % ad.label)
+        if not x["session_id"]:
+            raise HubError(tr("%s 在這個任務還沒有對話") % x["name"])
+        home = self.accounts.home(x["account"])
+        return ad.reopen(a, x["session_id"], x["use_model"]), self.workdir(m, x), {ad.home_env: home} if home else {}, tr("%s 的對話（副本）") % x["name"]
+
     def workdir(self, m, x):
         """agent 實際工作的資料夾：自己的、共用的專案，或專案裡自己那個分支。"""
         if not m["project_dir"]:
@@ -843,6 +858,7 @@ class Hub:
             if m["split"]:
                 branches.forget(m["project_dir"], mine)
             left = str(trash) if trash.exists() else ""
+        helpers.follow(self, mid, True)
         self.notify("missions")
         self._changed(mid)
         return {"ok": True, "left": left}
@@ -898,6 +914,8 @@ class Hub:
             self._system(mid, tr("leader 換成 %s。") % self.agent(d["leader_id"])["name"])
         if kw.get("archived"):
             self.pause(mid)
+        if "archived" in kw:
+            helpers.follow(self, mid, bool(kw["archived"]))
         if kw:
             self.db.update("missions", {"id": mid}, updated=now(), **kw)
         if "budget_usd" in kw:
@@ -1018,7 +1036,8 @@ class Hub:
         """只給使用者看的系統訊息，不會送給 agent。"""
         self.post(mid, "system", LOG, text, kind="system", meta=json.dumps({"level": level}))
 
-    def user_send(self, mid, text, to=None, uploads=(), person=""):
+    def user_send(self, mid, text, to=None, uploads=(), person="", note=None):
+        """note：從之前的任務帶過來的結論（見 carry.bring）。"""
         m = self.mission(mid)
         text = text.strip()
         if not text and not uploads:
@@ -1033,7 +1052,7 @@ class Hub:
         for x in mems:
             if x["state"] == "error":
                 self._set_state(mid, x["agent_id"], "idle", "")
-            self.post(mid, USER, x["agent_id"], text or tr("（請看附件）"), files=[_fref(f, x["agent_id"]) for f in got], person=person)
+            self.post(mid, USER, x["agent_id"], text or tr("（請看附件）"), files=[_fref(f, x["agent_id"]) for f in got], person=person, **({"meta": json.dumps({"from": note}, ensure_ascii=False)} if note else {}))
         if m["status"] == "paused":      # 暫停中傳訊息＝帶著新指示繼續；先放好訊息才恢復，新舊內容會在同一回合處理
             self.resume(mid)
 
@@ -1051,6 +1070,11 @@ class Hub:
         if not self.db.update("approvals", {"id": approval_id, "status": "pending"}, status="answered", answer=full, decided_ts=now(), person=person):
             raise HubError(tr("這個問題已經處理過了"))          # 兩個人同時回答時，只算先到的
         self.db.update("missions", {"id": a["mission_id"]}, auto_turns=0)
+        if json.loads(a["data"] or "{}").get("helper") and answer == json.loads(a["options"])[0]:
+            try:
+                full += "\n" + tr("「%s」已經加入，可以用 assign_task 派工作給他。") % helpers.join(self, a)
+            except HubError as e:
+                full += "\n" + tr("但是沒有加成功：%s") % e
         self.post(a["mission_id"], USER, a["agent_id"], full, kind="decision", person=person,
                   meta=json.dumps({"approval": approval_id, "title": a["title"]}, ensure_ascii=False))
 
@@ -1462,10 +1486,11 @@ class Hub:
             scratch.mkdir(parents=True, exist_ok=True)
             mates = self.members(mid)
             leader = next((m["name"] for m in mates if m["agent_id"] == c.mission["leader_id"]), "")
-            agent = dict(c.agent, is_leader=c.is_leader, hub_tools=tools.visible(c.is_leader, c.split),
+            agent = dict(c.agent, is_leader=c.is_leader, hub_tools=tools.visible(c.is_leader, c.split, c.helper),
                          teammates=[m["name"] for m in mates if m["agent_id"] != aid],
                          leader_name="" if c.is_leader else leader)
             prompt, brief = (c.focus, None) if c.job else self._prompt(c, ad)
+            want = carry.due(self, c)
             t = None if away else Turn(
                      agent=agent, prompt=prompt, cwd=cwd, model=c.member["use_model"], effort=c.member["use_effort"],
                      permission=c.member["permission"], session_id=c.member["session_id"] or "", home=self.accounts.home(c.account),
@@ -1473,7 +1498,7 @@ class Hub:
                      mcp_url=self.base_url + "/mcp" if ad.mcp else "", mcp_token=c.token, scratch=str(scratch),
                      call_tool=lambda n, a: self.call_tool(c, n, a)[0], cancel=c.cancel,
                      emit=lambda kind, /, **kw: self._emit(c, kind, kw))
-            r, touched = self.people.run(c, prompt, mates, leader) if away else ((ad.compact if c.job else ad.run)(t), [])
+            r, touched = self.people.run(c, prompt, mates, leader, want) if away else ((ad.compact if c.job else ad.run)(t), [])
             if c.cancel.is_set() and not r.ok:
                 r.kind = "cancelled"
             if r.ok and not c.job and not ad.mcp and not ad.id.startswith("api-") and not away:
@@ -1483,6 +1508,11 @@ class Hub:
                                rules_ack=0 if c.packed or c.job else c.mission["rules_version"], brief=None if c.packed or c.job else brief)
             if not away and not c.job:
                 touched = filelib.changed(before, filelib.snapshot(cwd))
+                want = r.ok and not c.waiting and carry.due(self, c)         # 再問一次：這一回合可能已經用 send_files 交了
+                if want:
+                    past = self.db.all("SELECT changed FROM turns WHERE mission_id=? AND agent_id=? AND started>=?", mid, aid, want["since"])
+                    give, left = carry.collect(cwd, touched, [n for x in past for n in json.loads(x["changed"] or "[]")], want)
+                    c.give = [(p, p.name) for p in give], left
             if c.split:
                 self._keep_work(c.mission, c.member, "%s: %s" % (c.agent["name"], c.mission["title"]))
         except HubError as e:
@@ -1582,6 +1612,10 @@ class Hub:
         meta = {"turn": c.turn_id, "files": touched}
         text = text or tr("（沒有文字回答）")
         asks = {m["sender"]: m for m in c.msgs if m["expect_reply"] and m["kind"] != "task" and m["sender"] not in (USER, "system")}
+        todo = [] if c.is_leader else self.db.all("SELECT * FROM tasks WHERE mission_id=? AND assignee=? AND status IN ('doing','blocked') ORDER BY id", mid, aid)
+        files, left = ({}, []) if c.is_leader or c.waiting else carry.deliver(self, c, {t["creator"] for t in todo} | set(asks))
+        if left:
+            meta["left"] = left[:50]
         mj = json.dumps(meta, ensure_ascii=False)
         if c.is_leader:
             for who, m in asks.items():
@@ -1593,17 +1627,16 @@ class Hub:
             self.post(mid, aid, LOG, text, kind="note", meta=mj)
             return
         sent = False
-        todo = self.db.all("SELECT * FROM tasks WHERE mission_id=? AND assignee=? AND status IN ('doing','blocked') ORDER BY id", mid, aid)
         for creator in dict.fromkeys(t["creator"] for t in todo):
             mine = [t for t in todo if t["creator"] == creator]
             with self.db.tx():       # 狀態和回報要同時生效，否則 leader 可能沒收齊就先開工
                 self.db.run("UPDATE tasks SET status='review', updated=? WHERE mission_id=? AND assignee=? AND creator=? AND status='doing'",
                             now(), mid, aid, creator)
-                self.post(mid, aid, creator, text, kind="report", task_id=mine[0]["id"],
+                self.post(mid, aid, creator, text, kind="report", task_id=mine[0]["id"], files=files.pop(creator, []),
                           meta=json.dumps(dict(meta, tasks=[[t["num"], t["title"]] for t in mine]), ensure_ascii=False))
             sent = True
         for who, m in asks.items():
-            self.post(mid, aid, who, text, kind="reply", reply_to=m["id"], meta=mj)
+            self.post(mid, aid, who, text, kind="reply", reply_to=m["id"], meta=mj, files=files.pop(who, []))
             sent = True
         if any(m["sender"] == USER for m in c.msgs) and not todo:
             self.post(mid, aid, USER, text, meta=mj)
@@ -1735,7 +1768,8 @@ class Hub:
                          "小事自己做就好，不必硬要分派。分派時依專長與費用挑人，並注意剩餘額度（team_status）。"
                          "指派完就結束這一回合，不要空等；結果收齊後指揮台會叫醒你。"))
         else:
-            lines.append(tr("leader 是「%s」。收到任務就完成它；你最後的回答會自動回報給指派的人，不必另外再傳一次。") % lead)
+            lines.append(tr("leader 是「%s」。收到任務就完成它；你最後的回答會自動回報給指派的人，不必另外再傳一次。") % lead
+                         + ("" if c.split else tr("做好的檔案也會自動附上，不用另外傳。")))
         if c.agent["role"]:
             lines.append(tr("你的專長與職責：") + c.agent["role"])
         lines += ["", tr("## 團隊")]
@@ -1766,7 +1800,9 @@ class Hub:
         if ad.mcp or ad.id.startswith("api-"):
             lines.append(tr("用 agenthub 的工具傳訊息（send_message）、傳檔案（send_files）、問使用者（ask_user）、看狀態（team_status）。"))
         else:
-            lines.append(tools.protocol(c.is_leader, c.split))
+            lines.append(tools.protocol(c.is_leader, c.split, c.helper))
+        if c.helper:
+            lines.append(tr("人手或專長真的不夠時，用 request_helper 提議加一個幫手；使用者同意才會加入。小事不用加人。"))
         if c.is_leader:
             lines.append(tr("要交付給使用者的檔案，用 send_files 傳給「使用者」") + (tr("；已經放在專案資料夾裡的不用傳。") if c.mission["project_dir"] else tr("。")))
         lines.append(tr("請用使用者的語言回答。"))
@@ -1844,7 +1880,7 @@ class Hub:
             head = self._human(m, c) + tr("說：")
         else:
             head = tr("隊友「%s」%s：") % (who, tr("回覆你") if m["kind"] == "reply" else tr("問你（你最後的回答會自動送回給他，不用再另外傳訊息）") if m["expect_reply"] else tr("告訴你"))
-        body = m["body"]
+        body = m["body"] + (carry.block(meta["from"]) if meta.get("from") else "")
         if len(body) > limit:       # 太長的內容改放檔案，避免中段被 CLI 截斷
             p = Path(c.member["dir"]) / "inbox" / ("message-%d.md" % m["id"])
             p.write_text(body, encoding="utf-8")
@@ -1856,6 +1892,8 @@ class Hub:
             text += tr("\n期限：") + datetime.fromtimestamp(abs(task["due"])).strftime("%m-%d %H:%M")
         for f in json.loads(m["files"] or "[]"):
             text += tr("\n附件：%s（%s，第 %d 版，sha256 %s）") % (self._where(c, f["path"]) if f.get("path") else f["name"], filelib.human_size(f["size"]), f["version"], f["sha256"][:12])
+        if meta.get("left"):
+            text += tr("\n還有 %d 個檔案太大或太多，沒有附上：%s。需要的話，請他用 send_files 傳。") % (len(meta["left"]), listed(meta["left"][:10]))
         return text
 
     def _human(self, m, c):
@@ -2020,6 +2058,16 @@ class Hub:
         self.notify("missions")
         return tr("已送給使用者（紀錄 #%d）。請結束這一回合，使用者決定後會自動通知你。在那之前不要進行需要授權的動作。") % i
 
+    def _tool_request_helper(self, c, a):
+        if not c.helper:
+            raise HubError(tr("只有 leader 可以提議加幫手"))
+        text, asked = helpers.ask(self, c, a)
+        if asked:
+            c.waiting = True
+            self._changed(c.mission["id"])
+            self.notify("missions")
+        return text
+
     def _tool_assign_task(self, c, a):
         mid = c.mission["id"]
         m = self._who(c, a["to"])[0]
@@ -2108,9 +2156,17 @@ class Hub:
             m["by"], m["people"] = self.people.name(m["creator"]), self.participants(m["id"]) if m["team"] else []
             m["running"] = sum(1 for k in list(self.running) if k[0] == m["id"])
             m["errors"] = self.db.val("SELECT count(*) FROM members WHERE mission_id=? AND state IN ('error','blocked')", m["id"])
+            m["crew"] = []
+        by = {m["id"]: m for m in rows}
+        for x in self.db.all("""SELECT b.mission_id, b.agent_id id, b.state, a.name, a.color FROM members b JOIN agents a ON a.id=b.agent_id JOIN missions s ON s.id=b.mission_id
+                WHERE s.archived=? ORDER BY b.agent_id<>s.leader_id, a.ord, a.created""", int(archived)):
+            m = by.get(x.pop("mission_id"))
+            if m:
+                m["crew"].append(dict(x, state="running" if (m["id"], x["id"]) in self.running else "idle" if x["state"] == "running" else x["state"]))
         return rows
 
-    def mission_view(self, mid, limit=200):
+    def mission_view(self, mid, limit=200, who=""):
+        """who：只看某個 agent 收到和送出的訊息，連同他每一回合做的步驟。"""
         m = self.mission(mid)
         members = self.members(mid)
         for x in members:
@@ -2128,14 +2184,16 @@ class Hub:
             x["compact_focus"] = self.adapters[x["provider"]].focus
             x["compacts"], x["ctx_need"] = self.adapters[x["provider"]].compacts, self.needs_compact(x)
             x["priced"] = x["provider"] in FREE or bool(_priced(x["use_model"]))
-        msgs = self.db.all("SELECT * FROM (SELECT * FROM messages WHERE mission_id=? ORDER BY id DESC LIMIT ?) ORDER BY id", mid, limit)
-        turns = self.db.all("SELECT * FROM turns WHERE mission_id=? ORDER BY id DESC LIMIT 200", mid)
+        only, mark = ("mission_id=? AND (sender=? OR recipient=? OR kind='files' AND meta LIKE ?)", [mid, who, who, '%"' + who + '"%']) if who else ("mission_id=?", [mid])
+        msgs = self.db.all("SELECT * FROM (SELECT * FROM messages WHERE %s ORDER BY id DESC LIMIT ?) ORDER BY id" % only, *mark, limit)
+        turns = self.db.all("SELECT * FROM turns WHERE mission_id=? AND ? IN ('',agent_id) ORDER BY id DESC LIMIT 200", mid, who)
+        steps = {t["id"]: self.db.all("SELECT * FROM (SELECT id, ts, kind, title FROM activity WHERE turn_id=? ORDER BY id DESC LIMIT 40) ORDER BY id", t["id"]) for t in turns[:40]} if who else {}
         ids = [t["id"] for t in turns if t["status"] == "running"]
         acts = {i: self.db.all("SELECT * FROM (SELECT * FROM activity WHERE turn_id=? ORDER BY id DESC LIMIT 6) ORDER BY id", i) for i in ids}
         s, limited = self.spent(mid), self.task_quota(self.members(mid))
         return {"quota": limited, "mission": dict(m, spent=self.bill(mid), tokens=[s[1], s[2], s[3]], people=self.participants(mid) if m["team"] else []), "members": members,
                 "messages": [_unpack(x, "files", "meta") for x in self._local(msgs, "body")],
-                "total_messages": self.db.val("SELECT count(*) FROM messages WHERE mission_id=?", mid),
+                "total_messages": self.db.val("SELECT count(*) FROM messages WHERE " + only, *mark), "steps": steps,
                 "tasks": self._local(self.db.all("SELECT * FROM tasks WHERE mission_id=? ORDER BY id", mid), "note"),
                 "files": [_unpack(x, "recipients") for x in self.db.all("SELECT * FROM files WHERE mission_id=? ORDER BY id DESC LIMIT 200", mid)],
                 "approvals": [_unpack(x, "options") for x in self.db.all("SELECT * FROM approvals WHERE mission_id=? ORDER BY id", mid)],

@@ -10,6 +10,7 @@ import { CONTEXT, askCompact, commandHelp, fullness, longness, parseCommand, who
 import { branchPane } from "./branches.js";
 import { filesPane, termPane, webPane } from "./panel.js";
 import { mustRestart } from "./power.js";
+import { agentBar, brief, hush, lensBar, stepList, wide } from "./lens.js";
 import { taskQuota, taskTight } from "./quota.js";
 import { tour } from "./home.js";
 import { mates, whoDialog, whoText } from "./members.js";
@@ -21,19 +22,24 @@ const STATUS = { queued: [tr("排隊中"), "clock"], delivered: [tr("已送達")
 const TABS = (split) => [["members", tr("agent"), "team"], ["tasks", tr("分工"), "list"], ["files", tr("檔案"), "folder"], S.me.host && split && ["branches", tr("分支"), "branch"], S.me.host && ["web", tr("瀏覽器"), "globe"], S.me.host && ["term", tr("終端機"), "term"]].filter(Boolean);
 export const face = (name, size = "s") => h("span", { class: "face " + size, "aria-hidden": "true" }, [...(name || "?")][0].toUpperCase());
 
-export function missionView(id) {
+/** who：只看這個 agent 的對話，直接和他說話。 */
+export function missionView(id, who = "") {
   let d = null, limit = 200, to = null, closed = false, busy = false, again = false, box = null;
-  let showInner = localStorage.inner !== "0", first = true;
+  const solo1 = !!who;
+  let first = true;
+  const shown = new Set();             // 展開的往來
   let tab = TABS(true).some((x) => x[0] === localStorage.panelTab) ? localStorage.panelTab : "members", open = localStorage.panel !== "0" && innerWidth > 1000;
   const live = {};
   const head = h("div", { class: "m-head" }), log = h("div", { class: "log", tabindex: 0, role: "log", "aria-label": tr("對話") });
   const notices = h("div"), typing = h("div"), hint = h("div", { class: "hint" });
   const jump = button(tr("跳到最新"), () => { log.scrollTo({ top: log.scrollHeight, behavior: "smooth" }); }, { class: "jump tiny", icon: "down", size: 14 });
   jump.hidden = true;
-  const chat = h("div", { class: "chat" }, log, h("div", { class: "dock" }, jump, notices, typing, hint));
+  const lens = h("div", { class: "lens" });
+  const chat = h("div", { class: "chat" }, lens, log, h("div", { class: "dock" }, jump, notices, typing, hint));
   const panel = h("aside", { class: "panel", "aria-label": tr("右側面板") });
   const root = h("div", { class: "mission" }, head, chat, panel);
-  const steps = () => [[log, tr("全部過程都在這裡"), tr("leader 會把工作分給其他 agent，做完再回報。細的那幾行是 agent 之間的對話，按一下看全文。")],
+  const lensTip = () => [() => lens.querySelector(".segments"), tr("對話要看多少，你決定"), tr("「只看 leader」只顯示你和 leader 的對話，其他 agent 的往來收成一行，按一下展開。「看全部」會列出每一則。想單獨看某個 agent，在左邊的任務名稱旁按箭頭，再按他的名字。")];
+  const steps = () => who ? [] : [[log, tr("全部過程都在這裡"), tr("leader 會把工作分給其他 agent，做完再回報給你。")], lensTip(),
     mayAct() && !d.mission.archived && [() => box?.el, tr("隨時可以插話"), tr("想改方向或補資料，直接在這裡打字。需要你決定的事，也會出現在這個位置。")],
     [() => head.querySelector(".budget"), tr("用了多少"), tr("這個任務用掉的 token，和訂閱額度現在用到幾 %。按一下可以設定用到多少就停。")],
     [() => head.querySelector(".views"), tr("進度和檔案"), tr("按這裡打開或收起右邊：每個 agent 在做什麼、分工，還有做好的檔案。")]];
@@ -55,7 +61,8 @@ export function missionView(id) {
     if (busy) { again = true; return; }
     busy = true;
     try {
-      const x = await api("GET", "missions/" + id + "?limit=" + limit);
+      const x = await api("GET", "missions/" + id + "?limit=" + limit + (who ? "&agent=" + who : ""));
+      if (who && !x.members.some((m) => m.agent_id === who)) return go("#/m/" + id);
       if (closed) return;
       d = x;
       draw();
@@ -96,13 +103,14 @@ export function missionView(id) {
     const m = d.mission, stick = first || nearEnd();
     view.title = m.title;
     setTitle(m.title);
-    drawHead(); drawLog(); drawNotices(); drawInput(); drawPanel();
+    drawHead(); drawLens(); drawLog(); drawNotices(); drawInput(); drawPanel();
     if (stick) log.scrollTop = log.scrollHeight;     // 下方出現卡片時對話區會變矮，要重新貼底
     jump.hidden = nearEnd();
     if (first) {
       first = false;
       if (!touch) box?.area.focus({ preventScroll: true });
-      if (!localStorage.toured) setTimeout(() => { if (!closed) tour(steps(), () => { localStorage.toured = 1; }); }, 500);      // 第一次打開任務
+      const tips = who ? [] : !localStorage.toured ? steps() : !localStorage.sawLens && d.members.length > 1 ? [lensTip()] : [];
+      if (tips.length) setTimeout(() => { if (!closed) tour(tips, () => { localStorage.toured = 1; if (d.members.length > 1) localStorage.sawLens = 1; }); }, 500);      // 第一次打開任務
     }
   }
 
@@ -131,7 +139,7 @@ export function missionView(id) {
   function more(btn) {
     const m = d.mission, ok = boss();
     menu(btn, [
-      { label: showInner ? tr("隱藏 agent 之間的對話") : tr("顯示 agent 之間的對話"), note: tr("指派、回報、互相詢問"), icon: "chat", onclick: () => { showInner = !showInner; localStorage.inner = showInner ? "1" : "0"; drawLog(); } },
+      { label: tr("開新任務接著做…"), note: tr("帶入這個任務的結論和檔案"), icon: "send", onclick: () => { sessionStorage.carry = id; go("#/new"); } },
       { label: tr("規則與選項"), icon: "gear", onclick: options },
       { label: tr("用到多少就停…"), icon: "gauge", onclick: allocate },
       S.me.host && null,
@@ -222,6 +230,18 @@ export function missionView(id) {
   }
 
   // ---- 對話 ----
+  /** 在終端機接著聊：只有自己電腦上的 Claude Code 和 Codex 可以。 */
+  const canTalk = (x) => S.me.host && !x.owner && ["claude", "codex"].includes(x.provider);
+  const talkNote = tr("打開的是副本：在那裡聊的內容不會回到這個任務，也不算在這個任務的用量裡，但用的是同一個帳號的額度。關掉終端機不影響他工作。");
+  function openTalk(x) { show("term"); panes.term.talk(x.agent_id); }
+  function drawLens() {
+    const x = who && mem(who), lead = who === d.mission.leader_id;
+    lens.hidden = !who && d.members.length < 2;
+    lens.classList.toggle("solo", !!who);
+    if (!who) return part(lens, [wide()], () => lensBar(() => { shown.clear(); drawLens(); drawLog(); drawInput(); log.scrollTop = log.scrollHeight; }));
+    part(lens, [x.name, x.color, x.state, x.queued, x.away, x.until, lead, !!x.session_id], () => agentBar(x, lead, stateLine(x), () => go("#/m/" + id),
+      [canTalk(x) && x.session_id && button(tr("在終端機打開這段對話"), () => openTalk(x), { class: "tiny", icon: "term", size: 15 }), canTalk(x) && x.session_id && help(talkNote, tr("在終端機打開這段對話"))]));
+  }
   function items() {
     const out = [];
     for (const m of d.messages) {
@@ -250,15 +270,34 @@ export function missionView(id) {
     }, { class: "tiny" })));
     let last = "";
     const names = [d.members.map((x) => [x.agent_id, x.name, x.color]), shared() && S.people.map((x) => x.name)];
-    for (const it of items()) {
-      const inner = isInner(it.m);
-      if (inner && !showInner && !it.all.some((x) => ["failed", "stopped"].includes(x.status))) continue;
-      const dd = day(it.m.ts);
-      if (dd !== last) { last = dd; put("day" + dd, dd, () => h("div", { class: "day" }, dd)); }
+    const onDay = (ts) => { const dd = day(ts); if (dd !== last) { last = dd; put("day" + dd, dd, () => h("div", { class: "day" }, dd)); } };
+    const one = (it) => {
+      onDay(it.m.ts);
       const turn = d.turns[it.m.meta.turn];
       put("m" + it.m.id, [it.all.map((x) => [x.id, x.status, x.resent, ["failed", "stopped"].includes(x.status) && [mem(x.recipient).state, d.mission.status]]), turn && [turn.steps, turn.cost, turn.ended], names], (full) => message(it, turn, full));
+    };
+    const all = items(), less = !who && !wide() && d.members.length > 1, helpers = less ? d.members.filter((x) => x.state === "running" && x.agent_id !== d.mission.leader_id) : [];
+    let told = false;
+    if (who) {              // 他收到的、每一回合做的步驟、他說的，照時間排
+      const turns = Object.values(d.turns).filter((t) => (d.steps[t.id] || t.steps) && (t.ended || t.status === "running")), from = d.total_messages > d.messages.length ? d.messages[0]?.ts || 0 : 0, newest = Math.max(0, ...turns.map((t) => t.id));
+      for (const x of [...all.map((it) => ({ ts: it.m.ts, it })), ...turns.filter((t) => t.started >= from).map((t) => ({ ts: t.started, t }))].sort((a, b) => a.ts - b.ts)) {
+        if (x.it) { one(x.it); continue; }
+        onDay(x.ts);
+        put("t" + x.t.id, [x.t.steps, x.t.ended], () => stepList(x.t, d.steps[x.t.id] || [], x.t.id === newest, () => turnDialog(x.t.id)));
+      }
+    } else for (let i = 0; i < all.length; i++) {
+      const quiet = (it) => less && isInner(it.m) && !it.all.some((x) => ["failed", "stopped"].includes(x.status));
+      if (!quiet(all[i])) { one(all[i]); continue; }
+      let j = i; while (j < all.length && quiet(all[j])) j++;
+      const group = all.slice(i, j), key = group[0].m.id, now = j === all.length ? helpers : [], text = brief(group, d, mem, now), on = shown.has(key);
+      onDay(group[0].m.ts);
+      told ||= now.length > 0;
+      put("g" + key, [text, now.length, on], () => hush(text, now.length > 0, on, () => { if (on) shown.delete(key); else shown.add(key); drawLog(); }));
+      if (on) group.forEach(one);
+      i = j - 1;
     }
-    const run = d.members.filter((x) => x.state === "running");
+    if (helpers.length && !told) { const text = brief([], d, mem, helpers); put("gnow", text, () => h("div", { class: "hush" }, h("span", { class: "pulse" }), h("span", { class: "grow clip" }, text))); }
+    const run = d.members.filter((x) => x.state === "running" && (who ? x.agent_id === who : !less || x.agent_id === d.mission.leader_id || !helpers.includes(x)));
     for (const x of run) {
       const steps = d.activity[x.turn_id] || [], step = steps.at(-1);
       const quiet = Date.now() / 1000 - (x.last_event || x.started || 0) > 90;
@@ -268,7 +307,8 @@ export function missionView(id) {
         step && h("div", { class: "step clip", title: step.title }, step.title),
         h("div", { class: "tail", data: { live: x.agent_id } }, tail(live[x.agent_id] || x.live))));
     }
-    if (!d.messages.length) put("empty", 1, () => empty(tr("從一句話開始"), tr("把想完成的事告訴 leader，他會拆解工作、分給隊友，做完再回報給你。")));
+    if (!d.messages.length && who) put("none", 1, () => empty(tr("他還沒有收到工作"), tr("可以直接在下面傳訊息給他，不經過 leader。")));
+    else if (!d.messages.length) put("empty", 1, () => empty(tr("從一句話開始"), tr("把想完成的事告訴 leader，他會拆解工作、分給隊友，做完再回報給你。")));
     // 只動有變的節點，捲動位置與展開狀態才不會跳
     next.forEach((el, i) => { if (log.children[i] !== el) log.insertBefore(el, log.children[i] || null); });
     while (log.children.length > next.length) log.lastChild.remove();
@@ -290,7 +330,10 @@ export function missionView(id) {
 
   const recipients = (it) => (it.m.kind === "files" ? it.m.meta.to || [] : it.all.map((x) => x.recipient).filter((x) => x !== "log")).map((x) => mem(x).name).join(tr("、"));
 
+  const leftOut = (m) => m.meta.left?.length > 0 && h("small", { class: "muted" }, tr("太大或太多，沒有自動附上：{0}", m.meta.left.join(tr("、"))));
+  const broughtIn = (x) => x && h("details", { class: "carried" }, h("summary", {}, icon("send", 14), tr(" 接續「{0}」", x.title)), x.text ? markdown(x.text) : h("small", {}, tr("只帶了檔案，沒有帶結論。")));
   function chips(files, touched, turn) {
+    touched = (touched || []).filter((p) => !(files || []).some((f) => f.name === p.split(/[\\/]/).pop()));      // 自動附上的不用列兩次
     if (!files?.length && !touched?.length) return null;
     const more = (touched || []).slice(8);
     return h("div", { class: "files" },
@@ -323,12 +366,13 @@ export function missionView(id) {
     const foot = turn && h("div", { class: "foot" }, h("span", {}, modelName(modelsOf(agentOf(turn.agent_id) || {}), turn.model) + (turn.effort ? tr("，{0}", effortName(turn.effort)) : "")), turn.ended && h("span", { class: "num" }, dur(turn.ended - turn.started)),
       h("span", { class: "num", title: tr("輸入 {0}（另有快取 {1}），輸出 {2}", num(turn.inp), num(turn.cached), num(turn.out)) }, mem(turn.agent_id).pays === "money" ? tr("{0} tokens，{1}", num(turn.inp + turn.cached + turn.out), money(turn.cost)) : tr("{0} tokens", num(turn.inp + turn.cached + turn.out))),
       h("button", { type: "button", class: "link", onclick: () => turnDialog(turn.id) }, turn.steps ? tr("看過程（{0} 步）", turn.steps) : tr("看過程")));
-    if (!isInner(m)) {
+    if (!isInner(m) || solo1) {
+      const told = solo1 && isInner(m), task = told && d.tasks.find((t) => t.id === m.task_id);
       const human = m.sender === "user", mine = human && (m.person || "") === S.me.id, name = human ? ownerName(m.person) : who.name;
       el = h("article", { class: "msg" + (mine ? " mine" : human ? " other" : "") }, !mine && (human ? face(name) : avatar(who)),
         h("div", { class: "meta" }, !mine && h("b", {}, name), !human && m.sender === d.mission.leader_id && h("span", { class: "tag lead" }, "leader"),
-          human && h("span", {}, tr("給 {0}", recipients(it))), m.kind === "decision" && h("span", { class: "tag" }, tr("決定")), time, human && status(it)),
-        h("div", { class: "body" }, m.kind === "decision" && h("p", { class: "muted", style: { "font-size": "13.5px" } }, m.meta.title), text, chips(m.files, m.meta.files, m.meta.turn), foot));
+          (human || told) && recipients(it) && h("span", {}, tr("給 {0}", recipients(it))), task && h("span", { class: "tag clip", title: task.title }, "#" + task.num + " " + task.title), m.kind === "decision" && h("span", { class: "tag" }, tr("決定")), time, human && status(it)),
+        h("div", { class: "body" }, m.kind === "decision" && h("p", { class: "muted", style: { "font-size": "13.5px" } }, m.meta.title), text, broughtIn(m.meta.from), chips(m.files, m.meta.files, m.meta.turn), leftOut(m), foot));
       el._full = full;
       return el;
     }
@@ -339,7 +383,7 @@ export function missionView(id) {
     const st = it.all.every((x) => x.status === "done") ? null : status(it);
     if (!m.body && m.kind === "files") return h("div", { class: "inner", style: { "--c": agentColor(who) } }, h("div", { class: "line" }, label, h("span", { class: "grow" }), time), chips(m.files));
     el = h("details", { class: "inner", style: { "--c": agentColor(who) } }, h("summary", {}, label, peek, st, time),
-      h("div", { class: "body" }, text, chips(m.files, m.meta.files, m.meta.turn), foot));
+      h("div", { class: "body" }, text, chips(m.files, m.meta.files, m.meta.turn), leftOut(m), foot));
     el._full = full;
     return el;
   }
@@ -476,15 +520,17 @@ export function missionView(id) {
   /** 開頭寫「@名字 」就是直接給他。 */
   function mention() {
     const x = d.members.find((y) => box?.area.value.toLowerCase().startsWith("@" + y.name.toLowerCase() + " "));
-    if (x) to = x.agent_id;
+    if (x && !who && wide()) to = x.agent_id;
   }
   function drawBar() {
-    const m = d.mission, lead = mem(m.leader_id), x = to === "all" ? null : to ? mem(to) : lead, busy = d.members.some((y) => y.state === "running");
+    const m = d.mission, lead = mem(m.leader_id), free = wide() || d.members.length < 2;
+    if (who) to = who === m.leader_id ? null : who; else if (!free) to = null;
+    const x = to === "all" ? null : to ? mem(to) : lead, busy = d.members.some((y) => y.state === "running");
     const p = x && modelsOf(x), stop = busy && box.empty && m.status !== "paused";
-    part(target, [to, x?.name, x?.color, d.members.length], () => h("button", { type: "button", class: "bare", "aria-haspopup": "menu", title: tr("這則訊息給誰"), onclick: (e) => menu(e.currentTarget, [
+    part(target, [to, x?.name, x?.color, d.members.length, free, boss()], () => who ? h("span", { class: "bare still", title: tr("這則訊息直接交給他") }, avatar(x, "s"), h("span", { class: "clip" }, x.name), !to && h("span", { class: "muted word" }, "leader")) : h("button", { type: "button", class: "bare", "aria-haspopup": "menu", title: tr("這則訊息給誰"), onclick: (e) => menu(e.currentTarget, [
       { label: lead.name, note: tr("leader 會決定要不要分給別人"), avatar: lead, checked: !to, onclick: () => { to = null; drawBar(); box.area.focus(); } }, null,
-      ...d.members.filter((y) => y.agent_id !== m.leader_id).map((y) => ({ label: y.name, note: ofWhom(y) + tr("・直接交給他，不經過 leader").slice(shared() ? 0 : 1), avatar: y, checked: to === y.agent_id, onclick: () => { to = y.agent_id; drawBar(); box.area.focus(); } })),
-      d.members.length > 1 && { label: tr("所有人"), note: tr("每個人都會各自處理，用量也會變多"), icon: "team", checked: to === "all", onclick: () => { to = "all"; drawBar(); box.area.focus(); } },
+      ...d.members.filter((y) => y.agent_id !== m.leader_id).map((y) => ({ label: y.name, note: ofWhom(y) + tr("・直接交給他，不經過 leader").slice(shared() ? 0 : 1), avatar: y, checked: to === y.agent_id, onclick: () => { if (!free) return go("#/m/" + id + "/" + y.agent_id); to = y.agent_id; drawBar(); box.area.focus(); } })),
+      free && d.members.length > 1 && { label: tr("所有人"), note: tr("每個人都會各自處理，用量也會變多"), icon: "team", checked: to === "all", onclick: () => { to = "all"; drawBar(); box.area.focus(); } },
       boss() && null, boss() && { label: tr("加入 agent…"), note: tr("讓別的 agent 也來做這個任務"), icon: "plus", onclick: addMembers },
     ].filter((y) => y !== false)) }, x ? avatar(x, "s") : icon("team"), h("span", { class: "clip" }, x ? x.name : tr("所有人")), x && !to && h("span", { class: "muted word" }, "leader"), icon("down", 14)));
     part(brain, [x?.agent_id, x?.use_model, x?.use_effort, x && mayEdit(x), p?.models?.length], () => !x || ["demo", "custom", "live"].includes(x.provider) ? [] : h("button", { type: "button", class: "bare", disabled: !mayEdit(x), title: tr("{0} 用的模型與思考強度", x.name), "aria-haspopup": "dialog", onclick: (e) => pickModel(e.currentTarget, mem(x.agent_id), true) },
@@ -601,7 +647,8 @@ export function missionView(id) {
     const doit = (body, done) => act(null, () => patchMember(x.agent_id, body), done);
     const edit = mayEdit(x);
     menu(btn, [
-      mayAct() && { label: tr("傳訊息給他"), icon: "chat", onclick: () => { to = lead ? null : x.agent_id; if (solo()) toggleOpen(false); drawBar(); box?.area.focus(); } },
+      { label: tr("只看他的對話"), note: mayAct() ? tr("也能直接傳訊息給他") : "", icon: "chat", onclick: () => { if (solo()) toggleOpen(false); go("#/m/" + id + "/" + x.agent_id); } },
+      canTalk(x) && { label: tr("在終端機打開這段對話"), icon: "term", disabled: !x.session_id, note: x.session_id ? tr("打開的是副本，聊的內容不會回到這個任務") : tr("還沒有對話內容"), onclick: () => openTalk(x) },
       (mayAct() || edit) && x.state === "running" && { label: tr("停止這一回合"), icon: "stop", onclick: () => doit({ action: "stop" }) },
       (mayAct() || edit) && (["paused", "blocked", "error"].includes(x.state) ? { label: tr("恢復工作"), icon: "play", onclick: () => doit({ action: "resume" }) } : { label: tr("暫停他"), note: tr("先不要派工作給他"), icon: "pause", onclick: () => doit({ action: "pause" }) }),
       edit && null,

@@ -8,8 +8,8 @@ _S = {"type": "string"}
 _FILES = {"type": "array", "items": _S, "description": later("要附上的檔案路徑（自己工作資料夾內）")}
 
 
-def _t(name, desc, props=None, required=(), leader=False, split=False):
-    return {"name": name, "description": desc, "leader": leader, "split": split,
+def _t(name, desc, props=None, required=(), leader=False, split=False, helper=False):
+    return {"name": name, "description": desc, "leader": leader, "split": split, "helper": helper,
             "inputSchema": {"type": "object", "properties": props or {}, "required": list(required)}}
 
 
@@ -39,6 +39,10 @@ TOOLS = [
        {"to": _S, "usd": {"type": "number"}}, ["to", "usd"], leader=True),
     _t("adjust_member", later("調整隊友的模型、思考強度，或暫停／恢復他"),
        {"to": _S, "model": _S, "effort": _S, "paused": {"type": "boolean"}}, ["to"], leader=True),
+    _t("request_helper", later("人手或專長不夠時，提議加一個幫手。使用者同意後他才會加入這個任務；送出後請結束這一回合，決定會自動送回給你"),
+       {"title": dict(_S, description=later("一句話說明要他做什麼")), "why": dict(_S, description=later("為什麼現在的隊友不夠")),
+        "ai": dict(_S, description=later("用哪家的 AI，例如 claude、codex。省略時挑隊友裡還沒有的")), "model": dict(_S, description=later("模型，省略時用那個帳號的預設"))},
+       ["title", "why"], leader=True, helper=True),
     _t("merge_work", later("把隊友分支上已經完成的成果合併到你的分支，或把專案最新的內容合併進來。有衝突會列出檔案，由你改好"),
        {"from": dict(_S, description=later("隊友名稱、all，或「專案」"))}, ["from"], split=True),
 ]
@@ -46,7 +50,7 @@ TOOLS = [
 
 _TITLES = {"team_status": later("查看團隊狀態"), "send_message": later("傳訊息給 {to}"), "send_files": later("傳檔案給 {to}"), "read_messages": later("看新訊息"),
            "update_task": later("更新任務 #{task}"), "ask_user": later("請你決定：{title}"), "assign_task": later("指派 {to}：{title}"),
-           "set_budget": later("調整 {to} 的額度"), "adjust_member": later("調整 {to} 的設定"), "merge_work": later("合併「{from}」的成果"),
+           "request_helper": later("提議加一個幫手：{title}"), "set_budget": later("調整 {to} 的額度"), "adjust_member": later("調整 {to} 的設定"), "merge_work": later("合併「{from}」的成果"),
            "list_files": later("列出檔案 {pattern}"), "read_file": later("讀取 {path}"), "write_file": later("寫入 {path}"), "replace_in_file": later("修改 {path}")}
 
 
@@ -71,18 +75,19 @@ def run_protocol(text, call):
     return text, errors
 
 
-def visible(is_leader, split=False):
-    return local([{k: v for k, v in t.items() if k not in ("leader", "split")} for t in TOOLS if (is_leader or not t["leader"]) and (split or not t["split"])])
+def visible(is_leader, split=False, helper=False):
+    return local([{k: v for k, v in t.items() if k not in ("leader", "split", "helper")} for t in TOOLS
+                  if (is_leader or not t["leader"]) and (split or not t["split"]) and (helper or not t["helper"])])
 
 
 _BLOCK = re.compile(r"```agenthub\s*\n(.*?)```", re.S)
 
 
-def protocol(is_leader, split=False):
+def protocol(is_leader, split=False, helper=False):
     """給不支援 MCP 的 CLI 看的說明。"""
     lines = [tr("要使用指揮台工具時，在回答裡寫出這種區塊（可寫多個，每個區塊一個 JSON）："), "```agenthub",
              tr('{"tool": "send_message", "args": {"to": "隊友名稱", "text": "內容"}}'), "```", tr("可用的工具：")]
-    for t in visible(is_leader, split):
+    for t in visible(is_leader, split, helper):
         if t["name"] == "read_messages":
             continue
         req = t["inputSchema"]["required"]

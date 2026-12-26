@@ -74,6 +74,33 @@ def listing(root, rel, shared=False):
     return {"path": p.relative_to(Path(root).resolve()).as_posix().strip("."), "entries": sorted(out, key=lambda x: (not x["dir"], x["name"].lower())), "more": more}
 
 
+GIVE_FILES, GIVE_BYTES = 20, 50 * 1024 * 1024
+
+
+def handover(root, touched, sent=()):
+    """做好但還沒交出去的檔案。回傳 (可以附上的, 太大或太多而只列名稱的)；sent 是已經交過的 [名稱, sha256, 大小]。"""
+    root, have, big = Path(root).resolve(), {x[1] for x in sent}, {(x[0], x[2]) for x in sent}
+    give, left, total = [], [], 0
+    for rel in dict.fromkeys(str(x) for x in touched):
+        p = (root / rel).resolve()
+        if root not in p.parents or not p.is_file():
+            continue
+        parts = p.relative_to(root).parts
+        if is_secret(p.name) or _PRIVATE & {x.lower() for x in parts[:-1]}:
+            continue
+        size = p.stat().st_size
+        if size > GIVE_BYTES:
+            left += [] if (safe_filename(p.name), size) in big else [rel]
+        elif sha256(p) in have:
+            continue
+        elif len(give) >= GIVE_FILES or total + size > GIVE_BYTES:
+            left.append(rel)
+        else:
+            give.append(p)
+            total += size
+    return give, left
+
+
 class Files:
     def __init__(self, db):
         self.db = db

@@ -1,5 +1,5 @@
 // 進入點：登入、共用狀態、路由、側欄、搜尋、即時事件。
-import { h, fill, api, localApi, spaceApi, url, SPACE, act, icon, toast, bytes, toggle, withHelp, brand, kinds, shades, button, menu, dialog, confirmBox, closeMenus, segments } from "./ui.js";
+import { h, fill, api, localApi, spaceApi, url, SPACE, act, icon, toast, bytes, toggle, withHelp, avatar, brand, kinds, shades, button, menu, dialog, confirmBox, closeMenus, segments } from "./ui.js";
 import { missionView } from "./mission.js";
 import { newView } from "./create.js";
 import { usageView } from "./usage.js";
@@ -9,13 +9,15 @@ import { settingsView } from "./settings.js";
 import { mustRestart, restart, shutdown } from "./power.js";
 import { quotaBox, readNow, stale } from "./quota.js";
 import { endTour, tour } from "./home.js";
+import { addDialog } from "./roster.js";
 import { AUTO, CHOICE, LANG, LANGS, tr } from "./words.js";
 
 export const S = { agents: [], missions: [], providers: [], settings: {}, limits: [], accounts: [], host_status: {}, people: [], teams: [], me: { id: "", name: "", host: true } };
 export const agentOf = (id) => S.agents.find((a) => a.id === id);
 export const providerOf = (id) => S.providers.find((p) => p.id === id);
 export const personOf = (id) => S.people.find((p) => p.id === id);
-export const active = () => S.agents.filter((a) => !a.archived && (!a.owner || a.remote?.on));
+/** 幫手只屬於某一個任務，不列在可以選的 agent 裡。 */
+export const active = () => S.agents.filter((a) => !a.archived && !a.config?.only && (!a.owner || a.remote?.on));
 /** 有其他人一起工作時，才需要說明東西是誰的。 */
 export const shared = () => S.people.length > 1;
 /** agent 是誰的：「我」或名字。 */
@@ -76,11 +78,11 @@ setInterval(() => { if (!document.hidden && S.version && (SPACE || S.teams.lengt
 const NAV = () => [S.me.host && ["#/usage", tr("用量"), "gauge", tr("每個 agent、每家公司用了多少")], S.me.host && ["#/team", tr("我的 agent"), "chip", tr("你電腦上的 AI：Claude、Codex 等")], ["#/people", tr("組員"), "people", tr("和你一起工作的人，以及他們提供的 agent")]].filter(Boolean);
 
 function route() {
-  const [, page, id] = (location.hash || "#/").split("/");
+  const [, page, id, who] = (location.hash || "#/").split("/");
   view?.close?.(); endTour();
   closeSide(); closeMenus();
   if (S.me.host && !active().length && !S.settings.welcomed && !["team", "usage", "settings", "people"].includes(page)) view = welcomeView();
-  else if (page === "m" && id) view = missionView(id);
+  else if (page === "m" && id) view = missionView(id, who);
   else if (page === "usage" && S.me.host) view = usageView();
   else if (page === "team" && S.me.host) view = teamView();
   else if (page === "people") view = peopleView();
@@ -99,6 +101,7 @@ export function title(t) {
 }
 
 // ---- 側欄 ----
+const opened = () => JSON.parse(localStorage.openTasks || "[]");
 function stateIcon(m) {
   if (m.asks) return h("span", { class: "badge", title: tr("有 {0} 件事等你決定", m.asks) }, m.asks);
   if (m.running) return h("span", { class: "pulse", title: tr("{0} 個 agent 工作中", m.running) });
@@ -177,11 +180,19 @@ export function drawSide() {
   // 我開的，和別人開、我參加的。space 是任務在哪一邊，空字串是自己電腦上的
   const spot = (m, space, ro) => ({ m, space, ro, mine: (m.creator || "") === (SPACE || S.me.host ? space : S.me.id), here: space === SPACE });
   const rows = (list) => [...list.map((m) => spot(m, SPACE, S.me.readonly)), ...others.flatMap((t) => t.missions.map((m) => spot(m, t.id, t.readonly)))].sort((a, b) => b.m.updated - a.m.updated);
-  const item = ({ m, space, ro, mine, here }) => h("div", { class: "item" }, h("a", { href: (here ? "" : (space ? "/t/" + space : "") + "/") + "#/m/" + m.id, "aria-current": here ? at("#/m/" + m.id) : null, title: m.title }, h("span", { class: "grow" }, h("span", { class: "clip" }, m.title), !mine && h("small", { class: "clip" }, tr("{0} 開的", m.by) + (ro ? tr("・唯讀") : ""))), h("span", { class: "state" }, stateIcon(m))),
+  const item = (x) => [row(x), opened().includes(x.m.id) && crew(x)];
+  const row = ({ m, space, ro, mine, here }) => h("div", { class: "item" }, m.crew && h("button", { type: "button", class: "fold", "aria-expanded": String(opened().includes(m.id)), "aria-label": tr("{0} 的 agent", m.title), title: opened().includes(m.id) ? tr("收起") : tr("看這個任務裡的 agent"), onclick: () => {
+    localStorage.openTasks = JSON.stringify(opened().includes(m.id) ? opened().filter((i) => i !== m.id) : [m.id, ...opened()].slice(0, 40)); drawSide();
+    side.querySelector('[data-fold="' + m.id + '"]')?.focus();
+  }, data: { fold: m.id } }, icon("right", 13)), h("a", { href: (here ? "" : (space ? "/t/" + space : "") + "/") + "#/m/" + m.id, "aria-current": here ? at("#/m/" + m.id) : null, title: m.title }, h("span", { class: "grow" }, h("span", { class: "clip" }, m.title), !mine && h("small", { class: "clip" }, tr("{0} 開的", m.by) + (ro ? tr("・唯讀") : ""))), h("span", { class: "state" }, stateIcon(m))),
     here && canManage(m) && h("button", { type: "button", class: "bare", "aria-label": tr("{0} 的選項", m.title), "aria-haspopup": "menu", onclick: (e) => menu(e.currentTarget, [
       { label: tr("改名稱"), icon: "edit", onclick: () => renameMission(m) },
       m.archived ? { label: tr("取消封存"), note: tr("放回清單，可以繼續工作"), icon: "refresh", onclick: () => act(null, () => api("PATCH", "missions/" + m.id, { archived: false })) } : { label: tr("封存"), note: tr("從清單收起來，不會刪除"), icon: "box", onclick: () => archiveMission(m) },
       m.archived && S.me.host && { label: tr("永久刪除…"), note: tr("清掉對話，無法復原"), icon: "trash", danger: true, onclick: () => deleteMission(m) }]) }, icon("dots", 16)));
+  /** 展開後：這個任務裡的每個 agent。點了只看他的對話，也能直接傳訊息給他。 */
+  const crew = ({ m, space, here }) => h("div", { class: "crewlist" }, m.crew.map((a, i) => { const to = "#/m/" + m.id + "/" + a.id; return h("a", { href: (here ? "" : (space ? "/t/" + space : "") + "/") + to, "aria-current": here ? at(to) : null, title: tr("只看 {0} 的對話", a.name) }, avatar(a, "s"), h("span", { class: "grow clip" }, a.name), i === 0 && m.crew.length > 1 && h("small", {}, "leader"),
+    a.state === "running" ? h("span", { class: "pulse", title: tr("工作中") }) : ["error", "blocked"].includes(a.state) ? h("span", { class: "bad", title: tr("停下來了") }, icon("alert", 14)) : a.state === "paused" ? h("span", { class: "muted", title: tr("已暫停") }, icon("pause", 13)) : null); }),
+    here && canManage(m) && !m.archived && h("button", { type: "button", onclick: () => addDialog({ have: m.crew.map((a) => a.id), save: async (ids) => { await api("PATCH", "missions/" + m.id, { add_members: ids }); S.missions = await api("GET", "missions"); drawSide(); } }) }, icon("plus", 14), tr("加入 agent")));
   const all = rows(S.missions), mine = all.filter((x) => x.mine), joined = all.filter((x) => !x.mine);
   const scroll = side.querySelector(".missions")?.scrollTop || 0;
   fill(side,

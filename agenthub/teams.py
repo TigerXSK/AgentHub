@@ -21,7 +21,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from . import __version__, files as filelib, link, quota, tools
+from . import __version__, carry, files as filelib, link, quota, tools
 from .adapters.base import Result, Turn
 from .db import now
 from .docs import DocError, disk_read, disk_write
@@ -322,6 +322,7 @@ class Work:
         self.cancel, self.dead, self.over = threading.Event(), False, False
         self.token = secrets.token_urlsafe(24)
         self.started = now()
+        self.handed, self.waiting, self.given = [], False, ([], [])          # 這一回合傳過的檔案、有沒有在等回答、自動附上的檔案
         self.queue, self.seq, self.lock, self.more, self.ended = [], 0, threading.Lock(), threading.Event(), False
         self.client, self.toolc = Client(team), Client(team)
         self.sent = {}               # 用量紀錄 -> 已回報的輸出 token 數
@@ -447,6 +448,7 @@ class Work:
                         raise filelib.FileError(tr("檔案超過 500 MB：%s") % src.name)
                     r = self.ask(self.toolc, "PUT", "upload?name=" + quote(src.name), file=src)
                     out.append({"upload": r["id"], "name": r["name"]})
+                    self.handed.append([r["name"], filelib.sha256(src), src.stat().st_size])
                 args[k] = out
         return args
 
@@ -456,6 +458,7 @@ class Work:
             r = self.ask(self.toolc, "POST", "tool", {"call": uuid.uuid4().hex, "name": name, "args": self._upload(args)})
             if name == "read_messages":
                 self.sync()
+            self.waiting = self.waiting or name in ("ask_user", "request_helper") or name == "send_message" and bool(args.get("expect_reply"))
             return fill_paths(str(r["text"]), self.cwd, self.dir), bool(r["bad"])
         except filelib.FileError as e:
             return str(e), True
@@ -553,13 +556,27 @@ class Work:
             if left:             # 對方說這一回合已經結束，之後才算出來的用量還是要讓他記到
                 self.client.call("POST", "/link/turn/%d/events" % self.turn, {"seq": self.seq + 1, "events": left})
             if not self.dead:
-                self.ask(self.client, "POST", "done", {"ok": r.ok, "text": r.text, "error": r.error, "kind": r.kind, "changed": touched, "notes": notes})
+                self.ask(self.client, "POST", "done", {"ok": r.ok, "text": r.text, "error": r.error, "kind": r.kind, "changed": touched, "notes": notes, "give": self.given[0], "left": self.given[1]})
         except (link.LinkError, *BROKEN) as e:
             log.info("team turn %s: %s", self.turn, e)
         finally:
             self.client.close()
             self.toolc.close()
             self.team.works.pop(self.turn, None)
+
+    def _give(self, want, touched):
+        """做好但還沒傳的檔案，自動傳給指派工作的人。"""
+        past = self.hub.db.all("SELECT changed FROM shared_turns WHERE team=? AND cwd=? AND ts>=?", self.team.id, self.cwd, now() - float(want.get("age") or 0))
+        give, left = carry.collect(self.cwd, touched, [n for x in past for n in json.loads(x["changed"] or "[]")], {"sent": list(want.get("sent") or []) + self.handed})
+        out = []
+        for p in give:
+            try:
+                r = self.ask(self.toolc, "PUT", "upload?name=" + quote(p.name), file=p)
+                out.append({"upload": r["id"], "name": r["name"]})
+            except (link.LinkError, OSError, http.client.HTTPException) as e:
+                log.info("give %s: %s", p.name, e)
+                left.append(p.name)
+        self.given = out, left[:50]
 
     def _do(self):
         h, team, j = self.hub, self.team, self.job
@@ -610,6 +627,8 @@ class Work:
             r.text, errors = tools.run_protocol(r.text, self.call_tool)
             notes = "\n".join(errors)
         touched = filelib.changed(before, filelib.snapshot(self.cwd))
+        if isinstance(j.get("give"), dict) and r.ok and not self.waiting:
+            self._give(j["give"], touched)
         h.db.run("INSERT OR REPLACE INTO shared_turns VALUES(?,?,?,?,?)", team.id, self.turn, self.cwd, json.dumps(touched, ensure_ascii=False), now())
         return r, notes, touched
 

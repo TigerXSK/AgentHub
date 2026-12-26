@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import REPO, __version__, autostart, branches, cli, closing, i18n, link, mcp, pricing, upkeep, usage_file, vendors
+from . import REPO, __version__, autostart, branches, carry, cli, closing, i18n, link, mcp, pricing, upkeep, usage_file, vendors
 from .db import now
 from .docs import disk_read, disk_write
 from . import files as filelib
@@ -386,6 +386,9 @@ class App:
             return t.listing()
         if method == "POST" and not rest:
             mid = str(body.get("mission") or "")
+            if mid and body.get("talk"):
+                run, cwd, env, title = self.hub.talk(mid, str(body.get("who") or ""))
+                return t.open(cwd, body.get("cols") or 80, body.get("rows") or 24, mid, run=run, env=env, title=title).info()
             cwd = str(self.root(mid, body.get("who"))) if mid else str(Path.home())
             return t.open(cwd, body.get("cols") or 80, body.get("rows") or 24, mid).info()
         if method == "POST" and len(rest) == 1:
@@ -410,18 +413,23 @@ class App:
         if key == ("GET", "missions", 1):
             return h.missions(q.get("archived") == "1")
         if key == ("POST", "missions", 1):
-            ups = self.take_uploads(body.get("uploads"))
+            ups, note = self.take_uploads(body.get("uploads")), None
+            if isinstance(body.get("carry"), dict):
+                more, note = carry.bring(h, str(body["carry"].get("mission")), body["carry"])
+                ups += more
             m = h.create_mission(body)
             if body.get("text", "").strip() or ups:
-                h.user_send(m["id"], body.get("text", ""), None, ups)
+                h.user_send(m["id"], body.get("text", ""), None, ups, note=note)
             return m
         if key == ("GET", "missions", 2):
-            return h.mission_view(parts[1], max(1, min(5000, int(q.get("limit", 200)))))
+            return h.mission_view(parts[1], max(1, min(5000, int(q.get("limit", 200)))), str(q.get("agent") or ""))
         if key == ("PATCH", "missions", 2):
             h.update_mission(parts[1], body)
             return {"ok": True}
         if key == ("DELETE", "missions", 2):
             return h.delete_mission(parts[1], q.get("files") == "1")
+        if key == ("GET", "missions", 3) and sub == "carry":
+            return carry.look(h, parts[1])
         if key == ("GET", "missions", 3) and sub == "folder":
             return h.mission_folder(parts[1])
         if key == ("GET", "missions", 3) and sub == "tree":

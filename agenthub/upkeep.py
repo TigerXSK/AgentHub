@@ -151,9 +151,10 @@ def remove(p):
         if not left:
             break
         time.sleep(0.25)
-    if p["app"] and not left:
+    for d in (p["app"], p["data"]):
         try:
-            p["app"].rmdir()
-        except OSError:              # Windows 上 start.bat 還開著這個資料夾；裡面已經是空的
+            if d and not left:
+                d.rmdir()            # 空的才刪得掉
+        except OSError:              # Windows 上 start.bat 還開著程式資料夾；它結束前會自己刪
             pass
     return left

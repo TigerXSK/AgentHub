@@ -3,6 +3,17 @@ chcp 65001 >nul
 title AgentHub
 set "AGENTHUB_FROM=%CD%"
 cd /d "%~dp0"
+if /i not "%~1"=="uninstall" goto run
+rem uninstall deletes this file: the block is read at once, so cmd does not look for it afterwards
+(
+  where py >nul 2>nul && (py -3 -m agenthub %* || goto end) || (python -m agenthub %* || goto end)
+  if exist "%~f0" goto end
+  cd /d "%AGENTHUB_FROM%"
+  rd "%~dp0." 2>nul
+  for %%i in ("%~dp0..") do if /i "%%~nxi"==".agenthub" rd "%%~fi" 2>nul
+  (goto) 2>nul & cmd /c exit 0
+)
+:run
 where py >nul 2>nul && (py -3 -m agenthub %* & goto end)
 where python >nul 2>nul && (python -m agenthub %* & goto end)
 echo.

@@ -133,7 +133,7 @@ class App:
         return {"version": __version__, "repo": REPO, "agents": agents, "place": self.hub.place(), "missions": self.hub.missions(),
                 "providers": self.hub.lendable()[1], "settings": s, "limits": self.hub.limits(), "has_archived": bool(self.db.val("SELECT 1 FROM missions WHERE archived=1")), "quota": self.hub.quotas(),
                 "accounts": self.hub.accounts.list(), "host_status": self.usage.remote_status, "windows": WINDOWS,
-                "me": {"id": "", "name": pl.my_name(), "host": True}, "people": pl.listing(), "waiting": pl.waiting(), "team_on": bool(pl.server),
+                "me": {"id": "", "name": pl.my_name(), "host": True}, "people": pl.listing(), "waiting": pl.waiting(), "team_on": bool(pl.server), "public_on": bool(pl.server and pl.conf()["public"]),
                 "teams": self.hub.teams.listing(), "stale": built() != self.built, "restarts": True}
 
     def live(self, method, rest, body):
@@ -166,11 +166,15 @@ class App:
         if key == ("PATCH", "", 0):
             pl.configure(body)
         elif key == ("POST", "invite", 1):
-            return pl.invite(body.get("uses") or 1, body.get("days") or 7, body.get("readonly"), body.get("approve"))
+            return pl.invite(body.get("uses") or 1, body.get("days") or 7, body.get("readonly"), body.get("approve"), [str(x) for x in body.get("missions") or []])
         elif key == ("POST", "accept", 2):
             pl.accept(rest[1])
         elif key == ("POST", "again", 2):
             return pl.again(rest[1])
+        elif key == ("GET", "devices", 2):
+            return {"devices": pl.devices(rest[1])}
+        elif key == ("DELETE", "devices", 3):
+            return {"devices": pl.sign_out(rest[1], rest[2])}
         elif key == ("DELETE", "invite", 2):
             self.db.run("DELETE FROM invites WHERE id=?", rest[1])
             self.events.publish("people")
@@ -578,6 +582,13 @@ class App:
             except (OSError, subprocess.SubprocessError) as e:
                 raise HubError(str(e))
         raise LookupError
+
+
+def device(ua):
+    """瀏覽器自己報的名稱，整理成看得懂的「Chrome・Windows」。"""
+    pick = lambda pairs: next((name for word, name in pairs if word in ua), "")
+    return "・".join(x for x in (pick((("Edg", "Edge"), ("OPR", "Opera"), ("SamsungBrowser", "Samsung Internet"), ("Firefox", "Firefox"), ("FxiOS", "Firefox"), ("CriOS", "Chrome"), ("Chrome", "Chrome"), ("Safari", "Safari"))),
+                                 pick((("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", "Windows"), ("Mac OS", "Mac"), ("CrOS", "Chromebook"), ("Linux", "Linux")))) if x)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1020,7 +1031,7 @@ class GuestHandler(Handler):
         ours = not origin or urlsplit(origin).netloc.lower() == self.headers.get("Host", "").lower()
         if path == "/api/login" and self.command == "POST" and ours:
             try:
-                token, code, p = pl.web_login(self._body(SMALL))
+                token, code, p = pl.web_login(self._body(SMALL), device(self.headers.get("User-Agent", "")))
             except NeedName:
                 return self._json({"need_name": True, "team": pl.my_name()})      # 走到這裡代表邀請是真的
             except link.LinkError:
@@ -1038,8 +1049,8 @@ class GuestHandler(Handler):
         if path == "/api/events" and self.command == "GET":
             def allow(e):
                 if e is None:
-                    return pl.server and not pl.person(pid)["removed"]
-                return e["t"] in ("missions", "people", "agents", "usage") or e["t"] in ("mission", "live", "doc") and pl.visible(e.get("id"))
+                    return pl.server and (pl.auth(self._bearer()) or pl.web_auth(token))         # 離開團隊、被登出，畫面就停在這裡
+                return e["t"] in ("missions", "people", "agents", "usage") or e["t"] in ("mission", "live", "doc") and pl.visible(e.get("id"), pid)
             pl.look(pid, 1)
             try:
                 return self._events(allow)
@@ -1052,7 +1063,7 @@ class GuestHandler(Handler):
         m = re.fullmatch(r"/api/(files|turns)/(\d+)(/file)?", path)
         if m and self.command == "GET" and (m.group(1) == "files") != bool(m.group(3)):
             row = self.app.db.one("SELECT * FROM %s WHERE id=?" % m.group(1), int(m.group(2)))
-            if not row or not pl.visible(row["mission_id"]):
+            if not row or not pl.visible(row["mission_id"], pid):
                 raise LookupError
             return self._turn_file(row["id"], q) if m.group(3) else self._file(row["store"], row["name"], q)
         m = re.fullmatch(r"/api/missions/(\w+)/file", path)

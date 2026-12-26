@@ -1,5 +1,5 @@
 // 進入點：登入、共用狀態、路由、側欄、搜尋、即時事件。
-import { h, fill, api, localApi, url, SPACE, act, icon, toast, bytes, toggle, withHelp, brand, kinds, shades, button, menu, dialog, confirmBox, closeMenus, segments } from "./ui.js";
+import { h, fill, api, localApi, spaceApi, url, SPACE, act, icon, toast, bytes, toggle, withHelp, brand, kinds, shades, button, menu, dialog, confirmBox, closeMenus, segments } from "./ui.js";
 import { missionView } from "./mission.js";
 import { newView } from "./create.js";
 import { usageView } from "./usage.js";
@@ -49,7 +49,21 @@ export async function refresh() {
     shades[a.id] = a.archived || !b ? 0 : (seen[b] = (seen[b] ?? -1) + 1);
   }
   drawSide();
+  reloadOthers();
 }
+
+/** 側欄也列出其他地方的任務：在自己的 AgentHub 時是別人團隊裡的，在別人的團隊時還有自己電腦上的。 */
+let others = [];
+async function reloadOthers() {
+  if (!S.me.host && !SPACE) return;                 // 直接用瀏覽器加入的人，只有這個團隊
+  const from = [...(SPACE ? [{ id: "" }] : []), ...S.teams.filter((t) => !t.out && t.online && t.id !== SPACE)];
+  const got = await Promise.all(from.map((t) => spaceApi(t.id, "GET", "missions").then((missions) => ({ ...t, missions })).catch(() => others.find((x) => x.id === t.id))));
+  const next = got.filter(Boolean);
+  if (JSON.stringify(next) === JSON.stringify(others)) return;
+  others = next;
+  drawSide();
+}
+setInterval(() => { if (!document.hidden && S.version && (SPACE || S.teams.length)) reloadOthers(); }, 20000);
 
 // ---- 路由 ----
 const NAV = () => [S.me.host && ["#/usage", tr("用量"), "gauge", tr("每個 agent、每家公司用了多少")], S.me.host && ["#/team", tr("我的 agent"), "chip", tr("你電腦上的 AI：Claude、Codex 等")], ["#/people", tr("組員"), "people", tr("和你一起工作的人，以及他們提供的 agent")]].filter(Boolean);
@@ -153,11 +167,15 @@ export const canManage = (m) => S.me.host || !S.me.readonly && (m.creator || "")
 export function drawSide() {
   const here = location.hash || "#/", folded = document.body.classList.contains("folded");
   const at = (href) => (here === href || href === "#/new" && (here === "#/" || here === "") ? "page" : null);
-  const item = (m) => h("div", { class: "item" }, h("a", { href: "#/m/" + m.id, "aria-current": at("#/m/" + m.id), title: m.title }, h("span", { class: "grow clip" }, m.title), h("span", { class: "state" }, stateIcon(m))),
-    canManage(m) && h("button", { type: "button", class: "bare", "aria-label": tr("{0} 的選項", m.title), "aria-haspopup": "menu", onclick: (e) => menu(e.currentTarget, [
+  // 我開的，和別人開、我參加的。space 是任務在哪一邊，空字串是自己電腦上的
+  const spot = (m, space, ro) => ({ m, space, ro, mine: (m.creator || "") === (SPACE || S.me.host ? space : S.me.id), here: space === SPACE });
+  const rows = (list) => [...list.map((m) => spot(m, SPACE, S.me.readonly)), ...others.flatMap((t) => t.missions.map((m) => spot(m, t.id, t.readonly)))].sort((a, b) => b.m.updated - a.m.updated);
+  const item = ({ m, space, ro, mine, here }) => h("div", { class: "item" }, h("a", { href: (here ? "" : (space ? "/t/" + space : "") + "/") + "#/m/" + m.id, "aria-current": here ? at("#/m/" + m.id) : null, title: m.title }, h("span", { class: "grow" }, h("span", { class: "clip" }, m.title), !mine && h("small", { class: "clip" }, tr("{0} 開的", m.by) + (ro ? tr("・唯讀") : ""))), h("span", { class: "state" }, stateIcon(m))),
+    here && canManage(m) && h("button", { type: "button", class: "bare", "aria-label": tr("{0} 的選項", m.title), "aria-haspopup": "menu", onclick: (e) => menu(e.currentTarget, [
       { label: tr("改名稱"), icon: "edit", onclick: () => renameMission(m) },
       m.archived ? { label: tr("取消封存"), note: tr("放回清單，可以繼續工作"), icon: "refresh", onclick: () => act(null, () => api("PATCH", "missions/" + m.id, { archived: false })) } : { label: tr("封存"), note: tr("從清單收起來，不會刪除"), icon: "box", onclick: () => archiveMission(m) },
       m.archived && S.me.host && { label: tr("永久刪除…"), note: tr("清掉對話，無法復原"), icon: "trash", danger: true, onclick: () => deleteMission(m) }]) }, icon("dots", 16)));
+  const all = rows(S.missions), mine = all.filter((x) => x.mine), joined = all.filter((x) => !x.mine);
   const scroll = side.querySelector(".missions")?.scrollTop || 0;
   fill(side,
     h("div", { class: "brand" }, h("img", { src: "/icon.svg", alt: "" }), h("span", { class: "grow" }, "AgentHub"),
@@ -166,11 +184,12 @@ export function drawSide() {
     h("nav", { "aria-label": tr("主要") }, !S.me.readonly && h("a", { href: "#/new", class: "new", "aria-current": at("#/new"), title: tr("新任務（Ctrl+Shift+O）") }, h("i", {}, icon("plus", 16)), tr("新任務")),
       NAV().map(([href, label, ic, title]) => h("a", { href, title, "aria-current": at(href) }, icon(ic), label, href === "#/people" && S.waiting?.length > 0 && h("span", { class: "badge", title: tr("有 {0} 個人等你同意加入", S.waiting.length) }, S.waiting.length)))),
     h("div", { class: "missions" },
-      h("h2", {}, tr("最近")), S.missions.length ? S.missions.map(item) : h("small", {}, S.me.host ? tr("開始後的任務會列在這裡") : tr("團隊的任務會列在這裡")),
-      archived ? [withHelp(h("h2", {}, tr("已封存")), [tr("封存只是把任務收起來。對話和檔案都還在，按標題就能看。"), tr("按右邊的「⋯」可以取消封存，或永久刪除。")]), archived.length ? archived.map(item) : h("small", {}, tr("沒有封存的任務")),
+      all.length ? [mine.length > 0 && h("h2", {}, joined.length || shared() ? tr("我開的") : tr("最近")), mine.map(item), joined.length > 0 && h("h2", {}, tr("我參加的")), joined.map(item)] : [h("h2", {}, tr("最近")), h("small", {}, S.me.host ? tr("開始後的任務會列在這裡") : tr("加你進去的任務會列在這裡"))],
+      archived ? [withHelp(h("h2", {}, tr("已封存")), [tr("封存只是把任務收起來。對話和檔案都還在，按標題就能看。"), tr("按右邊的「⋯」可以取消封存，或永久刪除。")]), archived.length ? archived.map((m) => item(spot(m, SPACE, S.me.readonly))) : h("small", {}, tr("沒有封存的任務")),
         h("button", { type: "button", class: "link", onclick: () => { archived = null; drawSide(); } }, tr("收起已封存"))]
         : (S.missions.length > 0 || S.has_archived) && h("button", { type: "button", class: "link", onclick: async () => { archived = await api("GET", "missions?archived=1").catch(() => []); drawSide(); } }, tr("顯示已封存"))),
     S.stale && S.me.host && h("div", { class: "note stale" }, icon("refresh", 16), h("span", { class: "grow" }, tr("AgentHub 已更新")), button(tr("重新啟動"), () => restart(), { class: "tiny" })),
+    S.public_on && S.me.host && h("div", { class: "note warn stale", title: tr("網路上任何人都看得到登入畫面。組員都進來了，或暫時不用時，請關掉。") }, icon("globe", 16), h("span", { class: "grow" }, tr("公開網址開著")), button(tr("關掉"), (e) => act(e.currentTarget, async () => { await localApi("PATCH", "people", { public: false }); await refresh(); view?.on?.({ t: "people" }); }, tr("已關掉。在別的地方的組員會離線，重新打開就會連回來。")), { class: "tiny" })),
     quotaBox(),
     h("button", { type: "button", class: "me", "aria-haspopup": "menu", onclick: (e) => account(e.currentTarget) },
       h("span", { class: "face", "aria-hidden": "true" }, [...(S.me.name || tr("我"))][0].toUpperCase()),
@@ -359,6 +378,7 @@ function listen() {
       es.onerror = () => {
         tell({ ok: false });
         if (S.leaving) return es.close();
+        if (guest) api("GET", "bootstrap").catch((e) => { if (e.status === 401) location.reload(); });       // 被登出，或離開團隊了
         if (es.readyState === 2) setTimeout(() => { if (cur === me) dial(); }, 4000);      // 伺服器回了錯誤時，瀏覽器不會自己重連
       };
       es.onmessage = (m) => tell({ e: JSON.parse(m.data) });

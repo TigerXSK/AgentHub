@@ -4,6 +4,7 @@ import { S, SPACE_HOME, active, go, modelsOf, online, ownerName, providerOf, sha
 import { accountName, loginOf, withAccount } from "./accounts.js";
 import { composer, touch } from "./composer.js";
 import { examples, fresh, missionList, teamHome } from "./home.js";
+import { mates, whoDialog, whoText } from "./members.js";
 import { tr } from "./words.js";
 
 /** 還不能工作的原因；可以就回傳空字串。 */
@@ -32,11 +33,13 @@ export function newView() {
   // 沿用上次的組合；但上次只是示範、現在有真的 agent 時，改選真的
   let known = (saved.members || []).filter((i) => all().some((a) => a.id === i));
   if (real.length && !known.some((i) => real.some((a) => a.id === i))) known = [];
-  const st = { members: new Set(known.length ? known : base.map((a) => a.id)), leader: null, over: {}, budget: saved.budget === undefined ? 5 : saved.budget, even: !!saved.even, project: "", git: null, split: saved.split ?? null, team: saved.team ?? true, peer: true, turns: 40, title: "", rules: "" };
+  const st = { members: new Set(known.length ? known : base.map((a) => a.id)), leader: null, over: {}, budget: saved.budget === undefined ? 5 : saved.budget, even: !!saved.even, project: "", git: null, split: saved.split ?? null, people: new Set(), peer: true, turns: 40, title: "", rules: "" };
   st.leader = st.members.has(saved.leader) ? saved.leader : [...st.members][0];
   const lead = () => all().find((a) => a.id === st.leader), crewList = () => all().filter((a) => st.members.has(a.id));
   const others = () => crewList().some((a) => (a.owner || "") !== S.me.id);
-  const priv = () => crewList().some((a) => a.provider === "live"), open = () => !priv() && (st.team || others());        // 自己開的對話只能用在只有自己看得到的任務
+  const priv = () => crewList().some((a) => a.provider === "live");        // 自己開的對話只能用在只有自己看得到的任務
+  const lenders = () => Object.fromEntries(crewList().filter((a) => a.owner && a.owner !== S.me.id).map((a) => [a.owner, tr("用了他的 agent，所以他看得到")]));
+  const people = () => (priv() ? [] : [...new Set([...st.people, ...Object.keys(lenders())])]);
 
   const who = h("span", { style: { display: "flex", "min-width": 0 } }), brain = h("span", { style: { display: "flex", "min-width": 0 } }), roster = h("div", { class: "roster" }), pills = h("div", { class: "pills" }), notes = h("div", { class: "stack tight" });
   const send = h("button", { type: "button", class: "btn primary send", "aria-label": tr("開始"), title: tr("開始（Enter）"), onclick: () => start() }, icon("send"));
@@ -107,7 +110,7 @@ export function newView() {
     refill(pills, S.me.host && pill("folder", dir || tr("各自的資料夾"), folderMenu, tr("在哪裡工作{0}", (st.project ? tr("：{0}", st.project) : ""))),
       st.git?.git && pill(split() ? "branch" : "folder", split() ? tr("各用自己的分支") : tr("共用同一份"), splitMenu, tr("agent 怎麼改專案裡的檔案")),
       pill("gauge", st.budget === null ? tr("不限額度") : tr("最多 {0}{1}", money(st.budget), (st.even && st.members.size > 1 ? tr("，平均分") : "")), budgetPop, tr("額度"), "dialog"),
-      S.me.host && shared() && pill(open() ? "people" : "lock", open() ? tr("團隊都看得到") : tr("只有我看得到"), (b) => menu(b, [{ label: tr("團隊都看得到"), note: tr("組員可以看內容、傳訊息、一起決定"), icon: "people", checked: open(), disabled: priv(), onclick: () => { st.team = true; drawPills(); } }, { label: tr("只有我看得到"), note: others() ? tr("用了組員的 agent，不能設成只有自己") : "", icon: "lock", disabled: others(), checked: !st.team && !others(), onclick: () => { st.team = false; drawPills(); } }]), tr("誰看得到這個任務")),
+      mates().length > 0 && pill(people().length || !S.me.host ? "people" : "lock", people().length || !S.me.host ? tr("{0}看得到", whoText(people())) : tr("只有我看得到"), () => (priv() ? toast(tr("用了你自己開的對話，這個任務只能自己看。"), "bad") : whoDialog({ on: st.people, must: lenders(), save: (ids) => { st.people = new Set(ids); drawPills(); } })), tr("誰可以參加這個任務"), "dialog"),
       pill("gear", tr("更多{0}", (extra ? tr("（{0}）", extra) : "")), more, tr("任務名稱、規則、連續回合數"), "dialog"),
       help([tr("這一排是這次任務的設定，不改也能直接開始。"), tr("資料夾：agent 在哪裡工作。最多多少：這個任務的花費上限，用完會停下來問你。"), tr("輸入框左下角選誰參加、誰當 leader；右下角選 leader 用的模型。")], tr("任務設定")));
     fill(notes, split() && st.git.dirty ? h("p", { class: "note" }, icon("info"), h("span", {}, tr("專案裡有 {0} 個檔案改了還沒 commit，agent 看不到這些修改。要他們看得到，先 commit 再開始。", st.git.dirty))) : null, crewList().filter(ready).length ? h("p", { class: "note warn" }, icon("alert"), h("span", {}, tr("{0}。", crewList().filter(ready).map((a) => tr("{0}：{1}", a.name, ready(a))).join(tr("；"))), S.me.host && crewList().some((a) => !a.owner && ready(a)) && h("a", { href: "#/team" }, tr("前往處理")))) : null);
@@ -140,10 +143,10 @@ export function newView() {
     const over = st.over.model && (st.over.model !== l.model || st.over.effort !== l.effort) ? st.over : null, first = box.area.value.trim().split("\n")[0];
     const caps = st.even && n > 1 && st.budget !== null ? Object.fromEntries([...st.members].map((i) => [i, Math.floor(st.budget / n * 100) / 100])) : {};
     const m = await act(send, () => api("POST", "missions", { text: box.area.value, title: st.title.trim() || (first.length > 28 ? first.slice(0, 28) + "…" : first) || box.uploads[0].name, members: [...st.members], leader_id: st.leader, leader_model: over, caps,
-      budget_usd: st.budget, project_dir: st.project, split: split(), team: shared() && open(), rules: st.rules.trim(), max_auto_turns: st.turns, peer_chat: st.peer, uploads: box.uploads }));
+      budget_usd: st.budget, project_dir: st.project, split: split(), people: people(), rules: st.rules.trim(), max_auto_turns: st.turns, peer_chat: st.peer, uploads: box.uploads }));
     if (!m) return;
     localStorage.started = 1;
-    localStorage.lastCrew = JSON.stringify({ members: [...st.members], leader: st.leader, budget: st.budget, even: st.even, team: st.team, split: st.split });
+    localStorage.lastCrew = JSON.stringify({ members: [...st.members], leader: st.leader, budget: st.budget, even: st.even, split: st.split });
     if (st.project) localStorage.recentDirs = JSON.stringify([st.project, ...recent().filter((x) => x !== st.project)].slice(0, 6));
     box.clear();
     S.missions = await api("GET", "missions").catch(() => S.missions);

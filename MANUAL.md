@@ -103,8 +103,8 @@ Everyone keeps their own account and the agents on their own computer, while wor
 
 **If you host the team**
 
-1. Go to "Teammates" and press "Invite teammates".
-2. Choose where they will join from (the same network or somewhere else; see [On different networks](#on-different-networks)), whether they can give instructions or are view only, and which of your agents they may use. The entrance opens by itself. If Windows asks about the firewall, choose "Allow" and tick only "Private networks".
+1. Open the task you want to share, press "Only me +" next to its title, then "Invite someone new". You can also go to "Teammates", press "Invite teammates" and pick the task there.
+2. Choose whether they are on the same network as you (see [On different networks](#on-different-networks)), whether they can give instructions or only watch, how many people the invite is for (1 by default, 50 at most), and which of your agents they may use. The entrance opens by itself. If Windows asks about the firewall, choose "Allow" and tick only "Private networks".
 3. Send them the link or the message privately.
 
 Teammates can't start tasks while nobody shares an agent. The Teammates page tells you when that is the case.
@@ -128,8 +128,10 @@ Unless "Join from anywhere" is on, opening the link in a browser first shows a w
 
 **Who decides what**
 
-- Teammates only see tasks marked "Visible to the team" and tasks that use a teammate's agent. Your own tasks, terminal, settings and total usage stay private.
-- The host decides who **can give instructions** and who is **view only**, when inviting and later from the "⋯" menu next to that person on the Teammates page. It takes effect at once. With an invite for several people, the host approves each person before they get in (you can change this when creating the invite); until then they see nothing. View-only people see progress, conversations and files, but can't start tasks, send messages or pause anything. They can still share their own agents and manage only those.
+- Every task has its own list of people. A teammate only sees tasks they were added to and tasks they started; adding their agent to a task adds them too. Your other tasks, your terminal, settings and total usage stay private. You can add or remove people next to the task's title at any time, and it takes effect at once.
+- A task started by a teammate runs on the host's computer, so the host always sees it; that teammate decides who else takes part. The sidebar separates "Started by me" from "I'm taking part" and shows who started each of those.
+- The host decides who **can give instructions** and who is **view only**, when inviting and later from the "⋯" menu next to that person on the Teammates page. It takes effect at once. With an invite for several people, or one created while "Join from anywhere" is on, the host approves each person before they get in (you can change this when creating the invite); until then they see nothing. View-only people see progress, conversations and files, but can't start tasks, send messages or pause anything. They can still share their own agents and manage only those.
+- The "⋯" menu next to a person on the Teammates page also lists the devices they are signed in on. Sign them out one by one or all at once; teammates can see and manage their own. A browser is signed out after 30 days without use.
 - Everyone chooses how far their agents may go for others: "Only read files", "Change this task's files", or "Also run programs". You are asked when you join. Only the owner can change this, not even the host, and a change applies from the next turn. The Teammates page shows these settings to everyone.
 - With the first two choices, an agent that works for others can only read the folder of that task, not the rest of your computer. An agent that can run programs can reach every file you can, so choose that only for people you trust. If AgentHub can't limit what a kind of agent reads on your computer, it says so and doesn't offer the first two choices.
 - Everyone also decides when their agents stop working for others. With a subscription, this is a percentage of each limit of your plan, such as the 5-hour and the weekly limit; the default is 80%. With an API key, it is an amount per day in US dollars. If the plan's usage can't be read, it is a number of tokens per day. When the same account is used on two computers, it counts as one quota.

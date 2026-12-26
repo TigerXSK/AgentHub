@@ -225,8 +225,8 @@ class Team:
         r = (client or self.client).call("POST", "/link/offer", d)
         self.sent, self.sent_at = sig, time.time()
         self.ids = r.get("ids") or {}
-        fresh = {"team": clean(r.get("team"), 20) or self.row["team"], "addrs": [list(a) for a in r.get("addrs") or []][:40] or self.row["addrs"]}
-        if any(self.row[k] != v for k, v in fresh.items()):
+        fresh = {"team": clean(r.get("team"), 20) or self.row["team"], "addrs": [list(a) for a in r.get("addrs") or []][:40] or self.row["addrs"], "readonly": bool(r.get("readonly"))}
+        if any(self.row.get(k) != v for k, v in fresh.items()):
             self.row.update(fresh)
             self.owner.save()
             self.hub.notify("teams")
@@ -767,7 +767,7 @@ class Teams:
 
     def describe(self, t):
         r = t.row
-        return {"id": t.id, "team": r["team"], "me": r["me"], "online": t.online, "error": t.error, "out": t.out, "waiting": t.waiting, "folders": r["folders"], "manual": r["manual"], "passcode": r.get("pass", ""),
+        return {"id": t.id, "team": r["team"], "me": r["me"], "readonly": bool(r.get("readonly")), "online": t.online, "error": t.error, "out": t.out, "waiting": t.waiting, "folders": r["folders"], "manual": r["manual"], "passcode": r.get("pass", ""),
                 "shares": {a: dict(s, lines=quota.lines(s), by=self.hub.meter(self.hub.agent(a)) if self.hub.agent(a) else "money", used=t.used_today(a), used_tokens=t.tokens_today(a), permission=allowed((self.hub.agent(a) or {}).get("permission") or "read", s.get("allow"))) for a, s in r["shares"].items()}, "working": len(t.works),
                 "ids": {v: k for k, v in t.ids.items()}}
 

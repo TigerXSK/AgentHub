@@ -76,6 +76,8 @@ export const url = (path) => (SPACE ? "/t/" + SPACE : "") + "/api/" + path;
 export const api = (method, path, body) => call(url(path), method, body);
 /** 自己電腦上的 AgentHub；看別人的團隊時也一樣。 */
 export const localApi = (method, path, body) => call("/api/" + path, method, body);
+/** 指定哪一邊：空字串是自己的 AgentHub，其他是加入的團隊。 */
+export const spaceApi = (space, method, path, body) => call((space ? "/t/" + space : "") + "/api/" + path, method, body);
 async function call(to, method, body) {
   let r;
   try {

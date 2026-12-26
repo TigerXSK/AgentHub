@@ -501,7 +501,8 @@ class Hub:
         split = bool(project and d.get("split"))
         start = self._git(branches.base, os.path.expanduser(project)) if split else ""
         mid = new_id()
-        team = bool(person or d.get("team") or any(self.agent(i)["owner"] for i in ids))
+        guests = self._guests(d, ids)
+        team = bool(person or guests)
         if team:
             self._no_live(ids)
         title = str(d.get("title") or "").strip()[:80] or tr("新任務 ") + datetime.now().strftime("%m-%d %H:%M")
@@ -516,12 +517,54 @@ class Hub:
                        max_auto_turns=max(1, min(1000, int(d.get("max_auto_turns") or 40))))
         for i in ids:
             self._add_member(mid, i, (d.get("caps") or {}).get(i))
+        for pid in guests:
+            self.db.run("INSERT OR IGNORE INTO mission_people VALUES(?,?)", mid, pid)
         over = d.get("leader_model") or {}
         if over.get("model"):
             self.db.update("members", {"mission_id": mid, "agent_id": leader}, model=over["model"],
                            effort=over.get("effort") or "")
         self.notify("missions")
         return self.mission(mid)
+
+    # ---- 誰參加這個任務 ----
+    def _guests(self, d, crew):
+        """要讓哪些組員參加。提供 agent 的人一定看得到。舊的 team 只有開和關：開就是現在團隊裡的每個人。"""
+        known = [p["id"] for p in self.people.people() if not p["waiting"]]
+        want = d["people"] if "people" in d else known if d.get("team") else []
+        return [p for p in dict.fromkeys(list(want or []) + [self.agent(i)["owner"] for i in crew if self.agent(i)["owner"]]) if p in known]
+
+    def participants(self, mid):
+        """參加這個任務的組員（主人一定看得到，不列在這裡）。"""
+        return [r["id"] for r in self.db.all("""SELECT p.id FROM people p JOIN missions m ON m.id=? WHERE p.removed=0
+            AND (p.id=m.creator OR p.id IN (SELECT person FROM mission_people WHERE mission_id=m.id)) ORDER BY p.id<>m.creator, p.joined""", mid)]
+
+    def let_in(self, mid, pids):
+        """讓這些人參加。原本只有自己看得到的任務，從這時候起他們看得到內容。"""
+        have = self.participants(mid)
+        new = [p for p in pids if p not in have]
+        if not new:
+            return
+        self._no_live([x["agent_id"] for x in self.members(mid)])
+        for pid in new:
+            self.db.run("INSERT OR IGNORE INTO mission_people VALUES(?,?)", mid, pid)
+        self.db.update("missions", {"id": mid}, team=1, updated=now())
+        self._system(mid, tr("%s 可以看到這個任務，也能一起討論了。") % listed(self.people.name(p) for p in new))
+        self._changed(mid)
+        self.notify("missions")
+
+    def _set_guests(self, mid, want):
+        m, have, crew = self.mission(mid), self.participants(mid), self.members(mid)
+        gone = [p for p in have if p not in want and p != m["creator"]]
+        stay = next((p for p in gone if any(x["owner"] == p for x in crew)), None)
+        if stay:
+            raise HubError(tr("%s 的 agent 還在這個任務裡，不能把他移出去") % self.people.name(stay))
+        self.let_in(mid, want)
+        for pid in gone:
+            self.db.run("DELETE FROM mission_people WHERE mission_id=? AND person=?", mid, pid)
+        if gone:
+            self._system(mid, tr("%s 看不到這個任務了。") % listed(self.people.name(p) for p in gone))
+        if not self.participants(mid):
+            self.db.update("missions", {"id": mid}, team=0)
 
     # ---- 使用者自己開的對話 ----
     def _no_live(self, ids):
@@ -740,14 +783,14 @@ class Hub:
             kw["title"] = str(d["title"]).strip()[:80]
         if "budget_usd" in d:
             kw["budget_usd"] = _money(d["budget_usd"])
-        for k in ("batch_reports", "peer_chat", "archived", "team"):
+        for k in ("batch_reports", "peer_chat", "archived"):
             if k in d:
                 kw[k] = int(bool(d[k]))
         crew = [x["agent_id"] for x in self.members(mid)] + [i for i in d.get("add_members") or [] if self.agent(i)]
-        if d.get("team", m["team"]) or any(self.agent(i)["owner"] for i in crew):
+        if m["team"] or any(self.agent(i)["owner"] for i in crew):
             self._no_live(crew)
-        if "team" in d and not d["team"] and any(x["owner"] for x in self.members(mid)):
-            raise HubError(tr("有組員的 agent 參加，不能改成只有自己看得到"))
+        if "people" in d or "team" in d:
+            self._set_guests(mid, self._guests(d, []))
         if "max_auto_turns" in d:
             kw["max_auto_turns"] = max(1, min(1000, int(d["max_auto_turns"])))
         if "rules" in d and d["rules"].strip() != (m["rules"] or "").strip():
@@ -756,9 +799,8 @@ class Hub:
         for aid in d.get("add_members") or []:
             if self.agent(aid) and not self.member(mid, aid):
                 self._add_member(mid, aid)
-                if self.agent(aid)["owner"] and not m["team"]:
-                    m["team"] = kw["team"] = 1
-                    self._system(mid, tr("這個任務有組員的 agent 參加，團隊裡的每個人現在都看得到內容。"))
+                if self.agent(aid)["owner"]:
+                    self.let_in(mid, [self.agent(aid)["owner"]])
                 self._system(mid, tr("%s 加入團隊。") % self.agent(aid)["name"])
         if d.get("leader_id") and d["leader_id"] != m["leader_id"]:
             if not self.member(mid, d["leader_id"]):
@@ -1966,6 +2008,7 @@ class Hub:
             FROM missions m WHERE archived=? ORDER BY updated DESC LIMIT 200""", int(archived))
         for m in rows:
             m.pop("rules")
+            m["by"], m["people"] = self.people.name(m["creator"]), self.participants(m["id"]) if m["team"] else []
             m["running"] = sum(1 for k in list(self.running) if k[0] == m["id"])
             m["errors"] = self.db.val("SELECT count(*) FROM members WHERE mission_id=? AND state IN ('error','blocked')", m["id"])
         return rows
@@ -1993,7 +2036,7 @@ class Hub:
         ids = [t["id"] for t in turns if t["status"] == "running"]
         acts = {i: self.db.all("SELECT * FROM (SELECT * FROM activity WHERE turn_id=? ORDER BY id DESC LIMIT 6) ORDER BY id", i) for i in ids}
         s = self.spent(mid)
-        return {"mission": dict(m, spent=s[0], tokens=[s[1], s[2], s[3]]), "members": members,
+        return {"mission": dict(m, spent=s[0], tokens=[s[1], s[2], s[3]], people=self.participants(mid) if m["team"] else []), "members": members,
                 "messages": [_unpack(x, "files", "meta") for x in self._local(msgs, "body")],
                 "total_messages": self.db.val("SELECT count(*) FROM messages WHERE mission_id=?", mid),
                 "tasks": self._local(self.db.all("SELECT * FROM tasks WHERE mission_id=? ORDER BY id", mid), "note"),

@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS limits(
   source TEXT, account TEXT, win TEXT, used REAL, resets REAL, ts REAL, plan TEXT, PRIMARY KEY(source, account, win));
 CREATE TABLE IF NOT EXISTS people(
   id TEXT PRIMARY KEY, name TEXT, token TEXT, joined REAL, seen REAL, removed INTEGER DEFAULT 0, info TEXT, pass TEXT);
+CREATE TABLE IF NOT EXISTS mission_people(mission_id TEXT, person TEXT, PRIMARY KEY(mission_id, person));
 CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY, person TEXT, created REAL);
 CREATE TABLE IF NOT EXISTS invites(
   id TEXT PRIMARY KEY, secret TEXT, created REAL, expires REAL, uses INTEGER, left INTEGER);
@@ -68,7 +69,8 @@ CREATE TABLE IF NOT EXISTS shared_turns(
   team TEXT, turn INTEGER, cwd TEXT, changed TEXT, ts REAL, PRIMARY KEY(team, turn));
 """
 # 舊版資料庫缺少的欄位
-ADDED = [("usage", "account", "TEXT DEFAULT ''"), ("agents", "owner", "TEXT DEFAULT ''"), ("agents", "remote", "TEXT"),
+ADDED = [("invites", "missions", "TEXT DEFAULT ''"), ("people", "missions", "TEXT DEFAULT ''"), ("web_sessions", "seen", "REAL"), ("web_sessions", "device", "TEXT DEFAULT ''"),
+         ("usage", "account", "TEXT DEFAULT ''"), ("agents", "owner", "TEXT DEFAULT ''"), ("agents", "remote", "TEXT"),
          ("missions", "team", "INTEGER DEFAULT 0"), ("missions", "creator", "TEXT DEFAULT ''"),
          ("missions", "split", "INTEGER DEFAULT 0"), ("missions", "base", "TEXT DEFAULT ''"), ("members", "branch", "TEXT DEFAULT ''"),
          ("members", "until", "REAL"), ("members", "ctx", "INTEGER"), ("members", "ctx_max", "INTEGER"),
@@ -87,10 +89,13 @@ class DB:
         network = is_network_path(path)
         self.con.execute("PRAGMA journal_mode=%s" % ("TRUNCATE" if network else "WAL"))
         self.con.execute("PRAGMA synchronous=NORMAL")
+        old = {r["name"] for r in self.con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.con.executescript(SCHEMA)
         for table, col, kind in ADDED:
             if col not in [r["name"] for r in self.con.execute("PRAGMA table_info(%s)" % table)]:
                 self.con.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, col, kind))
+        if "missions" in old and "mission_people" not in old:       # 舊版的「團隊都看得到」：當時在團隊裡的人都看得到
+            self.con.execute("INSERT INTO mission_people SELECT m.id, p.id FROM missions m, people p WHERE m.team=1 AND p.removed=0")
 
     def all(self, sql, *args):
         with self.lock:

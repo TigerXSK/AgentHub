@@ -10,6 +10,8 @@ import { branchPane } from "./branches.js";
 import { filesPane, termPane, webPane } from "./panel.js";
 import { mustRestart } from "./power.js";
 import { tour } from "./home.js";
+import { mates, whoDialog, whoText } from "./members.js";
+import { openInvite } from "./people.js";
 import { LANG, tr } from "./words.js";
 
 const TASK = { todo: [tr("待開始"), ""], doing: [tr("進行中"), ""], blocked: [tr("卡住"), "bad"], review: [tr("待驗收"), "warn"], done: [tr("完成"), "good"], cancelled: [tr("取消"), ""] };
@@ -105,10 +107,10 @@ export function missionView(id) {
   // ---- 標題列 ----
   function drawHead() {
     const m = d.mission, running = d.members.filter((x) => x.state === "running").length;
-    part(head, [m.title, m.status, m.spent, m.budget_usd, m.archived, m.team, running, open, tab, boss(), d.tasks.length, d.files.length, shared()], () => [
+    part(head, [m.title, m.status, m.spent, m.budget_usd, m.archived, m.people, running, open, tab, boss(), d.tasks.length, d.files.length, shared()], () => [
       h("div", { class: "m-title" }, h("h1", {}, h("button", { type: "button", class: "bare", title: m.title, "aria-haspopup": "menu", onclick: (e) => more(e.currentTarget) }, h("span", { class: "clip" }, m.title), icon("down", 14))),
         m.archived ? h("span", { class: "tag" }, tr("已封存")) : m.status === "paused" ? h("span", { class: "tag warn" }, icon("pause", 13), tr("已暫停")) : running ? h("span", { class: "tag good" }, h("span", { class: "pulse" }), tr("{0} 個工作中", running)) : null,
-        shared() && h("span", { class: "tag word", title: m.team ? tr("團隊裡的每個人都看得到這個任務") : tr("只有你看得到這個任務") }, icon(m.team ? "people" : "lock", 13), m.team ? tr("團隊") : tr("只有我"))),
+        h("button", { type: "button", class: "tag word with", title: tr("誰可以參加這個任務"), "aria-haspopup": "dialog", onclick: withWhom }, icon(m.people.length || !S.me.host ? "people" : "lock", 13), whoText(m.people).replace(/^./, (c) => c.toUpperCase()), boss() && icon("plus", 13))),
       h("button", { type: "button", class: "budget", title: tr("約當費用。按一下可以分配額度"), onclick: allocate }, h("span", { class: "num" }, money(m.spent)), h("span", { class: "muted" }, m.budget_usd === null ? tr("不限") : "/ " + money(m.budget_usd)),
         m.budget_usd !== null && meter(m.budget_usd ? m.spent / m.budget_usd : 1, { label: tr("任務預算已用") })),
       h("div", { class: "views", role: "group", "aria-label": tr("右側面板") }, h("button", { type: "button", class: "bare", "aria-pressed": String(open), "aria-label": tr("右側面板"), title: open ? tr("收起右側面板") : tr("打開右側面板：{0}", TABS(m.split).map((x) => x[1]).join(tr("、"))), onclick: () => toggleOpen(!open) }, h("span", { style: { transform: "scaleX(-1)", display: "grid" } }, icon("side", 20)))),
@@ -124,12 +126,21 @@ export function missionView(id) {
       S.me.host && null,
       S.me.host && { label: tr("打開任務資料夾"), icon: "folder", onclick: () => act(null, () => api("POST", "missions/" + id + "/reveal")) },
       S.me.host && m.project_dir && { label: tr("打開專案資料夾"), note: m.project_dir, icon: "folder", onclick: () => act(null, () => api("POST", "missions/" + id + "/reveal", { project: true })) },
-      S.me.host && shared() && { label: m.team ? tr("改成只有我看得到") : tr("給團隊看"), note: m.team ? "" : tr("所有組員都能看內容、傳訊息"), icon: "people", onclick: () => act(null, () => patch({ team: !m.team })) },
+      ok && { label: S.me.host ? tr("邀請組員、誰可以參加…") : tr("誰可以參加…"), icon: "people", onclick: withWhom },
       ok && null,
       ok && { label: tr("改名稱"), icon: "edit", onclick: () => renameMission(m) },
       ok && (m.archived ? { label: tr("取消封存"), icon: "refresh", onclick: () => act(null, () => patch({ archived: false })) } : { label: tr("封存"), note: tr("從清單收起來，不會刪除"), icon: "box", onclick: () => archiveMission(m) }),
       m.archived && S.me.host && { label: tr("永久刪除…"), note: tr("清掉對話，無法復原"), icon: "trash", danger: true, onclick: () => deleteMission(m) },
     ].filter((x) => x !== false && x !== undefined));
+  }
+
+  /** 誰可以參加：還沒有組員就直接邀請。 */
+  function withWhom() {
+    const m = d.mission, invite = S.me.host ? () => openInvite(m) : null;
+    if (invite && !mates().length) return invite();
+    const must = Object.fromEntries(d.members.filter((x) => x.owner && x.owner !== S.me.id).map((x) => [x.owner, tr("他的 agent 在這個任務裡，所以他看得到")]));
+    if (m.creator && m.creator !== S.me.id) must[m.creator] = tr("這個任務是他開的");
+    whoDialog({ on: m.people, must, save: boss() ? (people) => patch({ people }) : null, invite });
   }
 
   function options() {
@@ -597,7 +608,7 @@ export function missionView(id) {
     const on = new Set();
     dialog(tr("加入 agent"), (close) => h("form", { onsubmit: async (e) => { e.preventDefault(); if (!on.size) return close(); if (await act(e.submitter, () => patch({ add_members: [...on] }), tr("已加入"))) close(); } },
       h("div", { class: "stack tight" }, rest.map((a) => h("label", { class: "row" }, h("input", { type: "checkbox", onchange: (e) => (e.target.checked ? on.add(a.id) : on.delete(a.id)) }), avatar(a, "s"), a.name, h("small", {}, (shared() ? tr("{0}的 ", ownerName(a.owner)) : "") + (providerOf(a.provider)?.label || "") + "・" + modelName(modelsOf(a), a.model))))),
-      !d.mission.team && rest.some((a) => a.owner) && h("p", { class: "note" }, icon("info"), tr("加入組員的 agent 之後，團隊裡的每個人都看得到這個任務。")),
+      rest.some((a) => a.owner && a.owner !== S.me.id && !d.mission.people.includes(a.owner)) && h("p", { class: "note" }, icon("info"), tr("加入組員的 agent 之後，那位組員就看得到這個任務。")),
       h("footer", {}, button(tr("取消"), () => close()), h("button", { class: "btn primary" }, tr("新增")))), { class: "small" });
   }
 

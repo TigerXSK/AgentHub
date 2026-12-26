@@ -2,7 +2,7 @@
 
 Build a team from AI agents made by different companies. You choose the leader; it splits up the work, hands it out and reviews the results. Agents can send each other messages and files, and you control how much each of them may use. You can also invite other people, with their own agents, to work on the same task.
 
-![A task in AgentHub](docs/task.png)
+![A task in AgentHub](docs/mission.png)
 
 - Runs on Windows, macOS and Linux. It needs Python 3.8 or later and no other packages.
 - The interface is a web page served from your own computer. By default it listens only on `127.0.0.1`, so other computers can't connect. Encrypted connections from teammates are accepted only after you turn that on.

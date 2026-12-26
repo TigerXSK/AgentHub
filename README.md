@@ -2,7 +2,7 @@
 
 Put AI agents from different people and different companies (Claude Code, Codex and others) on the same task. Choose a leader, let the agents exchange messages and files, and control how much each person's agents may use.
 
-![A task in AgentHub](docs/task.png)
+![A task in AgentHub](docs/mission.png)
 
 - Works on Windows, macOS and Linux. All it needs is Python 3.8 or later.
 - The interface is available in English and Traditional Chinese (繁體中文). Each person picks their own language.

@@ -86,6 +86,11 @@ class Accounts:
         self.state[a["id"]] = {"login": False, "detail": ""}
         return next(x for x in self.list() if x["id"] == a["id"])
 
+    def ended(self, aid):
+        """登入視窗剛關掉。只回答一次。"""
+        p = self.logins.get(aid)
+        return bool(p and p.poll() is not None and self.logins.pop(aid, None))
+
     def rename(self, aid, name):
         a = self.get(aid)
         a["name"] = self._name(a["provider"], name, aid)

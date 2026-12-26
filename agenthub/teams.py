@@ -208,7 +208,7 @@ class Team:
                         "meter": h.meter(a), "used_tokens": self.tokens_today(a["id"]),
                         "same": next((quota.code(self.row["fp"], q["source"], q["who"]) for q in h.quotas() if (q["source"], q["account"]) == (ad.usage_source, acc)), ""),
                         "used": round(self.used_today(a["id"]), 6), "why": self._why(a), "efforts": list(ad.efforts),
-                        "models": [{"id": m["id"], "name": m.get("name") or m["id"]} for m in (h.detected.get(a["provider"]) or {}).get("models") or []]})
+                        "models": [{"id": m["id"], "name": m.get("name") or m["id"]} for m in h.models(a["provider"], acc)[0]]})
         limits = [{k: r[k] for k in ("source", "account", "win", "used", "resets", "ts")} for r in h.usage.limits() if (r["source"], r["account"]) in accs]
         return {"os": "windows" if WINDOWS else "mac" if sys.platform == "darwin" else "linux" if sys.platform.startswith("linux") else "other", "version": __version__, "parallel": h.setting("max_parallel"),
                 "limit_stop": h.setting("limit_stop"), "agents": out, "limits": limits}
@@ -587,7 +587,7 @@ class Work:
             return Result(False, error=tr("%s 的 AgentHub 不會做這件事。") % me, kind="error"), "", []
         if not job:
             self.sync()
-        known = [m["id"] for m in (h.detected.get(a["provider"]) or {}).get("models") or []]
+        known = [m["id"] for m in h.models(a["provider"], a["config"].get("account", ""))[0]]
         self.model = str(j.get("model") or "")
         if self.model != a["model"] and self.model not in known:
             self.model = a["model"]

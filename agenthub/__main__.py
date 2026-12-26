@@ -189,7 +189,7 @@ def main():
     hub.start()
     hub.people.start()
     hub.teams.start()
-    threading.Thread(target=lambda: (hub.detect(), hub.read_quota()), daemon=True).start()
+    threading.Thread(target=lambda: (hub.detect(), hub.read_models(), hub.read_quota()), daemon=True).start()
     threading.Thread(target=background, args=(db, usage, hub, app.events), daemon=True).start()
 
     link = hub.base_url + "/#key=" + key

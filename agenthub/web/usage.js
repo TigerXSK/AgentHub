@@ -106,7 +106,7 @@ export function usageView() {
   function accounts(M, open) {
     const rows = d.accounts.filter((r) => r.account || accountName(r.source, ""));
     if (!rows.some((r) => r.account) && !S.accounts.length) return null;
-    const name = (r) => sourceName(r.source) + "・" + (accountName(r.source, r.account) || tr("原本的帳號"));
+    const name = (r) => sourceName(r.source) + "・" + (accountName(r.source, r.account) || tr("本機帳號"));
     return rows.length ? h("section", { class: "card" }, h("h2", {}, tr("各帳號用量")), bars(rows, M, name, (r) => srcColor(r.source)), table(open, "accounts", rows, [[tr("帳號"), name]])) : null;
   }
 

@@ -20,10 +20,16 @@ export const active = () => S.agents.filter((a) => !a.archived && (!a.owner || a
 export const shared = () => S.people.length > 1;
 /** agent 是誰的：「我」或名字。 */
 export const ownerName = (owner) => ((owner || "") === S.me.id ? tr("我") : personOf(owner || "")?.name || tr("已離開的人"));
-/** 可以選哪些模型：組員的 agent 以他電腦上的清單為準。x 可以是 agent，也可以是任務裡的一筆。 */
+/** 可以選哪些模型：看這個 agent 用的帳號；組員的 agent 以他電腦上的清單為準。x 可以是 agent，也可以是任務裡的一筆。 */
 export function modelsOf(x) {
   const p = providerOf(x.provider), a = agentOf(x.agent_id || x.id);
-  return a?.owner && a.remote?.models?.length ? { ...p, models: a.remote.models, efforts: a.remote.efforts || p?.efforts } : p;
+  if (a?.owner) return a.remote?.models?.length ? { ...p, models: a.remote.models, efforts: a.remote.efforts || p?.efforts } : p;
+  return catalog(p, x.account ?? x.config?.account);
+}
+/** 這家公司，換成某個帳號能用的模型。只有別的帳號才有的放在 barred，畫面上用灰字列出來。 */
+export function catalog(p, acc) {
+  const own = acc ? S.accounts.find((a) => a.id === acc) : p;
+  return p?.multi && own?.asked ? { ...p, models: own.models, barred: p.all.filter((m) => !own.models.some((x) => x.id === m.id)) } : acc && p?.multi ? { ...p, asked: false } : p;
 }
 /** 從別人的團隊回到自己的 AgentHub。 */
 export const SPACE_HOME = (hash = "") => { location.href = "/" + hash; };
@@ -56,6 +62,7 @@ export async function refresh() {
 let others = [];
 async function reloadOthers() {
   if (!S.me.host && !SPACE) return;                 // 直接用瀏覽器加入的人，只有這個團隊
+  if (SPACE) localApi("GET", "usage/quota").then((r) => { S.home = r; drawQuota(); }).catch(() => {});      // 左下角一直是自己的額度
   const from = [...(SPACE ? [{ id: "" }] : []), ...S.teams.filter((t) => !t.out && t.online && t.id !== SPACE)];
   const got = await Promise.all(from.map((t) => spaceApi(t.id, "GET", "missions").then((missions) => ({ ...t, missions })).catch(() => others.find((x) => x.id === t.id))));
   const next = got.filter(Boolean);
@@ -199,8 +206,8 @@ export function drawSide() {
 }
 /** 「還有多久重置」會隨時間變，只換這一小塊，不動其他地方。 */
 function drawQuota() {
-  const old = side.querySelector(".quota"), box = old && !old.contains(document.activeElement) && quotaBox();
-  if (box) { const y = old.scrollTop; old.replaceWith(box); box.scrollTop = y; }
+  const old = side.querySelector(".quota"), box = !old?.contains(document.activeElement) && quotaBox();
+  if (old && box) { const y = old.scrollTop; old.replaceWith(box); box.scrollTop = y; } else if (box) side.querySelector(".me")?.before(box);
 }
 setInterval(() => { if (!document.hidden) drawQuota(); }, 30000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && S.me && stale()) readNow().catch(() => {}); });

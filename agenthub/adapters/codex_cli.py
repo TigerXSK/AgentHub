@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 
-from .. import tools, usage_scan
+from .. import tools, usage_scan, vendors
 from .base import WINDOWS, Adapter, Result, capture, classify, clean_env, kill_tree, popen, run_lines, short, stamp, which
 from ..i18n import later, tr
 
@@ -18,7 +18,6 @@ class Codex(Adapter):
     id = "codex"
     label = "Codex"
     company = "OpenAI"
-    efforts = ("low", "medium", "high", "xhigh", "max")
     usage_source = "codex"
     login_hint = later("在終端機執行 codex login，完成後按「重新偵測」。")
     home_env = "CODEX_HOME"
@@ -26,6 +25,10 @@ class Codex(Adapter):
 
     def __init__(self):
         self.tried, self.trying = {}, threading.Lock()       # (程式, 更新時間) -> (擋不擋得住讀外面, 什麼時候試的)
+
+    @property
+    def efforts(self):
+        return tuple(vendors.of(self.id)["efforts"])
 
     def home(self, home=""):
         return Path(home or os.environ.get("CODEX_HOME") or Path.home() / ".codex")
@@ -76,16 +79,15 @@ class Codex(Adapter):
     def login_args(self, exe):
         return [exe, "login"]
 
-    def quota(self, exe, home=""):
-        """app-server 可以直接問帳號與額度，不會呼叫模型。"""
+    def ask(self, exe, home, *asks):
+        """問 app-server 幾件事，不會呼叫模型。asks 是 (方法, 參數)；回傳對應的答案，問不到的是空的。"""
         p = popen([exe, "app-server"], str(Path.home()), self.env(home))
         late = threading.Timer(25, kill_tree, (p,))
         late.start()
         got = {}
         try:
             for o in ({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "agenthub", "title": "AgentHub", "version": "1"}}},
-                      {"method": "initialized"}, {"id": 2, "method": "account/read", "params": {"refreshToken": False}},
-                      {"id": 3, "method": "account/rateLimits/read"}):
+                      {"method": "initialized"}, *({"id": i, "method": m, **({"params": a} if a is not None else {})} for i, (m, a) in enumerate(asks, 2))):
                 p.stdin.write((json.dumps(o) + "\n").encode())
             p.stdin.flush()
             for line in p.stdout:
@@ -93,9 +95,9 @@ class Codex(Adapter):
                     o = json.loads(line)
                 except ValueError:
                     continue
-                if o.get("id") in (2, 3) and "method" not in o:
+                if o.get("id") in range(2, len(asks) + 2) and "method" not in o:
                     got[o["id"]] = o.get("result") or {}
-                    if len(got) == 2:
+                    if len(got) == len(asks):
                         break
         except OSError:
             pass
@@ -107,24 +109,24 @@ class Codex(Adapter):
                     f.close()
                 except OSError:
                     pass
-        who, lim = (got.get(2) or {}).get("account") or {}, (got.get(3) or {}).get("rateLimits") or {}
+        return [got.get(i) or {} for i in range(2, len(asks) + 2)]
+
+    def quota(self, exe, home=""):
+        who, lim = self.ask(exe, home, ("account/read", {"refreshToken": False}), ("account/rateLimits/read", None))
+        who, lim = who.get("account") or {}, lim.get("rateLimits") or {}
         win = [{"min": w.get("windowDurationMins"), "used": w["usedPercent"], "resets": w.get("resetsAt")}
                for w in (lim.get("primary"), lim.get("secondary")) if w and w.get("usedPercent") is not None]
         return {"windows": win, "who": who.get("email") or "", "plan": lim.get("planType") or who.get("planType")} if win or who else None
 
     def models(self, config=None):
-        for home in ("",) + tuple(self.homes):
-            try:
-                data = json.loads((self.home(home) / "models_cache.json").read_text(encoding="utf-8"))
-                out = [{"id": m["slug"], "name": m.get("display_name") or m["slug"],
-                        "efforts": [r["effort"] for r in m.get("supported_reasoning_levels") or []
-                                    if r.get("effort") not in ("persistent",)]}
-                       for m in data.get("models", []) if m.get("visibility") == "list"]
-                if out:
-                    return out
-            except (OSError, ValueError, KeyError):
-                continue
-        return [{"id": m, "name": m} for m in ("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna")]
+        return vendors.models(self.id)
+
+    def catalog(self, exe, home=""):
+        who, got = self.ask(exe, home, ("account/read", {"refreshToken": False}), ("model/list", {}))
+        out = [{"id": str(m["id"]), "name": str(m.get("displayName") or m["id"])[:60], "note": "", "old": False,
+                "efforts": [e for e in (r.get("reasoningEffort") for r in m.get("supportedReasoningEfforts") or []) if e in self.efforts]}
+               for m in got.get("data") or [] if not m.get("hidden") and vendors.NAME.fullmatch(str(m.get("id") or ""))]
+        return {"models": out, "plan": str((who.get("account") or {}).get("planType") or "")} if out else None
 
     @staticmethod
     def walls(write, dirs=()):

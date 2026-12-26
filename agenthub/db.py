@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS shared_turns(
 # 舊版資料庫缺少的欄位
 ADDED = [("invites", "missions", "TEXT DEFAULT ''"), ("people", "missions", "TEXT DEFAULT ''"), ("web_sessions", "seen", "REAL"), ("web_sessions", "device", "TEXT DEFAULT ''"),
          ("usage", "account", "TEXT DEFAULT ''"), ("agents", "owner", "TEXT DEFAULT ''"), ("agents", "remote", "TEXT"),
-         ("missions", "team", "INTEGER DEFAULT 0"), ("missions", "creator", "TEXT DEFAULT ''"),
+         ("missions", "stop_pct", "REAL"), ("missions", "team", "INTEGER DEFAULT 0"), ("missions", "creator", "TEXT DEFAULT ''"),
          ("missions", "split", "INTEGER DEFAULT 0"), ("missions", "base", "TEXT DEFAULT ''"), ("members", "branch", "TEXT DEFAULT ''"),
          ("members", "until", "REAL"), ("members", "ctx", "INTEGER"), ("members", "ctx_max", "INTEGER"),
          ("invites", "person", "TEXT DEFAULT ''"), ("invites", "readonly", "INTEGER DEFAULT 0"), ("people", "readonly", "INTEGER DEFAULT 0"), ("invites", "approve", "INTEGER DEFAULT 0"), ("people", "waiting", "INTEGER DEFAULT 0"), ("messages", "person", "TEXT DEFAULT ''"), ("approvals", "person", "TEXT DEFAULT ''")]

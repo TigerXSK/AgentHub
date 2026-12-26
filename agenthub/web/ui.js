@@ -171,7 +171,7 @@ export function dur(sec) {
 }
 export const EFFORTS = { low: tr("低"), medium: tr("中"), high: tr("高"), xhigh: tr("很高"), max: tr("最高"), minimal: tr("最低"), none: tr("關閉"), ultra: tr("極高") };
 /** 模型的顯示名稱；不認得就用原本的代號。 */
-export const modelName = (p, id) => p?.models?.find((m) => m.id === id)?.name || id || tr("預設模型");
+export const modelName = (p, id) => [...(p?.models || []), ...(p?.all || [])].find((m) => m.id === id)?.name || id || tr("預設模型");
 export const effortName = (e) => (e ? EFFORTS[e] || e : tr("預設"));
 
 // ---- 小元件 ----
@@ -338,8 +338,8 @@ export function field(label, control, hint, more) {
 }
 
 export function select(options, value, onchange, props = {}) {
-  return h("select", { ...props, onchange: (e) => onchange?.(e.target.value) },
-    options.map((o) => h("option", { value: o.value, selected: o.value === value, disabled: o.disabled }, o.label)));
+  const one = (o) => h("option", { value: o.value, selected: o.value === value, disabled: o.disabled }, o.label);
+  return h("select", { ...props, onchange: (e) => onchange?.(e.target.value) }, options.map((o) => (o.group ? h("optgroup", { label: o.group }, o.options.map(one)) : one(o))));
 }
 
 export function toggle(label, checked, onchange, hint) {
@@ -371,7 +371,7 @@ export function modelPicker(provider, model, effort, onchange, opt = {}) {
   const draw = () => {
     const list = provider?.models || [];
     const known = list.find((m) => m.id === st.model);
-    const efforts = known?.efforts?.length ? known.efforts : provider?.efforts || [];
+    const efforts = effortsOf(provider, known), opt1 = (m) => ({ value: m.id, label: m.name + (m.note ? tr("（{0}）", m.note) : "") }), old = list.filter((m) => m.old), barred = provider?.barred || [];
     if (st.effort && !efforts.includes(st.effort)) { st.effort = ""; emit(); }
     const freeText = typing || !list.length || list.length > 40;
     const dl = "dl" + Math.random().toString(36).slice(2, 8);
@@ -381,20 +381,30 @@ export function modelPicker(provider, model, effort, onchange, opt = {}) {
           oninput: (e) => { st.model = e.target.value.trim(); emit(); } }), h("datalist", { id: dl }, list.map((m) => h("option", { value: m.id }))))
         : select([opt.inherit && { value: "", label: opt.inherit }, !opt.inherit && !st.model && { value: "", label: tr("請選擇…") },
           st.model && !known && { value: st.model, label: st.model },
-          ...list.map((m) => ({ value: m.id, label: m.name + (m.note ? tr("（{0}）", m.note) : "") })), { value: "\0", label: tr("自行輸入…") }].filter(Boolean),
+          ...list.filter((m) => !m.old).map(opt1), old.length && { group: tr("較舊的模型"), options: old.map(opt1) },
+          barred.length && { group: tr("這個帳號不能用"), options: barred.map((m) => ({ ...opt1(m), disabled: true })) }, { value: "\0", label: tr("自行輸入…") }].filter(Boolean),
         st.model, (v) => { if (v === "\0") typing = true; else st.model = v; emit(); draw(); if (typing) el.querySelector("input")?.focus(); })),
       efforts.length ? field(tr("思考強度"), select([{ value: "", label: opt.inherit ? tr("不變") : tr("預設") }, ...efforts.map((e) => ({ value: e, label: effortName(e) }))],
-        st.effort, (v) => { st.effort = v; emit(); }), null, tr("回答前先想多久。越高通常越仔細，也越慢、越花額度。一般工作用「預設」就好。")) : null);
+        st.effort, (v) => { st.effort = v; emit(); }), null, tr("回答前先想多久。越高通常越仔細，也越慢、越花額度。一般工作用「預設」就好。")) : null, opt.hint && h("small", { class: "wide" }, opt.hint));
   };
   draw();
   return el;
 }
+
+/** 這個模型可以選哪些思考強度。 */
+const effortsOf = (p, m) => m?.efforts ?? p?.efforts ?? [];
 
 /** 金額輸入：空白＝不限。 */
 export function moneyInput(value, onchange, placeholder = tr("不限")) {
   return h("span", { class: "money" }, h("span", { "aria-hidden": "true" }, "$"),
     h("input", { type: "number", min: 0, step: "any", inputmode: "decimal", value: value ?? "", placeholder,
       onchange: (e) => onchange?.(e.target.value === "" ? null : Number(e.target.value)) }));
+}
+
+/** 訂閱額度用到幾 % 就停。null 是跟著設定頁的停止線走。 */
+export function stopPick(value, line, onchange) {
+  const steps = [...new Set([50, 70, 80, 90, value].filter((v) => v && v < line))].sort((a, b) => a - b);
+  return segments([...steps.map((v) => ({ value: v, label: v + "%" })), { value: null, label: line + "%" }], value && value < line ? value : null, onchange, tr("用到多少就停"));
 }
 
 export function empty(title, text, ...actions) {
@@ -538,18 +548,20 @@ export function highlight(text, lang = "") {
 export function modelPop(anchor, provider, cur, onchange, opt = {}) {
   const st = { model: cur.model || "", effort: cur.effort || "" }, box = h("div", { class: "modelpop" });
   const draw = () => {
-    const list = provider?.models || [], known = list.find((m) => m.id === (st.model || opt.base)), efforts = known?.efforts?.length ? known.efforts : provider?.efforts || [];
+    const list = provider?.models || [], known = list.find((m) => m.id === (st.model || opt.base)), efforts = effortsOf(provider, known), old = list.length > 40 ? [] : list.filter((m) => m.old), barred = provider?.barred || [];
     const set = (v) => { Object.assign(st, v); draw(); onchange({ ...st }); replace(); };
-    const shown = list.length > 40 ? list.slice(0, 40) : list, top = box.querySelector(".models")?.scrollTop || 0;
+    const shown = list.length > 40 ? list.slice(0, 40) : list.filter((m) => !m.old || m.id === st.model), unfold = box.querySelector(".models details")?.open, top = box.querySelector(".models")?.scrollTop || 0;
     refill(box, opt.title && h("h3", {}, opt.title),
-      h("div", { class: "models", role: "radiogroup", "aria-label": tr("模型") }, opt.inherit && row({ id: "", name: opt.inherit }), st.model && !known && row({ id: st.model, name: st.model }), shown.map(row)),
+      h("div", { class: "models", role: "radiogroup", "aria-label": tr("模型") }, opt.inherit && row({ id: "", name: opt.inherit }), st.model && !known && row({ id: st.model, name: st.model }), shown.map(row),
+        barred.map((m) => h("button", { type: "button", role: "radio", "aria-checked": "false", disabled: true }, h("span", {}, m.name, h("small", {}, tr("這個帳號不能用"))))),
+        old.length ? h("details", { open: unfold }, h("summary", {}, tr("較舊的模型")), old.filter((m) => m.id !== st.model).map(row)) : null),
       (list.length > 40 || !list.length || opt.free) && h("form", { class: "row", onsubmit: (e) => { e.preventDefault(); const v = e.target.elements[0].value.trim(); if (v) set({ model: v, effort: "" }); } },
         h("input", { placeholder: tr("其他模型名稱"), "aria-label": tr("其他模型名稱"), spellcheck: "false", autocomplete: "off", list: "allmodels" }), h("datalist", { id: "allmodels" }, list.map((m) => h("option", { value: m.id }))), h("button", { class: "btn tiny" }, tr("使用"))),
       efforts.length ? h("div", { class: "effort" }, h("span", {}, tr("思考強度")), h("div", { class: "chips" }, ["", ...efforts].map((e) => h("button", { type: "button", "aria-pressed": String(st.effort === e), onclick: () => set({ effort: e }) }, effortName(e))))) : null,
       opt.note && h("small", {}, opt.note));
     if (box.querySelector(".models")) box.querySelector(".models").scrollTop = top;
     function row(m) {
-      return h("button", { type: "button", role: "radio", "aria-checked": String(m.id === st.model), onclick: () => set({ model: m.id, effort: (m.efforts?.length ? m.efforts : provider?.efforts || []).includes(st.effort) ? st.effort : "" }) },
+      return h("button", { type: "button", role: "radio", "aria-checked": String(m.id === st.model), onclick: () => set({ model: m.id, effort: effortsOf(provider, m).includes(st.effort) ? st.effort : "" }) },
         h("span", {}, m.name || m.id, m.note && h("small", {}, m.note)), m.id === st.model && icon("check", 16));
     }
   };

@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import REPO, __version__, autostart, branches, cli, closing, i18n, link, mcp, pricing, upkeep, usage_file
+from . import REPO, __version__, autostart, branches, cli, closing, i18n, link, mcp, pricing, upkeep, usage_file, vendors
 from .db import now
 from .docs import disk_read, disk_write
 from . import files as filelib
@@ -132,7 +132,7 @@ class App:
         agents = [a if a["owner"] else dict(a, gauge=self.hub.gauge(a)) for a in self.hub.agents(archived=True)]
         return {"version": __version__, "repo": REPO, "agents": agents, "place": self.hub.place(), "missions": self.hub.missions(),
                 "providers": self.hub.lendable()[1], "settings": s, "limits": self.hub.limits(), "has_archived": bool(self.db.val("SELECT 1 FROM missions WHERE archived=1")), "quota": self.hub.quotas(),
-                "accounts": self.hub.accounts.list(), "host_status": self.usage.remote_status, "windows": WINDOWS,
+                "accounts": self.hub.account_list(), "vendors": vendors.NOW["as_of"], "host_status": self.usage.remote_status, "windows": WINDOWS,
                 "me": {"id": "", "name": pl.my_name(), "host": True}, "people": pl.listing(), "waiting": pl.waiting(), "team_on": bool(pl.server), "public_on": bool(pl.server and pl.conf()["public"]),
                 "teams": self.hub.teams.listing(), "stale": built() != self.built, "restarts": True}
 
@@ -260,9 +260,10 @@ class App:
         elif method == "POST" and rest[1:] == ["login"]:
             acc.open_login(rest[0])
         elif method == "POST" and rest[1:] == ["check"]:
+            old = acc.state.get(rest[0]) or {}
             out = acc.check(rest[0])        # 登入時網頁會一直問，不必每次都通知所有頁面
-            if out["login"] and (out["provider"], out["id"]) not in self.hub.quota:
-                threading.Thread(target=self.hub.read_quota, args=(out["provider"],), daemon=True).start()
+            if out["login"] and (acc.ended(rest[0]) or (old.get("login"), old.get("detail")) != (True, out["detail"]) or (out["provider"], out["id"]) not in self.hub.quota):
+                threading.Thread(target=lambda: (self.hub.read_models(out["provider"], out["id"]), self.hub.read_quota(out["provider"])), daemon=True).start()
             return out
         elif method == "PATCH" and len(rest) == 1:
             acc.rename(rest[0], body.get("name"))
@@ -505,7 +506,7 @@ class App:
             return self.account(method, parts[1:], body)
         if key == ("POST", "providers", 2) and parts[1] == "detect":
             r = h.detect()
-            threading.Thread(target=h.read_quota, daemon=True).start()
+            threading.Thread(target=lambda: (h.read_models(), h.read_quota()), daemon=True).start()
             return r
         if key == ("POST", "providers", 2) and parts[1] == "models":
             ad = h.adapters.get(body.get("provider"))
@@ -520,6 +521,9 @@ class App:
             return {"ok": True}
         if key == ("GET", "usage", 1):
             return self.usage.report(int(q.get("days", 7)), q.get("source") or None)
+        if key == ("GET", "usage", 2) and parts[1] == "quota":
+            return {"quota": h.quotas(), "limits": [r for r in self.usage.limits() if not r["account"].startswith("r:")], "accounts": [{k: a[k] for k in ("id", "name", "provider")} for a in h.accounts.list()],
+                    "settings": {k: h.setting(k) for k in ("limit_warn", "limit_stop")}}
         if key == ("POST", "usage", 2) and parts[1] == "quota":
             if now() - h.quota_ts > 15:
                 h.read_quota()
@@ -548,9 +552,18 @@ class App:
             except (ValueError, OSError) as e:
                 raise HubError(str(e))
         if key == ("GET", "prices", 1):
-            return {"builtin": pricing.BUILTIN, "as_of": pricing.AS_OF,
+            return {"builtin": vendors.NOW["prices"], "as_of": vendors.NOW["as_of"],
                     "unpriced": [r["model"] for r in self.db.all(
                         "SELECT DISTINCT model FROM usage WHERE cost IS NULL AND model<>''")]}
+        if key == ("POST", "vendors", 2) and parts[1] == "update":       # 各家 AI 的價格、模型等資料。只有使用者按了才連網
+            try:
+                new = vendors.fetch(h.data)
+            except vendors.DataError as e:
+                raise HubError(str(e))
+            if new:
+                self.usage.reprice()
+                h.notify("providers")
+            return {"new": new, "as_of": vendors.NOW["as_of"]}
         if key == ("GET", "ssh", 1):
             return ssh_aliases()
         if key == ("POST", "ssh", 2) and parts[1] == "find":

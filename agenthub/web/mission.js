@@ -1,14 +1,16 @@
 // 任務畫面：中間是對話，下方輸入框選對象和模型，右側面板看 agent、任務、檔案、瀏覽器、終端機。
 import { canDo } from "./range.js";
-import { h, fill, refill, add, api, act, url, icon, avatar, agentColor, markdown, money, num, bytes, clock, when, ago, day, dur, effortName, modelName, button, dialog,
+import { h, fill, refill, add, api, act, url, icon, avatar, agentColor, brand, stopPick, markdown, money, num, bytes, clock, when, ago, day, dur, effortName, modelName, button, dialog,
   confirmBox, menu, field, moneyInput, modelPop, meter, toggle, empty, toast, command, help, withHelp } from "./ui.js";
-import { S, SPACE_HOME, active, agentOf, canManage, archiveMission, deleteMission, go, modelsOf, ownerName, personOf, providerOf, renameMission, shared, title as setTitle } from "./app.js";
+import { S, SPACE_HOME, active, agentOf, canManage, archiveMission, deleteMission, go, modelsOf, ownerName, personOf, providerOf, renameMission, shared, title as setTitle, winName } from "./app.js";
 import { accountDialog, accountName, accountOf, loginCommand, withAccount } from "./accounts.js";
+import { addDialog } from "./roster.js";
 import { composer as inputBox, touch } from "./composer.js";
 import { CONTEXT, askCompact, commandHelp, fullness, longness, parseCommand, whom } from "./compact.js";
 import { branchPane } from "./branches.js";
 import { filesPane, termPane, webPane } from "./panel.js";
 import { mustRestart } from "./power.js";
+import { taskQuota, taskTight } from "./quota.js";
 import { tour } from "./home.js";
 import { mates, whoDialog, whoText } from "./members.js";
 import { openInvite } from "./people.js";
@@ -33,7 +35,7 @@ export function missionView(id) {
   const root = h("div", { class: "mission" }, head, chat, panel);
   const steps = () => [[log, tr("全部過程都在這裡"), tr("leader 會把工作分給其他 agent，做完再回報。細的那幾行是 agent 之間的對話，按一下看全文。")],
     mayAct() && !d.mission.archived && [() => box?.el, tr("隨時可以插話"), tr("想改方向或補資料，直接在這裡打字。需要你決定的事，也會出現在這個位置。")],
-    [() => head.querySelector(".budget"), tr("花了多少"), tr("這個任務目前的花費。按一下可以改上限，或分給每個 agent。")],
+    [() => head.querySelector(".budget"), tr("用了多少"), tr("這個任務用掉的 token，和訂閱額度現在用到幾 %。按一下可以設定用到多少就停。")],
     [() => head.querySelector(".views"), tr("進度和檔案"), tr("按這裡打開或收起右邊：每個 agent 在做什麼、分工，還有做好的檔案。")]];
   const view = { el: root, title: "", tour: () => (d ? steps() : []), on, key, close: () => { closed = true; fit.disconnect(); keep.disconnect(); clearInterval(tick); for (const p of Object.values(panes)) p.close?.(); } };
   const mem = (x) => d.members.find((m) => m.agent_id === x) || { name: x === "user" ? tr("你") : x === "system" ? tr("指揮台") : agentOf(x)?.name || tr("已離開的 agent"), color: agentOf(x)?.color };
@@ -65,7 +67,7 @@ export function missionView(id) {
     }
   }
   function on(e) {
-    if (e.t === "mission" && e.id === id || e.t === "reconnect" || e.t === "boot") load();
+    if (e.t === "mission" && e.id === id || e.t === "reconnect" || e.t === "boot" || e.t === "usage" && d?.quota?.length) load();
     if (e.t === "doc" && e.id === id || e.t === "reconnect") panes.files.on(e);
     if (e.t === "live" && e.id === id) {
       live[e.agent] = e.text;
@@ -107,14 +109,23 @@ export function missionView(id) {
   // ---- 標題列 ----
   function drawHead() {
     const m = d.mission, running = d.members.filter((x) => x.state === "running").length;
-    part(head, [m.title, m.status, m.spent, m.budget_usd, m.archived, m.people, running, open, tab, boss(), d.tasks.length, d.files.length, shared()], () => [
+    part(head, [m.title, m.status, m.spent, m.tokens, taskTight(d.quota), priced(), m.budget_usd, m.archived, m.people, running, open, tab, boss(), d.tasks.length, d.files.length, shared()], () => [
       h("div", { class: "m-title" }, h("h1", {}, h("button", { type: "button", class: "bare", title: m.title, "aria-haspopup": "menu", onclick: (e) => more(e.currentTarget) }, h("span", { class: "clip" }, m.title), icon("down", 14))),
         m.archived ? h("span", { class: "tag" }, tr("已封存")) : m.status === "paused" ? h("span", { class: "tag warn" }, icon("pause", 13), tr("已暫停")) : running ? h("span", { class: "tag good" }, h("span", { class: "pulse" }), tr("{0} 個工作中", running)) : null,
         h("button", { type: "button", class: "tag word with", title: tr("誰可以參加這個任務"), "aria-haspopup": "dialog", onclick: withWhom }, icon(m.people.length || !S.me.host ? "people" : "lock", 13), whoText(m.people).replace(/^./, (c) => c.toUpperCase()), boss() && icon("plus", 13))),
-      h("button", { type: "button", class: "budget", title: tr("約當費用。按一下可以分配額度"), onclick: allocate }, h("span", { class: "num" }, money(m.spent)), h("span", { class: "muted" }, m.budget_usd === null ? tr("不限") : "/ " + money(m.budget_usd)),
-        m.budget_usd !== null && meter(m.budget_usd ? m.spent / m.budget_usd : 1, { label: tr("任務預算已用") })),
+      spendButton(),
       h("div", { class: "views", role: "group", "aria-label": tr("右側面板") }, h("button", { type: "button", class: "bare", "aria-pressed": String(open), "aria-label": tr("右側面板"), title: open ? tr("收起右側面板") : tr("打開右側面板：{0}", TABS(m.split).map((x) => x[1]).join(tr("、"))), onclick: () => toggleOpen(!open) }, h("span", { style: { transform: "scaleX(-1)", display: "grid" } }, icon("side", 20)))),
     ]);
+  }
+
+  /** 有按量付費的 agent，或自己設了金額上限時，才顯示金額；訂閱的看 token 和額度百分比。 */
+  const priced = () => d.mission.budget_usd !== null || d.members.some((x) => x.pays === "money" || x.cap !== null);
+  function spendButton() {
+    const m = d.mission, l = taskTight(d.quota);
+    return h("button", { type: "button", class: "budget" + (l || priced() ? " more" : ""), title: tr("這個任務用了多少。按一下可以設定用到多少就停"), onclick: allocate },
+      h("span", { class: "tok num" }, tr("{0} tokens", num(m.tokens.reduce((a, b) => a + b, 0)))),
+      l && h("span", { class: "win" }, h("span", { class: "muted" }, winName(l.win)), h("span", { class: "num" }, Math.round(l.used) + "%"), meter(l.used / l.line, { warn: Math.max(.5, (l.line - 10) / l.line), color: brand(l.source), label: tr("{0}額度已用", winName(l.win)) })),
+      priced() && h("span", { class: "usd" }, h("span", { class: "num" }, money(m.spent)), m.budget_usd !== null && h("span", { class: "muted" }, "/ " + money(m.budget_usd)), m.budget_usd !== null && meter(m.budget_usd ? m.spent / m.budget_usd : 1, { label: tr("任務預算已用") })));
   }
 
   function more(btn) {
@@ -122,7 +133,7 @@ export function missionView(id) {
     menu(btn, [
       { label: showInner ? tr("隱藏 agent 之間的對話") : tr("顯示 agent 之間的對話"), note: tr("指派、回報、互相詢問"), icon: "chat", onclick: () => { showInner = !showInner; localStorage.inner = showInner ? "1" : "0"; drawLog(); } },
       { label: tr("規則與選項"), icon: "gear", onclick: options },
-      { label: tr("分配額度"), icon: "gauge", onclick: allocate },
+      { label: tr("用到多少就停…"), icon: "gauge", onclick: allocate },
       S.me.host && null,
       S.me.host && { label: tr("打開任務資料夾"), icon: "folder", onclick: () => act(null, () => api("POST", "missions/" + id + "/reveal")) },
       S.me.host && m.project_dir && { label: tr("打開專案資料夾"), note: m.project_dir, icon: "folder", onclick: () => act(null, () => api("POST", "missions/" + id + "/reveal", { project: true })) },
@@ -166,44 +177,46 @@ export function missionView(id) {
   // ---- 額度 ----
   function allocate() {
     const m = d.mission, ok = boss();
-    dialog(tr("分配額度"), (close) => {
-      let total = m.budget_usd;
-      const caps = Object.fromEntries(d.members.map((x) => [x.agent_id, x.cap_usd]));
+    const plan = d.members.some((x) => ["percent", "tokens"].includes(x.pays)), line = S.settings.limit_stop, mixed = plan && d.members.some((x) => x.pays === "money"), crew = mixed ? d.members.filter((x) => x.pays === "money" || x.cap_usd !== null) : d.members;
+    dialog(tr("用到多少就停"), (close) => {
+      let total = m.budget_usd, stop = m.stop_pct;
+      const caps = Object.fromEntries(crew.map((x) => [x.agent_id, x.cap_usd]));
       const grid = h("div", { class: "alloc" }), warn = h("div");
       const check = () => {
         const vals = Object.values(caps).filter((v) => v !== null), sum = vals.reduce((a, b) => a + b, 0);
-        fill(warn, total !== null && vals.length === d.members.length && sum > total + 1e-9
+        fill(warn, total !== null && vals.length === crew.length && sum > total + 1e-9
           ? h("p", { class: "note" }, icon("info"), tr("各 agent 上限加起來是 {0}，比總額度多。誰先用到都可以，但總額度用完時全部會停。", money(sum))) : null);
       };
       const drawGrid = () => {
         fill(grid, h("span", { class: "h" }, tr("agent")), h("span", { class: "h used" }, tr("已用")), h("span", { class: "h" }, tr("上限")),
-          d.members.map((x) => [
+          crew.map((x) => [
             h("span", { class: "row", style: { "flex-wrap": "nowrap" } }, avatar(x, "s"), h("span", { class: "grow" }, h("span", { class: "clip", style: { display: "block" } }, x.name, x.agent_id === m.leader_id && tr("（leader）")), shared() && h("small", { style: { display: "block" } }, tr("{0}的 agent{1}", ownerName(x.owner), (x.day_cap !== null && x.day_cap !== undefined ? tr("，今天最多給團隊 {0}（已用 {1}）", money(x.day_cap), money(x.day_used)) : ""))),
               x.alloc_usd !== null && h("small", {}, tr("leader 給的配額 {0}", money(x.alloc_usd))), !x.priced && h("small", { style: { display: "block" } }, tr("這個模型沒有牌價，金額上限管不到它")))),
             h("span", { class: "num used" }, money(x.spent_usd)),
             add(h("div"), moneyInput(caps[x.agent_id], (v) => { caps[x.agent_id] = v; check(); })),
           ]));
-        grid.querySelectorAll("input").forEach((el, i) => { el.setAttribute("aria-label", tr("{0} 的上限（美元）", d.members[i].name)); el.disabled = !mayEdit(d.members[i]); });
+        grid.querySelectorAll("input").forEach((el, i) => { el.setAttribute("aria-label", tr("{0} 的上限（美元）", crew[i].name)); el.disabled = !mayEdit(crew[i]); });
         check();
       };
       drawGrid();
+      const cash = (...x) => (priced() ? x : h("details", {}, h("summary", {}, tr("也限制金額")), h("div", { class: "stack" }, x)));
       return h("form", { onsubmit: async (e) => {
         e.preventDefault();
         const ok = await act(e.submitter, async () => {
-          if (total !== m.budget_usd) await patch({ budget_usd: total });
-          for (const x of d.members) if (caps[x.agent_id] !== x.cap_usd) await patchMember(x.agent_id, { cap_usd: caps[x.agent_id] });
+          if (total !== m.budget_usd || stop !== m.stop_pct) await patch({ ...(total !== m.budget_usd && { budget_usd: total }), ...(stop !== m.stop_pct && { stop_pct: stop }) });
+          for (const x of crew) if (caps[x.agent_id] !== x.cap_usd) await patchMember(x.agent_id, { cap_usd: caps[x.agent_id] });
           return true;
-        }, tr("額度已更新"));
+        }, tr("已更新"));
         if (ok) { close(); load(); }
       } },
-      field(tr("整個任務的總額度"), Object.assign(moneyInput(total, (v) => { total = v; check(); }), { inert: !ok }), tr("目前用了 {0}。用到 80% 會提醒，用完就停下來等人決定。{1}", money(m.spent), (ok ? "" : tr("只有開任務的 {0} 或開團隊的人可以改。", ownerName(m.creator))))),
+      plan && field(tr("訂閱額度用到多少就停？"), Object.assign(stopPick(stop, line, (v) => { stop = v; }), { inert: !ok }), tr("5 小時、每週等任何一個上限到了就先停，重置後會自動接著做。組員的 agent 還會照他自己設的上限。")),
+      cash(field(tr("最多花多少錢？"), Object.assign(moneyInput(total, (v) => { total = v; check(); }), { inert: !ok }), (mixed ? tr("只算用 API key 的 agent。") : plan ? tr("訂閱方案不會真的收這筆錢，這裡是依官方 API 牌價換算的。") : "") + tr("目前用了 {0}。用到 80% 會提醒，用完就停下來等人決定。{1}", money(m.spent), (ok ? "" : tr("只有開任務的 {0} 或開團隊的人可以改。", ownerName(m.creator))))),
       ok && h("div", { class: "row" }, button(tr("平均分配總額度"), () => {
         if (!total) return toast(tr("請先填總額度"), "bad");
-        for (const x of d.members) caps[x.agent_id] = Math.floor(total / d.members.length * 100) / 100;
+        for (const x of crew) caps[x.agent_id] = Math.floor(total / crew.length * 100) / 100;
         drawGrid();
-      }, { class: "tiny" }), button(tr("agent 都不設上限"), () => { for (const x of d.members) caps[x.agent_id] = null; drawGrid(); }, { class: "tiny" })),
-      grid, warn,
-      h("small", {}, tr("金額是依官方 API 牌價換算的約當費用，用來比較與控管。你用的是訂閱方案的話，不會真的扣這筆錢。leader 也能在你設的上限內再替 agent 分配。")),
+      }, { class: "tiny" }), button(tr("agent 都不設上限"), () => { for (const x of crew) caps[x.agent_id] = null; drawGrid(); }, { class: "tiny" })),
+      grid, warn),
       h("footer", {}, button(tr("取消"), () => close()), h("button", { class: "btn primary" }, tr("儲存"))));
     });
   }
@@ -308,7 +321,7 @@ export function missionView(id) {
       return h("div", { class: "sys " + lv }, lv !== "info" && icon("alert", 16), h("span", {}, m.kind === "notice" ? tr("已通知 {0}：{1}", mem(m.recipient).name, m.body) : m.body, tr("　"), time));
     }
     const foot = turn && h("div", { class: "foot" }, h("span", {}, modelName(modelsOf(agentOf(turn.agent_id) || {}), turn.model) + (turn.effort ? tr("，{0}", effortName(turn.effort)) : "")), turn.ended && h("span", { class: "num" }, dur(turn.ended - turn.started)),
-      h("span", { class: "num", title: tr("輸入 {0}（另有快取 {1}），輸出 {2}", num(turn.inp), num(turn.cached), num(turn.out)) }, tr("{0} tokens，{1}", num(turn.inp + turn.cached + turn.out), money(turn.cost))),
+      h("span", { class: "num", title: tr("輸入 {0}（另有快取 {1}），輸出 {2}", num(turn.inp), num(turn.cached), num(turn.out)) }, mem(turn.agent_id).pays === "money" ? tr("{0} tokens，{1}", num(turn.inp + turn.cached + turn.out), money(turn.cost)) : tr("{0} tokens", num(turn.inp + turn.cached + turn.out))),
       h("button", { type: "button", class: "link", onclick: () => turnDialog(turn.id) }, turn.steps ? tr("看過程（{0} 步）", turn.steps) : tr("看過程")));
     if (!isInner(m)) {
       const human = m.sender === "user", mine = human && (m.person || "") === S.me.id, name = human ? ownerName(m.person) : who.name;
@@ -337,7 +350,7 @@ export function missionView(id) {
       api("GET", "turns/" + tid).then((t) => {
         const a = mem(t.agent_id);
         fill(box, h("div", { class: "row" }, avatar(a), h("b", {}, a.name), h("span", { class: "muted" }, tr("{0}，{1} 開始{2}", modelName(modelsOf(agentOf(t.agent_id) || {}), t.model) + (t.effort ? tr("，思考強度{0}", effortName(t.effort)) : ""), when(t.started), (t.ended ? tr("，花了 {0}", dur(t.ended - t.started)) : tr("，進行中"))))),
-          t.ended && h("div", { class: "row muted num" }, tr("新輸入 {0}", num(t.inp)), tr("・快取 {0}", num(t.cached)), tr("・輸出 {0}", num(t.out)), tr("・約當 {0}", money(t.cost))),
+          t.ended && h("div", { class: "row muted num" }, tr("新輸入 {0}", num(t.inp)), tr("・快取 {0}", num(t.cached)), tr("・輸出 {0}", num(t.out)), a.pays === "money" && tr("・約當 {0}", money(t.cost))),
           t.error && h("div", { class: "note bad" }, icon("alert"), h("span", { style: { "overflow-wrap": "anywhere", "white-space": "pre-line" } }, t.error)),
           t.activity.length ? h("div", { class: "steps" }, t.activity.map((x) => h("div", {}, h("time", { class: "muted num" }, clock(x.ts)), x.kind === "tool" ? h("span") : icon(x.kind === "error" ? "alert" : "chat", 16),
             x.kind === "text" ? h("div", { class: "md" }, markdown(x.detail || x.title)) : x.detail && x.detail !== x.title ? h("details", {}, h("summary", {}, x.title), h("pre", {}, x.detail)) : h("span", { style: { "overflow-wrap": "anywhere" } }, x.title)))) : h("p", { class: "muted" }, tr("這一回合沒有使用工具。")));
@@ -472,9 +485,10 @@ export function missionView(id) {
       { label: lead.name, note: tr("leader 會決定要不要分給別人"), avatar: lead, checked: !to, onclick: () => { to = null; drawBar(); box.area.focus(); } }, null,
       ...d.members.filter((y) => y.agent_id !== m.leader_id).map((y) => ({ label: y.name, note: ofWhom(y) + tr("・直接交給他，不經過 leader").slice(shared() ? 0 : 1), avatar: y, checked: to === y.agent_id, onclick: () => { to = y.agent_id; drawBar(); box.area.focus(); } })),
       d.members.length > 1 && { label: tr("所有人"), note: tr("每個人都會各自處理，用量也會變多"), icon: "team", checked: to === "all", onclick: () => { to = "all"; drawBar(); box.area.focus(); } },
-    ]) }, x ? avatar(x, "s") : icon("team"), h("span", { class: "clip" }, x ? x.name : tr("所有人")), x && !to && h("span", { class: "muted word" }, "leader"), icon("down", 14)));
+      boss() && null, boss() && { label: tr("加入 agent…"), note: tr("讓別的 agent 也來做這個任務"), icon: "plus", onclick: addMembers },
+    ].filter((y) => y !== false)) }, x ? avatar(x, "s") : icon("team"), h("span", { class: "clip" }, x ? x.name : tr("所有人")), x && !to && h("span", { class: "muted word" }, "leader"), icon("down", 14)));
     part(brain, [x?.agent_id, x?.use_model, x?.use_effort, x && mayEdit(x), p?.models?.length], () => !x || ["demo", "custom", "live"].includes(x.provider) ? [] : h("button", { type: "button", class: "bare", disabled: !mayEdit(x), title: tr("{0} 用的模型與思考強度", x.name), "aria-haspopup": "dialog", onclick: (e) => pickModel(e.currentTarget, mem(x.agent_id), true) },
-      h("span", { class: "clip" }, modelName(p, x.use_model)), x.use_effort && h("span", { class: "muted word" }, effortName(x.use_effort)), icon("down", 14)));
+      h("span", { class: "clip" }, tr("{0}：{1}", x.name, modelName(p, x.use_model))), x.use_effort && h("span", { class: "muted word" }, effortName(x.use_effort)), icon("down", 14)));
     part(sendBox, [stop], () => stop ? h("button", { type: "button", class: "btn send", "aria-label": tr("全部暫停"), title: tr("全部暫停"), onclick: (e) => act(e.currentTarget, () => api("POST", "missions/" + id + "/pause")) }, icon("stop"))
       : h("button", { type: "button", class: "btn primary send", "aria-label": tr("送出"), title: tr("送出（Enter）"), onclick: submit }, icon("send")));
     const b = sendBox.querySelector(".primary"); if (b) b.style.opacity = box.empty ? ".45" : "1";
@@ -504,7 +518,7 @@ export function missionView(id) {
     part(el, sig(), () => make(kept)); el.scrollTop = top;
   } }; };
   const panes = {
-    members: plain(membersPanel, () => [S.me.readonly, d.members.map((x) => ({ ...x, live: 0, last_event: 0, last_activity: 0, brief: 0, turn_id: 0 })), d.mission.leader_id, d.mission.spent, d.mission.budget_usd, S.people.map((x) => [x.name, x.online])]),
+    members: plain(membersPanel, () => [S.me.readonly, d.members.map((x) => ({ ...x, live: 0, last_event: 0, last_activity: 0, brief: 0, turn_id: 0 })), d.mission.leader_id, d.quota, Math.floor(Date.now() / 60000), S.people.map((x) => [x.name, x.online])]),
     tasks: plain(tasksPanel, () => [d.tasks, d.members.map((x) => x.name), d.files.length]),
     files: filesPane(ctx), web: webPane(ctx), term: termPane(ctx), branches: branchPane(ctx),
   };
@@ -561,11 +575,11 @@ export function missionView(id) {
   }
 
   function membersPanel() {
-    const m = d.mission, spent = d.members.reduce((a, x) => a + x.spent_usd, 0), room = m.budget_usd ? Math.max(0, m.budget_usd - spent) : 0;
+    const m = d.mission, all = d.members.reduce((a, x) => a + x.tokens, 0);
     return [
-      h("div", { class: "member" }, h("div", { class: "use" }, withHelp(h("span", {}, tr("用量分布")), [tr("這個任務裡每個 agent 各用了多少。金額是把 token 依官方 API 牌價換算的「約當費用」，訂閱方案不會真的扣這筆錢。"), ...CONTEXT, tr("按 agent 右邊的「⋯」可以換模型、暫停、壓縮對話，或改由他當 leader。")]), h("button", { type: "button", class: "link", onclick: allocate }, tr("分配額度"))),
-        spent > 0 ? h("div", { class: "share", role: "img", "aria-label": d.members.map((x) => x.name + " " + money(x.spent_usd)).join(tr("，")) }, d.members.filter((x) => x.spent_usd > 0).map((x) => h("i", { title: x.name + " " + money(x.spent_usd), style: { "--c": agentColor(x), flex: x.spent_usd } })),
-          room > 0 && h("i", { class: "rest", title: tr("剩下 {0}", money(room)), style: { flex: room } })) : h("small", {}, tr("還沒有用量"))),
+      h("div", { class: "member" }, h("div", { class: "use" }, withHelp(h("span", {}, tr("這個任務用了 {0} tokens", num(all))), [tr("這個任務裡每個 agent 各用了多少 token，和他們用到的訂閱額度。同一個帳號只列一次。"), tr("訂閱額度是整個帳號的數字，在 AgentHub 之外用掉的也算在內。"), ...CONTEXT, tr("按 agent 右邊的「⋯」可以換模型、暫停、壓縮對話，或改由他當 leader。")]), h("button", { type: "button", class: "link", onclick: allocate }, tr("用到多少就停"))),
+        all > 0 && d.members.length > 1 && h("div", { class: "share", role: "img", "aria-label": d.members.map((x) => x.name + " " + num(x.tokens)).join(tr("，")) }, d.members.filter((x) => x.tokens > 0).map((x) => h("i", { title: x.name + " " + num(x.tokens) + " tokens", style: { "--c": agentColor(x), flex: x.tokens } }))),
+        d.quota?.length > 0 && h("div", { class: "plans" }, taskQuota(d.quota, (i) => mem(i).name))),
       d.members.map((x) => {
         const p = providerOf(x.provider), lead = x.agent_id === m.leader_id;
         return h("div", { class: "member" }, h("div", { class: "top" }, avatar(x), h("div", {}, h("div", { class: "who" }, h("b", { class: "clip" }, x.name), lead && h("span", { class: "tag lead" }, "leader"), shared() && !x.name.startsWith(ownerName(x.owner)) && h("span", { class: "tag", title: tr("在 {0} 的電腦上執行", ownerName(x.owner)) }, tr("{0}的", ownerName(x.owner)))),
@@ -573,7 +587,7 @@ export function missionView(id) {
         h("button", { type: "button", class: "bare", "aria-label": tr("{0} 的選項", x.name), "aria-haspopup": "menu", hidden: !mayAct() && !mayEdit(x), onclick: (e) => memberMenu(e.currentTarget, x, lead) }, icon("dots"))),
         h("div", { class: "st" }, stateLine(x)),
         shared() && d.mission.team ? h("div", { class: "st", title: tr("別人請他做事時，最多做到這裡。由 {0} 決定。", (x.owner === S.me.id ? tr("你") : ownerName(x.owner))) }, canDo(x, x.permission)) : null,
-        h("div", { class: "use num" }, h("span", {}, money(x.spent_usd) + (x.cap !== null ? " / " + money(x.cap) : "")), h("span", {}, num(x.tokens) + " tokens")),
+        h("div", { class: "use num" }, h("span", {}, num(x.tokens) + " tokens"), (x.pays === "money" || x.cap !== null) && h("span", {}, money(x.spent_usd) + (x.cap !== null ? " / " + money(x.cap) : ""))),
         x.ctx > 0 && h("div", { class: "use num" + (x.ctx_need ? " long" : ""), title: tr("他目前記得的內容，每次回應都會重讀一次") }, h("span", {}, tr("對話長度{0}", (fullness(x) !== null ? " " + fullness(x) + "%" : ""))),
           x.ctx_need && mayEdit(x) && x.state !== "running" ? h("button", { type: "button", class: "link", onclick: () => compact(x) }, tr("壓縮")) : h("span", {}, num(x.ctx) + (x.ctx_max ? " / " + num(x.ctx_max) : ""))),
         x.cap !== null && meter(x.cap ? x.spent_usd / x.cap : 1, { color: agentColor(x), label: tr("{0} 的額度已用", x.name) }),
@@ -592,7 +606,7 @@ export function missionView(id) {
       (mayAct() || edit) && (["paused", "blocked", "error"].includes(x.state) ? { label: tr("恢復工作"), icon: "play", onclick: () => doit({ action: "resume" }) } : { label: tr("暫停他"), note: tr("先不要派工作給他"), icon: "pause", onclick: () => doit({ action: "pause" }) }),
       edit && null,
       edit && !["demo", "custom", "live"].includes(x.provider) && { label: tr("模型與思考強度"), note: tr("只影響這個任務"), icon: "gear", onclick: () => pickModel(btn, x) },
-      edit && { label: tr("分配額度"), icon: "gauge", onclick: allocate },
+      edit && { label: tr("用到多少就停…"), icon: "gauge", onclick: allocate },
       boss() && !lead && { label: tr("改由他當 leader"), icon: "crown", onclick: async () => {
         if (await confirmBox(tr("改由 {0} 當 leader？", x.name), tr("還沒驗收的任務會一起交給他。新的 leader 看不到前任的對話，建議接著用一兩句話說明目前的狀況。"), tr("換 leader"))) act(null, () => patch({ leader_id: x.agent_id }), tr("leader 換成 {0}", x.name));
       } },
@@ -602,15 +616,7 @@ export function missionView(id) {
     ].filter((y) => y !== false));
   }
 
-  function addMembers() {
-    const rest = active().filter((a) => !d.members.some((x) => x.agent_id === a.id));
-    if (!rest.length) return confirmBox(tr("沒有其他 agent 了"), tr("到「我的 agent」頁新增{0}，就能加進這個任務。", (shared() ? tr("，或請組員提供他們的 agent") : "")), S.me.host ? tr("前往我的 agent") : tr("知道了")).then((ok) => ok && S.me.host && go("#/team"));
-    const on = new Set();
-    dialog(tr("加入 agent"), (close) => h("form", { onsubmit: async (e) => { e.preventDefault(); if (!on.size) return close(); if (await act(e.submitter, () => patch({ add_members: [...on] }), tr("已加入"))) close(); } },
-      h("div", { class: "stack tight" }, rest.map((a) => h("label", { class: "row" }, h("input", { type: "checkbox", onchange: (e) => (e.target.checked ? on.add(a.id) : on.delete(a.id)) }), avatar(a, "s"), a.name, h("small", {}, (shared() ? tr("{0}的 ", ownerName(a.owner)) : "") + (providerOf(a.provider)?.label || "") + "・" + modelName(modelsOf(a), a.model))))),
-      rest.some((a) => a.owner && a.owner !== S.me.id && !d.mission.people.includes(a.owner)) && h("p", { class: "note" }, icon("info"), tr("加入組員的 agent 之後，那位組員就看得到這個任務。")),
-      h("footer", {}, button(tr("取消"), () => close()), h("button", { class: "btn primary" }, tr("新增")))), { class: "small" });
-  }
+  const addMembers = () => addDialog({ have: d.members.map((x) => x.agent_id), note: h("p", { class: "note" }, icon("info"), tr("加入組員的 agent 之後，那位組員就看得到這個任務。")), save: (ids) => patch({ add_members: ids }) });
 
   function tasksPanel(open) {
     if (!d.tasks.length) return empty(tr("還沒有分工"), tr("leader 指派工作後會列在這裡。"));

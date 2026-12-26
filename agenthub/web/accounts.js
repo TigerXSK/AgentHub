@@ -6,7 +6,12 @@ import { tr } from "./words.js";
 export const accountsOf = (provider) => (S.accounts || []).filter((a) => a.provider === provider);
 export const accountOf = (id) => (S.accounts || []).find((a) => a.id === id);
 /** 帳號名稱。只有一個帳號時不必提，回傳空字串。 */
-export const accountName = (provider, id) => (id ? accountOf(id)?.name || tr("已移除的帳號") : accountsOf(provider).length ? tr("原本的帳號") : "");
+export const accountName = (provider, id, all = S.accounts || []) => (id ? all.find((a) => a.id === id)?.name || tr("已移除的帳號") : all.some((a) => a.provider === provider) ? tr("本機帳號") : "");
+/** 完整寫出是哪一個帳號：名稱、方案、信箱。 */
+export function accountLabel(provider, id) {
+  const a = id ? accountOf(id) : providerOf(provider), more = [a?.plan, whoIs(provider, id)].filter(Boolean).join("・");
+  return (id ? a?.name || tr("已移除的帳號") : tr("這台電腦目前登入的帳號")) + (more ? tr("（{0}）", more) : "");
+}
 export const withAccount = (label, provider, id) => { const n = accountName(provider, id); return n ? label + "・" + n : label; };
 /** 這個帳號登入了沒：true／false／null（不知道）。 */
 export const loginOf = (p, id) => (id ? accountOf(id)?.login ?? null : p?.login);
@@ -23,19 +28,20 @@ export function loginTag(login) {
 }
 
 const mail = (s) => (String(s || "").match(/[^\s・]+@[^\s・]+/) || [""])[0].toLowerCase();
+/** 帳號登入的信箱。Codex 的登入狀態不會說是誰，讀額度時才知道。 */
+const whoIs = (provider, id, detail) => mail(detail ?? (id ? accountOf(id) : providerOf(provider))?.detail) || mail(S.quota?.find((q) => q.source === provider && q.account === (id || ""))?.who);
 /** 兩個帳號其實登入了同一個人時，回傳另一個的名稱；分不出來就回空字串。 */
 function twin(a) {
-  // Codex 的登入狀態不會說是誰，讀額度時才知道
-  const who = (id, detail) => mail(detail) || mail(S.quota?.find((q) => q.source === a.provider && q.account === id)?.who), me = who(a.id, a.detail);
+  const me = whoIs(a.provider, a.id, a.detail);
   if (!me) return "";
-  if (who("", providerOf(a.provider)?.detail) === me) return tr("原本的帳號");
-  return accountsOf(a.provider).find((x) => x.id !== a.id && who(x.id, x.detail) === me)?.name || "";
+  if (whoIs(a.provider, "") === me) return tr("這台電腦目前登入的帳號");
+  return accountsOf(a.provider).find((x) => x.id !== a.id && whoIs(a.provider, x.id) === me)?.name || "";
 }
 
 /** agent 設定裡的帳號選單；選「加入另一個帳號」會開對話框，完成後直接選起來。 */
 export function accountPicker(p, value, onchange) {
   const list = accountsOf(p.id), note = (login) => (login === false ? tr("（需要登入）") : "");
-  return field(tr("帳號"), select([{ value: "", label: tr("原本的帳號{0}", note(p.login)) }, ...list.map((a) => ({ value: a.id, label: a.name + note(a.login) })), { value: "+", label: tr("加入另一個帳號…") }], value || "", async (v) => {
+  return field(tr("帳號"), select([{ value: "", label: accountLabel(p.id, "") + note(p.login) }, ...list.map((a) => ({ value: a.id, label: accountLabel(p.id, a.id) + note(a.login) })), { value: "+", label: tr("加入另一個帳號…") }], value || "", async (v) => {
     if (v === "+") v = (await accountDialog(p.id))?.id ?? value ?? "";
     onchange(v);
   }), tr("額度和用量會算在這個帳號上。"));
@@ -105,10 +111,10 @@ export function accountRows(p, redraw) {
     return f;
   }, { class: "small" });
   const remove = async (a) => {
-    if (!await confirmBox(tr("移除「{0}」？", a.name), tr("這台電腦上的登入，以及這個帳號的 {0} 對話紀錄會一起刪除，無法復原。用量統計會保留，原本的帳號不受影響。", p.label), tr("移除"), { danger: true })) return;
+    if (!await confirmBox(tr("移除「{0}」？", a.name), tr("這台電腦上的登入，以及這個帳號的 {0} 對話紀錄會一起刪除，無法復原。用量統計會保留，其他帳號不受影響。", p.label), tr("移除"), { danger: true })) return;
     if (await act(null, () => api("DELETE", "accounts/" + a.id))) { await refresh(); redraw(); toast(tr("已移除")); }
   };
-  return h("div", { class: "accounts" }, list.map((a) => h("div", {}, h("div", { class: "grow" }, h("b", { class: "clip" }, a.name), a.login && a.detail && h("small", { class: "clip", title: a.detail }, a.detail)), loginTag(a.login),
+  return h("div", { class: "accounts" }, list.map((a) => h("div", {}, h("div", { class: "grow" }, h("b", { class: "clip" }, a.name), a.login && h("small", { class: "clip", title: accountLabel(p.id, a.id) }, [a.plan, whoIs(p.id, a.id)].filter(Boolean).join("・"))), loginTag(a.login),
     h("button", { type: "button", class: "bare", "aria-label": tr("{0} 的選項", a.name), "aria-haspopup": "menu", onclick: (e) => menu(e.currentTarget, [
       { label: a.login ? tr("重新登入") : tr("登入"), icon: "refresh", onclick: async () => { await accountDialog(p.id, a); redraw(); } },
       { label: tr("重新命名"), icon: "edit", onclick: () => rename(a) }, null,

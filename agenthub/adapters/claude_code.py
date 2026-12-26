@@ -3,29 +3,31 @@ import glob
 import json
 import os
 import re
+import threading
 from datetime import datetime
 from pathlib import Path
 
-from .. import tools
-from .base import Adapter, Result, capture, classify, run_lines, short, version, which
+from .. import tools, vendors
+from .base import Adapter, Result, capture, classify, kill_tree, popen, run_lines, short, version, which
 from ..i18n import later, tr
 
 HUB_TOOLS = "mcp__agenthub"
 READ_TOOLS = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"]
 EDIT_TOOLS = READ_TOOLS + ["Edit", "Write", "NotebookEdit"]
-FAMILIES = ("fable", "opus", "sonnet", "haiku")
-INSIDE_SINCE = (2, 1, 257)            # 這一版起才有 blockReadsOutsideWorkingDirectories
 
 
 class ClaudeCode(Adapter):
     id = "claude"
     label = "Claude Code"
     company = "Anthropic"
-    efforts = ("low", "medium", "high", "xhigh", "max")
     usage_source = "claude"
     login_hint = later("在終端機執行 claude auth login，完成後按「重新偵測」。")
     home_env = "CLAUDE_CONFIG_DIR"
     other_logins = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
+
+    @property
+    def efforts(self):
+        return tuple(vendors.of(self.id)["efforts"])
 
     def find(self):
         exe = which("claude")
@@ -62,10 +64,10 @@ class ClaudeCode(Adapter):
         return [exe, "auth", "login"]
 
     def loose(self, agent):
-        exe = agent["config"].get("path") or self.find()
-        if not exe or version(exe) >= INSIDE_SINCE:
+        exe, least = agent["config"].get("path") or self.find(), vendors.need(self.id, "inside")      # 這一版起才有 blockReadsOutsideWorkingDirectories
+        if not exe or version(exe) >= least:
             return ""
-        return tr("要先把 Claude Code 更新到 %s 以上，才能限制它只讀任務的資料夾。") % ".".join(map(str, INSIDE_SINCE))
+        return tr("要先把 Claude Code 更新到 %s 以上，才能限制它只讀任務的資料夾。") % ".".join(map(str, least))
 
     ask_quota = True
 
@@ -86,10 +88,37 @@ class ClaudeCode(Adapter):
         return {"windows": win} if win else None
 
     def models(self, config=None):
-        return [{"id": "claude-fable-5-2", "name": "Fable 5.2", "note": tr("最強，最貴")},
-                {"id": "claude-opus-5-6", "name": "Opus 5.6", "note": tr("適合當 leader")},
-                {"id": "claude-sonnet-5-6", "name": "Sonnet 5.6", "note": tr("均衡")},
-                {"id": "claude-haiku-5-5", "name": "Haiku 5.5", "note": tr("最快、最便宜")}]
+        return vendors.models(self.id)
+
+    def catalog(self, exe, home=""):
+        """只做連線開頭的打招呼：Claude Code 會回答這個帳號的方案和模型清單，還沒有任何提示送出去。"""
+        p = popen([exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--safe-mode", "--strict-mcp-config"],
+                  str(Path.home()), self.env(home))
+        late = threading.Timer(25, kill_tree, (p,))
+        late.start()
+        got = {}
+        try:
+            p.stdin.write(b'{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}\n')
+            p.stdin.flush()
+            for line in p.stdout:
+                try:
+                    o = json.loads(line)
+                except ValueError:
+                    continue
+                if o.get("type") == "control_response":
+                    got = (o.get("response") or {}).get("response") or {}
+                    break
+        except OSError:
+            pass
+        finally:
+            late.cancel()
+            kill_tree(p)
+            for f in (p.stdin, p.stdout, p.stderr):
+                try:
+                    f.close()
+                except OSError:
+                    pass
+        return model_list(got)
 
     def command(self, t, mcp_file):
         exe = t.agent["config"].get("path") or self.find()
@@ -290,13 +319,24 @@ def context_size(text):
     return int(float(m[1]) * size[m[2].lower()]), int(float(m[3]) * size[m[4].lower()])
 
 
+def model_list(got):
+    """Claude Code 打招呼時的回答。別名（opus、default）換成真正的模型名稱，同一個只列一次。"""
+    out = []
+    for m in got.get("models") or []:
+        i = str(m.get("resolvedModel") or m.get("value") or "")
+        if i and vendors.NAME.fullmatch(i) and m.get("value") != "default" and all(x["id"] != i for x in out):
+            out.append({"id": i, "name": str(m.get("displayName") or i)[:60], "note": "", "old": bool(m.get("overflow")),
+                        "efforts": [str(e) for e in m.get("supportedEffortLevels") or []] if m.get("supportsEffort") else []})
+    return {"models": out, "plan": str((got.get("account") or {}).get("subscriptionType") or "")} if out else None
+
+
 def limit_windows(r):
     """訂閱額度。新版一次給全部視窗（unifiedWindows），舊版只給目前最緊的一個；utilization 是 0 到 1 的比例。"""
     each = r.get("unifiedWindows") or {r.get("rateLimitType"): r}
     out = []
     for k, w in each.items():
         m = re.fullmatch(r"(five_hour|seven_day)(?:_(\w+))?", str(k))       # 後面多一個名字的，是只管那個模型的上限，例如 seven_day_fable
-        if m and isinstance(w, dict) and w.get("utilization") is not None and m[2] in (None, *FAMILIES):
+        if m and isinstance(w, dict) and w.get("utilization") is not None and m[2] in (None, *vendors.of("claude")["limits"]):
             out.append({"name": ("300" if m[1] == "five_hour" else "10080") + (":" + m[2].title() if m[2] else ""), "used": w["utilization"] * 100, "resets": w.get("resetsAt")})
     return out
 
@@ -305,7 +345,7 @@ def usage_windows(text, today=None):
     """讀 /usage 的文字：每 5 小時、每週，有些方案還有只管某個模型的每週上限。"""
     out = []
     for m in re.finditer(r"^Current (session|week)(?: \(([^)\n]+)\))?: ([\d.]+)% used(?:.*?resets ([^(\n]+))?", text, re.M):
-        only = next((f for f in FAMILIES if f in (m[2] or "").lower()), "")
+        only = next((f for f in vendors.of("claude")["limits"] if f in (m[2] or "").lower()), "")
         if only or m[1] == "session" or m[2] in (None, "all models"):
             out.append({"name": ("300" if m[1] == "session" else "10080") + (":" + only.title() if only else ""), "used": float(m[3]), "resets": reset_time(m[4] or "", today)})
     return out

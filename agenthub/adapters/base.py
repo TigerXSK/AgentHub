@@ -77,6 +77,11 @@ class Adapter:
     def models(self, config=None):
         return []
 
+    def catalog(self, exe, home=""):
+        """直接問官方程式：這個帳號能用哪些模型、是什麼方案。不呼叫模型，不花額度。
+        回傳 {"models": [{id, name, note, efforts, old}], "plan": 方案}；問不到回 None，改用 vendors.json 裡的清單。"""
+        return None
+
     def quota(self, exe, home=""):
         """問現在的訂閱額度，不能花掉額度。回傳 {"windows": [{min, used, resets}], "who": 帳號, "plan": 方案}；問不到回 None。"""
         return None

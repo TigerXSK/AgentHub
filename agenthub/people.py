@@ -905,7 +905,7 @@ class People:
             ok = {a["id"] for a in h.agents() if a["owner"] or (a.get("share") or {}).get("on")}
             if not set(body.get("members") or []) <= ok:
                 raise Denied(tr("有 agent 目前沒有提供給團隊使用"))
-            keep = ("title", "members", "leader_id", "leader_model", "budget_usd", "rules", "max_auto_turns", "peer_chat", "batch_reports", "caps", "people")
+            keep = ("title", "members", "leader_id", "leader_model", "models", "budget_usd", "stop_pct", "rules", "max_auto_turns", "peer_chat", "batch_reports", "caps", "people")
             ups = app.take_uploads(body.get("uploads"))
             m = h.create_mission({k: body[k] for k in keep if k in body}, person=pid)
             if str(body.get("text", "")).strip() or ups:
@@ -958,7 +958,10 @@ class People:
     def _strip(self, v):
         """主持人電腦上的路徑與內部編號不給別人看。"""
         v["mission"].update(shared_dir=bool(v["mission"]["project_dir"] and not v["mission"]["split"]), dir="", project_dir="")
+        for g in v["quota"]:
+            g["account"] = g["account"] if g["owner"] else ""
         for m in v["members"]:
+            m["account"] = m["account"] if m["owner"] else ""
             for k in ("dir", "session_id", "brief"):
                 m.pop(k, None)
         for m in v["messages"]:
@@ -980,7 +983,7 @@ class People:
                     a["gauge"] = {"by": h.meter(a), "wins": []}
                 a["config"] = {"account": a["config"].get("account", "") if a["owner"] else ""}
                 agents.append(dict(a, archived=int(not shared), permission=a["share"]["permission"] if a["share"] else a["permission"]))
-        keep = ("id", "label", "company", "efforts", "mcp", "verified", "models", "api")
+        keep = ("id", "label", "company", "efforts", "mcp", "verified", "models", "all", "api")
         return {"agents": agents, "missions": self.guest(app, person, "GET", ["missions"], {}, {}), "limits": self.limits(),
                 "providers": [dict({k: p.get(k) for k in keep}, installed=True, login=True) for p in h.providers()], "accounts": [],
                 "settings": {"limit_warn": h.setting("limit_warn"), "limit_stop": h.setting("limit_stop"), "rules": app.rules(), "welcomed": True},

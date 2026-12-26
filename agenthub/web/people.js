@@ -5,7 +5,7 @@ import { quotaCards, quotaGroups } from "./quota.js";
 import { face } from "./mission.js";
 import { ready } from "./create.js";
 import { canDo, limitText, rangeDialog } from "./range.js";
-import { PRODUCTS } from "./team.js";
+import { firstModel, PRODUCTS } from "./roster.js";
 import { devicesDialog } from "./members.js";
 import { tr } from "./words.js";
 
@@ -251,8 +251,8 @@ export function peopleView() {
     const never = (p) => p?.loose && !p.multi, place = (host ? S.place : mine.place) || "~/AgentHub";
     // 這台電腦上找到、還沒有加進來的：決定好範圍才建立，不用先跑去別的頁面
     const found = prov.filter((p) => ["claude", "codex", "antigravity"].includes(p.id) && p.installed && !list.some((a) => a.provider === p.id));
-    const bringIn = (p) => { let name = PRODUCTS[p.id][0]; while (list.some((a) => a.name.toLowerCase() === name.toLowerCase())) name += " 2"; return rangeDialog({ name, provider: p.id, permission: "auto" }, p, { on: false }, place, async (allow, limit) => {
-      const a = await localApi("POST", "agents", { name, provider: p.id, model: PRODUCTS[p.id][1] || p.models?.[0]?.id || "", permission: allow });
+    const bringIn = (p) => { let name = PRODUCTS[p.id]; while (list.some((a) => a.name.toLowerCase() === name.toLowerCase())) name += " 2"; return rangeDialog({ name, provider: p.id, permission: "auto" }, p, { on: false }, place, async (allow, limit) => {
+      const a = await localApi("POST", "agents", { name, provider: p.id, model: firstModel(p), permission: allow });
       await localApi("POST", "settings", { welcomed: true });
       if (host) await refresh(); else mine = await localApi("GET", "teams");
       return put(a, true, limit, allow);
@@ -266,7 +266,7 @@ export function peopleView() {
           s.on && button(tr("修改"), () => ask(a, p), { class: "tiny", title: tr("修改 {0} 能做到哪裡、用到多少就停", a.name) }),
           !s.on && never(p) ? null : toggle(h("span", { class: "sr" }, tr("提供 {0}", a.name)), s.on, async (on, el) => { if (!on) return act(null, () => put(a, false)); el.checked = false; await ask(a, p); }));
       }) : null,
-      found.map((p) => h("div", { class: "shareline" }, avatar({ id: p.id, name: PRODUCTS[p.id][0], provider: p.id }), h("div", { class: "grow" }, h("b", {}, p.label), h("small", {}, p.login === false ? tr("這台電腦上有，但還沒有登入。登入之後就能提供。") : never(p) ? p.loose : tr("在這台電腦上找到，還沒有提供"))),
+      found.map((p) => h("div", { class: "shareline" }, avatar({ id: p.id, name: PRODUCTS[p.id], provider: p.id }), h("div", { class: "grow" }, h("b", {}, p.label), h("small", {}, p.login === false ? tr("這台電腦上有，但還沒有登入。登入之後就能提供。") : never(p) ? p.loose : tr("在這台電腦上找到，還沒有提供"))),
         p.login === false || never(p) ? null : toggle(h("span", { class: "sr" }, tr("提供 {0}", p.label)), false, async (on, el) => { if (!on) return; el.checked = false; await bringIn(p); }))),
       !list.length && !found.length && h("p", { class: "note" }, icon("info"), prov.some((p) => p.installed === null) ? tr("正在找這台電腦上的 agent…") : tr("這台電腦上沒有找到 Claude Code 或 Codex。裝好並登入之後，會出現在這裡。")),
       h("small", { style: { display: "block", "margin-top": "10px" } }, tr("{0}，他們會自動停下來，保留給你自己用。", (host ? tr("另外，你的訂閱額度用到 {0}%（設定頁可改）時", S.settings.limit_stop) : tr("另外，你的訂閱額度快用完時（門檻在你自己的設定頁）")))),

@@ -80,7 +80,8 @@ Claude Code and Codex can use several accounts at once, and each agent can use a
 
 - Your original sign-in is not affected. Each account's sign-in and conversations are kept in a separate folder, and AgentHub never reads sign-in files.
 - Plan limits, the stop line and usage are all tracked per account. When one account reaches its stop line, only the agents on that account stop; AgentHub never switches to another account by itself.
-- An agent that changes accounts starts a new conversation in each task, because conversations belong to the original account.
+- An agent that changes accounts starts a new conversation in each task, because conversations belong to the previous account.
+- Accounts can use different models; free plans have fewer. AgentHub asks Claude Code and Codex which models an account can use, at no cost. Models that only another account can use are listed in grey and can't be chosen.
 - Make sure you are allowed to use each account, and follow the provider's terms, especially those about using several accounts to get around usage limits.
 
 ### Adding a session you opened yourself
@@ -159,9 +160,9 @@ The Usage page reads the records Claude Code and Codex keep on your computer, **
 - **Plan limits** (bottom left, and at the top of the Usage page) show how much of the whole plan is used for the Claude Code and Codex accounts signed in on this computer, including use outside AgentHub. The numbers come straight from the official programs (`/usage` in `claude`, and `codex app-server`). Reading them doesn't call a model or use up any limit. They are read every 30 seconds while agents work and once a minute while the page is open.
 - Only token counts, models, times, conversation titles and folder names are taken from the records. Conversations themselves are neither stored nor shown.
 - **Equivalent cost** is converted at official API prices, for comparison and control. On a subscription plan you are not actually charged this amount.
-- The built-in prices come from the official price lists ([Anthropic](https://platform.claude.com/docs/en/about-claude/pricing), [OpenAI](https://developers.openai.com/api/docs/pricing)) and were checked item by item on 2026-12-26. Input, cache reads, cache writes and output are priced separately, including the surcharge for very long conversations.
-- What isn't in the records can't be counted: Codex cache writes (treated as normal input, so slightly undercounted), the Codex fast mode surcharge, and items billed per use such as web search. For new models or price changes, enter prices yourself under "Settings → Model prices".
-- "Original account" means every conversation that didn't use an account added in AgentHub, including the desktop apps. If you changed sign-ins along the way, the records can't tell them apart.
+- The built-in prices come from the official price lists ([Anthropic](https://platform.claude.com/docs/en/about-claude/pricing), [OpenAI](https://developers.openai.com/api/docs/pricing)) and were checked item by item on 2026-12-27. Input, cache reads, cache writes and output are priced separately, including the surcharge for very long conversations.
+- What isn't in the records can't be counted: Codex cache writes (treated as normal input, so slightly undercounted), the Codex fast mode surcharge, and items billed per use such as web search. Prices, the built-in model list, plan names, limit types and required versions are all in `agenthub/vendors.json`, with a date. When something changes, press "Update data" under "Settings → Facts about AI companies" to get the latest copy without updating the program. You can also enter your own prices.
+- "This computer" is the account Claude Code or Codex is signed in to on this computer. It covers every conversation that didn't use an account added in AgentHub, including the desktop apps. If you changed sign-ins along the way, the records can't tell them apart.
 - "What's counted" at the top of the Usage page shows which computers are included and since when. For Claude Code or Codex on another computer or server, press "Add another computer". AgentHub uses your existing SSH settings to find machines with records; servers that share a home folder are grouped, and adding one of them is enough. It reads only token counts, models, conversation titles and folder names, and installs nothing there.
 - Windows and Mac computers without SSH are added in the same window: run a small tool on that computer once, and it writes a file with only token counts, models, times, conversation titles and folder names. If both computers use the same [Tailscale](https://tailscale.com) account, the tool can be sent over directly and the result comes back to the Downloads folder and is counted by itself. Otherwise bring the file back and choose it. Run the tool again to update; nothing is counted twice.
 - Claude Code and Codex conversations in the desktop apps, and conversations on the computer that you control from a phone, run on the computer and are counted.
@@ -177,8 +178,9 @@ python -m agenthub usage --days 7
 
 | Control | Where | When it runs out |
 |---|---|---|
-| Total budget of a task | When you start it, or "Split the budget" in the task | Everything stops and waits for you |
-| Limit per agent | "Split the budget" | Only that agent stops, and the leader is told |
+| Percentage of the plan at which a task stops | When you start it, or click the usage at the top right of the task | Agents on that account stop and continue by themselves after the reset |
+| Most a task may spend (agents with an API key) | Same place | Everything stops and waits for you; with subscription agents in the same task, only agents with an API key are counted and stopped |
+| Most each agent may spend | The usage at the top right of the task | Only that agent stops, and the leader is told |
 | Share the leader gives an agent | Set by the leader, never above your limit | Only that agent stops |
 | Plan stop line | Settings, 95% by default | No new turns start and turns in progress can finish, but they also stop halfway between the line and 100% (97.5% by default). Work continues by itself after the limit resets. If you're in a hurry, "Continue anyway" applies until that reset |
 | Automatic turns | "Rules and options" in the task, 40 turns without a message from you by default | The task pauses so you can check the direction |
@@ -288,7 +290,7 @@ Run `claude auth login` in a terminal, then press "Check again". The Claude desk
 To use two at the same time, add the second one as described in [Two or more accounts](#two-or-more-accounts-from-the-same-company). To replace the original, sign in again in that tool and press "Check again".
 
 **I added an account, but it says it's the same one**
-Your browser was still signed in to the original account. Paste the sign-in address into a private window, or switch accounts on the sign-in page first. For Codex, AgentHub only knows who signed in after reading the limits, usually a few seconds later.
+Your browser was still signed in to the previous account. Paste the sign-in address into a private window, or switch accounts on the sign-in page first. For Codex, AgentHub only knows who signed in after reading the limits, usually a few seconds later.
 
 **Codex says it can't find Python**
 On Windows, Codex may isolate commands in a separate account (the `elevated` sandbox), and that account can't run a Python installed in your personal folder. You can turn on "Can run programs installed in my personal folder" in the agent's settings, which isolates less, or install Python for all users. Codex accounts you add always use the regular sandbox, because the separate account is only set up for the original one.

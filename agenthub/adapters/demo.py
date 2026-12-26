@@ -29,6 +29,9 @@ class Demo(Adapter):
     def models(self, config=None):
         return [{"id": "demo", "name": tr("固定劇本")}]
 
+    def loose(self, agent):
+        return ""                 # 照劇本演，不讀電腦上的檔案
+
     compacts = True
     sizes = {}                    # 對話代號 -> 假裝的長度，讓人先看過「快滿了」和壓縮長什麼樣子
 

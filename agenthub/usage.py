@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import pricing, usage_file, usage_scan
+from . import pricing, quota, usage_file, usage_scan
 from .paths import WINDOWS
 from .i18n import tr
 
@@ -275,16 +275,19 @@ class Usage:
             r["expired"] = bool(r["resets"] and r["resets"] + 20 < t)      # 晚一點點，免得和供應商的時鐘差幾秒
         return out
 
-    def limit_used(self, source, account=""):
-        """這個帳號目前最吃緊的訂閱額度（百分比）；未知回 None。"""
-        vals = [r["used"] for r in self.limits() if r["source"] == source and r["account"] == account and not r["expired"]]
-        return max(vals) if vals else None
+    def rows(self, source, account="", model=None):
+        """這個帳號現在有效的訂閱上限。model：只留下管得到這個模型的。"""
+        return [r for r in self.limits() if r["source"] == source and r["account"] == account and not r["expired"]
+                and (model is None or quota.applies(r["win"], model))]
 
-    def limit_until(self, source, account="", line=101):
+    def limit_used(self, source, account="", model=""):
+        """這個帳號目前最吃緊的訂閱額度（百分比）；未知回 None。"""
+        return max([r["used"] for r in self.rows(source, account, model)], default=None)
+
+    def limit_until(self, source, account="", line=101, model="", lines=None):
         """額度什麼時候恢復：到線的那幾個時段裡最晚重置的；都還沒到線，就看用得最兇的那個。不知道回 None。"""
-        rows = [r for r in self.limits() if r["source"] == source and r["account"] == account and not r["expired"] and r["resets"]]
-        over = [r for r in rows if r["used"] >= line] or sorted(rows, key=lambda r: r["used"])[-1:]
-        return max([r["resets"] for r in over], default=None)
+        rows = [r for r in self.rows(source, account, model) if r["resets"]]
+        return quota.until(quota.over(rows, line, lines) or sorted(rows, key=lambda r: r["used"])[-1:])
 
 
 def clock(ts):

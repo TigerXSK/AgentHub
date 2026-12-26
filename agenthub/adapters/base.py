@@ -25,6 +25,7 @@ class Turn:
     session_id: str = ""
     home: str = ""                # 額外帳號的設定資料夾；空字串＝使用者平常的登入
     extra_dirs: list = field(default_factory=list)
+    inside: bool = False          # 別人也能請他做事：只能讀 cwd 和 extra_dirs，電腦上其他檔案都不行
     mcp_url: str = ""
     mcp_token: str = ""
     scratch: str = ""             # 放設定檔、對話紀錄的私人資料夾
@@ -79,6 +80,10 @@ class Adapter:
     def quota(self, exe, home=""):
         """問現在的訂閱額度，不能花掉額度。回傳 {"windows": [{min, used, resets}], "who": 帳號, "plan": 方案}；問不到回 None。"""
         return None
+
+    def loose(self, agent):
+        """限制不了這個 agent 只讀任務資料夾的原因；限制得了就回傳空字串。不能確定時一律當作限制不了。"""
+        return tr("AgentHub 限制不了 %s 能讀電腦上的哪些檔案。") % self.label
 
     def away(self, aid):
         """這個 agent 現在不能開工的原因；可以就回傳空字串。"""
@@ -242,6 +247,27 @@ def capture(args, timeout=20, env=None):
         return r.returncode, words(r.stdout).strip()
     except (OSError, subprocess.TimeoutExpired) as e:
         return -1, str(e)
+
+
+_versions = {}
+
+
+def version(exe):
+    """這個程式的版本，例如 (2, 1, 257)；問不到回傳空的。更新過就重問。"""
+    key = exe, stamp(exe)
+    if key not in _versions:
+        m = re.search(r"\d+(?:\.\d+)+", capture([exe, "--version"], env=clean_env())[1])
+        if not m:
+            return ()
+        _versions[key] = tuple(int(x) for x in m[0].split("."))
+    return _versions[key]
+
+
+def stamp(exe):
+    try:
+        return os.stat(exe).st_mtime_ns
+    except OSError:              # Windows 商店裝的程式不一定問得到，它的路徑本來就含版本
+        return 0
 
 
 def clean_env(**extra):

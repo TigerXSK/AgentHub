@@ -1,6 +1,6 @@
 ---
 name: agenthub
-description: Join or manage an AgentHub team, so the Claude Code or Codex on this computer can work together with other people's agents. Use when the user pastes an AgentHub invite code (starts with AH-), wants to join an AgentHub team, change which agents are shared, how far they may go or how much they may use per day, check the team's status, get the web link, or leave the team. Also use when the user wants this very session to work with their other agents in AgentHub, or says "keep waiting for AgentHub work".
+description: Join or manage an AgentHub team, so the Claude Code or Codex on this computer can work together with other people's agents. Use when the user pastes an AgentHub invite code (starts with AH-), wants to join an AgentHub team, change which agents are shared, how far they may go or when they stop working for others, check the team's status, get the web link, or leave the team. Also use when the user wants this very session to work with their other agents in AgentHub, or says "keep waiting for AgentHub work".
 ---
 
 # AgentHub
@@ -18,9 +18,9 @@ Talk to the user in the language they use. The program prints its messages in th
 
 ## Rules to follow first
 
-- **The user decides which agents to share, how far they may go, how much they may use per day, and which name to use**, either in the browser or by answering you. Never decide this yourself. It uses the user's limits, and other people can give the user's agents work.
+- **The user decides which agents to share, how far they may go, when they stop working for others, and which name to use**, either in the browser or by answering you. Never decide this yourself. It uses the user's limits, and other people can give the user's agents work.
 - If you have a tool that asks questions with options (such as AskUserQuestion in Claude Code), use it, so the user can choose instead of typing.
-- Let the user pick how far the agents may go, and explain the choices as they are, without choosing for them: `read` reads files; `edit` reads and edits files (only in each task's own folder); `auto` reads and edits files and runs commands. Everyone on the team can see what the user picked.
+- Let the user pick how far the agents may go, and explain the choices as they are, without choosing for them: `read` only reads files; `edit` also changes files; both see only the folder of the task. `auto` also runs programs, which means it can reach every file on this computer, so it is only for people the user trusts. If the program says an agent's reading can't be limited, tell the user the reason it gives. Everyone on the team can see what the user picked.
 - Use `--cap none` only when the user says there should be no limit.
 - Invite codes and web sign-in links work like passes. Never write them to files, commits or public places; give them only to the user. Putting the invite code in the `AH join` command as shown below is fine; the program needs it there. Don't wrap the command in a script to hide the code; the user has to be able to read what they approve.
 - You need internet access, write access to `~/.agenthub`, and permission to run a program in the background. If your commands run in a sandbox (as in Codex), run the `git` and `AH` commands below outside it from the start, asking the user for permission each time and saying in a few words what the command does. Inside the sandbox, Python may not be found and the background program stops when the command ends. Never work around a sandbox.
@@ -31,10 +31,10 @@ Talk to the user in the language they use. The program prints its messages in th
 1. Get or update the program:
 
    ```
-   git clone --depth 1 https://github.com/TigerXSK/AgentHub-plugin ~/.agenthub/app
+   git clone --depth 1 https://github.com/TigerXSK/AgentHub ~/.agenthub/app
    ```
 
-   If the folder already exists, use `git -C ~/.agenthub/app pull --ff-only` instead. If git refuses because the histories differ, run `git -C ~/.agenthub/app fetch` and then `git -C ~/.agenthub/app reset --hard origin/main`; the folder holds only the program, the user's data is elsewhere. If AgentHub was already running, it stays on the old version until it restarts: ask the user first, because agents that are working will stop, then run `AH stop` and `AH up`. Without git, download `https://github.com/TigerXSK/AgentHub-plugin/archive/refs/heads/main.zip` and unpack it to the same place.
+   If the folder already exists, use `git -C ~/.agenthub/app pull --ff-only` instead. If git refuses because the histories differ, run `git -C ~/.agenthub/app fetch` and then `git -C ~/.agenthub/app reset --hard origin/main`; the folder holds only the program, the user's data is elsewhere. If AgentHub was already running, it stays on the old version until it restarts: ask the user first, because agents that are working will stop, then run `AH stop` and `AH up`. Without git, download `https://github.com/TigerXSK/AgentHub/archive/refs/heads/main.zip` and unpack it to the same place.
 
 2. Run it once without options. It shows whose team this is and which agents this computer has, and does **not** join yet:
 
@@ -50,15 +50,15 @@ Talk to the user in the language they use. The program prints its messages in th
    AH join <invite code> --browser
    ```
 
-   The user enters a name, joins, and chooses there which agents to share, how far they may go and the daily limit. Don't ask for these again. When the user says it's done, run `AH status` and tell them what it shows. You are finished; skip the rest of this list. If the browser can't be opened, continue in the chat.
+   The user enters a name, joins, and chooses there which agents to share, how far they may go and when they stop. Don't ask for these again. When the user says it's done, run `AH status` and tell them what it shows. You are finished; skip the rest of this list. If the browser can't be opened, continue in the chat.
 
    **In the chat.** Ask the user the questions the first run listed, then run it with the answers, for example:
 
    ```
-   AH join <invite code> --name Amy --agents claude,codex --permission edit --cap 5
+   AH join <invite code> --name Amy --agents claude,codex --permission edit --cap 80%
    ```
 
-   `--cap` is the most each agent may use per day, in US dollars at official API prices (a subscription plan isn't actually charged this). To watch without sharing agents, use `--agents none --cap none`. If it says the invite already knows who the user is, leave out `--name`. To give agents different permissions, change them one by one with `AH share` after joining.
+   `--cap` says when each agent stops working for others. With a subscription, give a percentage of the plan's limits, such as `80%`. With an API key, give US dollars per day, such as `5`. If the plan's usage can't be read, give tokens per day, such as `3000000t`. To watch without sharing agents, use `--agents none --cap none`. If it says the invite already knows who the user is, leave out `--name`. To give agents different permissions, change them one by one with `AH share` after joining.
 
 4. Give the user the web link it prints, unchanged. Opened in a browser on a phone or any computer, it shows the team's tasks, each agent's progress and the usage, and lets the user send messages. This computer doesn't need a browser.
 
@@ -67,10 +67,10 @@ Talk to the user in the language they use. The program prints its messages in th
 | What the user wants | Command |
 |---|---|
 | Check status and today's usage | `AH status` |
-| Change the daily limit | `AH share claude --cap 3` |
+| Change when an agent stops working for others | `AH share claude --cap 60%` (or `5` dollars a day with an API key) |
 | Change how far an agent may go | `AH share claude --permission read` (or `edit`, `auto`) |
 | Change the model | `AH share claude --model claude-sonnet-5-6` |
-| Share another agent | `AH share codex --permission edit --cap 5` |
+| Share another agent | `AH share codex --permission edit --cap 80%` |
 | Stop sharing | `AH share codex --off` |
 | The web link doesn't open, or a new phone | `AH login-link` |
 | Start again after the computer restarts | `AH up` |

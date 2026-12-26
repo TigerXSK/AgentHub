@@ -136,7 +136,7 @@ fieldset { min-width: 0; } legend { padding: 0; }
 .scope .chip.bad { background: var(--bad-bg); } .scope .chip.bad span { color: var(--bad); }
 .hostrow { flex-wrap: nowrap; padding: 12px 14px; } .hostrow small { display: block; overflow-wrap: anywhere; }
 .note { display: flex; gap: 10px; padding: 11px 14px; border-radius: var(--r); background: var(--sunk); font-size: 14px; align-items: flex-start; }
-.note > .ico { margin-top: 2px; }
+.note > .ico { margin-top: 2px; } .note { overflow-wrap: anywhere; } .note > span { min-width: 0; }
 .note.warn { background: var(--warn-bg); } .note.warn > .ico { color: var(--warn); }
 .note.good > .ico { color: var(--good); }
 .note.bad { background: var(--bad-bg); } .note.bad > .ico { color: var(--bad); }
@@ -383,6 +383,9 @@ tbody tr:last-child td { border-bottom: 0; }
 .radio label:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-bg); }
 .radio input { margin-top: 4px; }
 .radio small { display: block; }
+.radio .off { color: var(--muted); cursor: not-allowed; } .radio .off:hover { border-color: var(--line); }
+.line { display: flex; align-items: center; gap: 12px; } .line small { display: block; } .line .money, .line .unit { width: 112px; flex: none; }
+.unit { position: relative; display: block; } .unit > span { position: absolute; right: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); } .unit > input { padding-right: 28px !important; }
 
 /* ---- agent、組員 ---- */
 .providers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 10px; }
@@ -405,7 +408,7 @@ dialog .row > input:not([type=checkbox], [type=radio]) { flex: 1; }
 .people { display: grid; gap: 0; } .people > div:has(.offers) { align-items: flex-start !important; } .people > div { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line2); min-width: 0; } .people > div:first-child { border-top: 0; } .people b { font-weight: 600; } .people small { display: block; }
 .shareline { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line2); flex-wrap: wrap; } .shareline .grow { min-width: 180px; } .shareline .money { width: 116px; } .shareline small { display: block; }
 .can { display: inline-flex; flex-wrap: wrap; gap: 2px 10px; font-size: 13px; color: var(--ink2); } .can > span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; } .can .ico { color: var(--good); }
-.can .no { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--ctl); } .can .no .ico { color: var(--muted); } .can .all { color: var(--warn); white-space: normal; } .can .all .ico { color: inherit; } .shareline .can { margin-top: 3px; }
+.can .all { color: var(--warn); white-space: normal; } .can .all .ico { color: inherit; } .shareline .can { margin-top: 3px; }
 .offers { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 7px; font-size: 13.5px; } .offers li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 9px; min-width: 0; }
 .checks { display: grid; gap: 8px; } .checks label { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: var(--r2); padding: 9px 12px; } .checks label:hover { border-color: var(--ctl); } .checks input { margin-top: 4px; } .checks small { display: block; } .checks label:has(input:disabled) { cursor: not-allowed; } .checks label:has(input:disabled:not(:checked)) { color: var(--muted); }
 .big-code { font-size: 22px; letter-spacing: .05em; text-align: center; padding: 14px; background: var(--sunk); border-radius: var(--r); user-select: all; cursor: text; }

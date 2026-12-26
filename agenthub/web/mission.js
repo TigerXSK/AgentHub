@@ -1,5 +1,5 @@
 // 任務畫面：中間是對話，下方輸入框選對象和模型，右側面板看 agent、任務、檔案、瀏覽器、終端機。
-import { ticks } from "./range.js";
+import { canDo } from "./range.js";
 import { h, fill, refill, add, api, act, url, icon, avatar, agentColor, markdown, money, num, bytes, clock, when, ago, day, dur, effortName, modelName, button, dialog,
   confirmBox, menu, field, moneyInput, modelPop, meter, toggle, empty, toast, command, help, withHelp } from "./ui.js";
 import { S, SPACE_HOME, active, agentOf, canManage, archiveMission, deleteMission, go, modelsOf, ownerName, personOf, providerOf, renameMission, shared, title as setTitle } from "./app.js";
@@ -402,7 +402,7 @@ export function missionView(id) {
     let text, more, btns;
     const back = x.reason === "limit" && x.until ? tr("約 {0} 重置，到時會自動接著做。", when(x.until)) : "";
     if (x.reason === "share") {
-      text = tr("{0}今天給團隊的額度{1} 用完了，{2} 先停下來，明天會自動恢復。{3}", (mine ? tr("你") : whose), (x.day_cap !== null ? " " + money(x.day_cap) : ""), x.name, (mine ? "" : tr("也可以請 {0} 調高，或改派別人。", whose)));
+      text = tr("{0}今天給團隊的額度{1} 用完了，{2} 先停下來，明天會自動恢復。{3}", (mine ? tr("你") : whose), (x.day_cap !== null && x.day_used >= x.day_cap ? " " + money(x.day_cap) : ""), x.name, (mine ? "" : tr("也可以請 {0} 調高，或改派別人。", whose)));
       btns = [mine && button(tr("調整每日額度"), () => (S.me.host ? go("#/people") : SPACE_HOME("#/people")), { class: "tiny primary" })];
     } else if (x.reason === "budget") {
       text = full ? tr("整個任務的額度 {0} 用完了，{1} 停下來等你。", money(d.mission.budget_usd), x.name) : tr("{0} 的額度用完了（{1} / {2}）。", x.name, money(x.spent_usd), money(x.cap));
@@ -561,7 +561,7 @@ export function missionView(id) {
           h("small", { class: "clip", style: { display: "block" }, title: withAccount(p?.label || "", x.provider, x.account) + " " + x.use_model }, [p?.label || x.provider, !x.owner && accountName(x.provider, x.account), modelName(modelsOf(x), x.use_model), x.use_effort && effortName(x.use_effort)].filter(Boolean).join("・"))),
         h("button", { type: "button", class: "bare", "aria-label": tr("{0} 的選項", x.name), "aria-haspopup": "menu", hidden: !mayAct() && !mayEdit(x), onclick: (e) => memberMenu(e.currentTarget, x, lead) }, icon("dots"))),
         h("div", { class: "st" }, stateLine(x)),
-        shared() && d.mission.team ? h("div", { class: "st", title: tr("允許範圍：{0}決定團隊可以請他做到哪裡", (x.owner === S.me.id ? tr("你") : ownerName(x.owner))) }, ticks(x, x.permission)) : null,
+        shared() && d.mission.team ? h("div", { class: "st", title: tr("別人請他做事時，最多做到這裡。由 {0} 決定。", (x.owner === S.me.id ? tr("你") : ownerName(x.owner))) }, canDo(x, x.permission)) : null,
         h("div", { class: "use num" }, h("span", {}, money(x.spent_usd) + (x.cap !== null ? " / " + money(x.cap) : "")), h("span", {}, num(x.tokens) + " tokens")),
         x.ctx > 0 && h("div", { class: "use num" + (x.ctx_need ? " long" : ""), title: tr("他目前記得的內容，每次回應都會重讀一次") }, h("span", {}, tr("對話長度{0}", (fullness(x) !== null ? " " + fullness(x) + "%" : ""))),
           x.ctx_need && mayEdit(x) && x.state !== "running" ? h("button", { type: "button", class: "link", onclick: () => compact(x) }, tr("壓縮")) : h("span", {}, num(x.ctx) + (x.ctx_max ? " / " + num(x.ctx_max) : ""))),

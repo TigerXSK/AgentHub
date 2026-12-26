@@ -4,12 +4,13 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
 
 from .. import tools, usage_scan
-from .base import WINDOWS, Adapter, Result, capture, classify, kill_tree, popen, run_lines, short, which
+from .base import WINDOWS, Adapter, Result, capture, classify, clean_env, kill_tree, popen, run_lines, short, stamp, which
 from ..i18n import later, tr
 
 
@@ -22,6 +23,9 @@ class Codex(Adapter):
     login_hint = later("在終端機執行 codex login，完成後按「重新偵測」。")
     home_env = "CODEX_HOME"
     other_logins = ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN")
+
+    def __init__(self):
+        self.tried, self.trying = {}, threading.Lock()       # (程式, 更新時間) -> (擋不擋得住讀外面, 什麼時候試的)
 
     def home(self, home=""):
         return Path(home or os.environ.get("CODEX_HOME") or Path.home() / ".codex")
@@ -122,19 +126,61 @@ class Codex(Adapter):
                 continue
         return [{"id": m, "name": m} for m in ("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna")]
 
+    @staticmethod
+    def walls(write, dirs=()):
+        """只碰得到任務資料夾的權限設定。整台電腦先擋下，再打開執行程式要用的系統檔案和這幾個資料夾；不能連網。"""
+        mode = "write" if write else "read"
+        rows = {":root": "deny", ":minimal": "read", ":workspace_roots": {".": mode}}
+        rows.update({str(d): mode for d in dirs})
+        show = lambda v: "{%s}" % ",".join("%s=%s" % (json.dumps(k, ensure_ascii=False), show(x)) for k, x in v.items()) if isinstance(v, dict) else json.dumps(v)  # noqa: E731
+        a = ["-c", "default_permissions=agenthub", "-c", "permissions.agenthub.filesystem=" + show(rows)]
+        return a + ["-c", "windows.sandbox=mxc"] if WINDOWS else a      # Windows 的另外兩種沙箱：一種擋不住讀取，一種要系統管理員設定
+
+    def loose(self, agent):
+        """每台電腦的情況不同，所以真的試一次：放一個資料夾外的檔案，看讀不讀得到。不呼叫模型，同一版只試一次。"""
+        exe = agent["config"].get("path") or self.find()
+        if not exe:
+            return ""
+        with self.trying:
+            key = exe, stamp(exe)
+            ok, at = self.tried.get(key, (False, 0))
+            if not ok and time.time() - at > 600:           # 擋得住就記著；擋不住也可能只是剛好太忙，過一陣子再試
+                ok = self.holds(exe)
+                self.tried[key] = ok, time.time()
+        if ok:
+            return ""
+        return tr("這台電腦上的 Codex 還限制不了讀檔範圍。請更新 Codex 和 Windows 11。") if WINDOWS else tr("這台電腦上的 Codex 還限制不了讀檔範圍。請更新 Codex；Linux 上還需要 bubblewrap。")
+
+    def holds(self, exe):
+        with tempfile.TemporaryDirectory(prefix="agenthub-") as d:
+            d = os.path.realpath(d)
+            for n in ("home", "in", "out"):
+                os.mkdir(os.path.join(d, n))
+            for n in ("in", "out"):
+                Path(d, n, "a.txt").write_text("seen-" + n, encoding="utf-8")
+            env = clean_env(CODEX_HOME=os.path.join(d, "home"))          # 空的設定資料夾，使用者自己的設定不影響結果
+
+            def see(p):
+                args = ["cmd.exe", "/d", "/c", "type " + p.replace("/", "\\")] if WINDOWS else ["cat", p]
+                return capture([exe, "sandbox", *self.walls(False), "-P", "agenthub", "-C", os.path.join(d, "in"), "--", *args], timeout=30, env=env)[1]
+            return "seen-in" in see("a.txt") and "seen-out" not in see("../out/a.txt")
+
     def command(self, t):
         exe = t.agent["config"].get("path") or self.find()
         a = [exe, "exec", "--json", "--skip-git-repo-check", "-C", t.cwd, "-m", t.model]
         if t.effort:
             a += ["-c", "model_reasoning_effort=" + t.effort]
-        if not t.agent["config"].get("user_mcp"):
+        walls = t.inside and t.permission in ("read", "edit")
+        if t.inside or not t.agent["config"].get("user_mcp"):
             a.append("--ignore-user-config")   # 不載入桌面版的外掛與 MCP；登入不受影響
-        if WINDOWS:       # 預設沿用使用者自己的沙箱設定；只有他在 agent 設定裡明確選了才換。
+        if WINDOWS and not walls:       # 預設沿用使用者自己的沙箱設定；只有他在 agent 設定裡明確選了才換。
             # 獨立帳號隔離（elevated）綁在原本的設定資料夾，在額外帳號裡重新設定會弄壞它，所以那邊固定用一般沙箱
             plain = t.home or t.agent["config"].get("user_sandbox")
             a += ["-c", "windows.sandbox=" + ("unelevated" if plain else self.windows_sandbox())]
         if t.permission == "full":
             a.append("--dangerously-bypass-approvals-and-sandbox")
+        elif walls:                            # 不能同時用 -s，那樣會改用舊的設定，讀取就擋不住了
+            a += self.walls(t.permission != "read", t.extra_dirs) + ["-c", "approval_policy=never"]
         else:
             a += ["-s", "read-only" if t.permission == "read" else "workspace-write"]
             if t.permission == "auto":

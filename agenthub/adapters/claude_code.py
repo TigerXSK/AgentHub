@@ -7,12 +7,14 @@ from datetime import datetime
 from pathlib import Path
 
 from .. import tools
-from .base import Adapter, Result, capture, classify, run_lines, short, which
+from .base import Adapter, Result, capture, classify, run_lines, short, version, which
 from ..i18n import later, tr
 
 HUB_TOOLS = "mcp__agenthub"
 READ_TOOLS = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"]
 EDIT_TOOLS = READ_TOOLS + ["Edit", "Write", "NotebookEdit"]
+FAMILIES = ("fable", "opus", "sonnet", "haiku")
+INSIDE_SINCE = (2, 1, 257)            # 這一版起才有 blockReadsOutsideWorkingDirectories
 
 
 class ClaudeCode(Adapter):
@@ -59,6 +61,12 @@ class ClaudeCode(Adapter):
     def login_args(self, exe):
         return [exe, "auth", "login"]
 
+    def loose(self, agent):
+        exe = agent["config"].get("path") or self.find()
+        if not exe or version(exe) >= INSIDE_SINCE:
+            return ""
+        return tr("要先把 Claude Code 更新到 %s 以上，才能限制它只讀任務的資料夾。") % ".".join(map(str, INSIDE_SINCE))
+
     ask_quota = True
 
     def quota(self, exe, home=""):
@@ -89,8 +97,10 @@ class ClaudeCode(Adapter):
              "--model", t.model]
         if t.effort:
             a += ["--effort", t.effort]
-        if not t.agent["config"].get("user_mcp"):
-            a.append("--strict-mcp-config")       # 不載入使用者其他的 MCP，省 token 也比較快
+        if t.inside or not t.agent["config"].get("user_mcp"):
+            a.append("--strict-mcp-config")       # 不載入使用者其他的 MCP，省 token 也比較快；別人請他做事時，那些工具也不該給
+        if t.inside:                              # 連檔案工具的預先允許也擋得住；設定檔放在任務資料夾裡也改不掉
+            a += ["--settings", json.dumps({"permissions": {"blockReadsOutsideWorkingDirectories": True}})]
         if mcp_file:
             a += ["--mcp-config", mcp_file]
         if t.permission == "read":
@@ -283,15 +293,21 @@ def context_size(text):
 def limit_windows(r):
     """訂閱額度。新版一次給全部視窗（unifiedWindows），舊版只給目前最緊的一個；utilization 是 0 到 1 的比例。"""
     each = r.get("unifiedWindows") or {r.get("rateLimitType"): r}
-    return [{"min": m, "used": each[k]["utilization"] * 100, "resets": each[k].get("resetsAt")}
-            for k, m in (("five_hour", 300), ("seven_day", 10080)) if (each.get(k) or {}).get("utilization") is not None]
+    out = []
+    for k, w in each.items():
+        m = re.fullmatch(r"(five_hour|seven_day)(?:_(\w+))?", str(k))       # 後面多一個名字的，是只管那個模型的上限，例如 seven_day_fable
+        if m and isinstance(w, dict) and w.get("utilization") is not None and m[2] in (None, *FAMILIES):
+            out.append({"name": ("300" if m[1] == "five_hour" else "10080") + (":" + m[2].title() if m[2] else ""), "used": w["utilization"] * 100, "resets": w.get("resetsAt")})
+    return out
 
 
 def usage_windows(text, today=None):
-    """讀 /usage 的文字。只取整個帳號共用的兩個視窗，單一模型的上限不算。"""
+    """讀 /usage 的文字：每 5 小時、每週，有些方案還有只管某個模型的每週上限。"""
     out = []
-    for m in re.finditer(r"^Current (session|week \(all models\)): ([\d.]+)% used(?:.*?resets ([^(\n]+))?", text, re.M):
-        out.append({"min": 300 if m[1] == "session" else 10080, "used": float(m[2]), "resets": reset_time(m[3] or "", today)})
+    for m in re.finditer(r"^Current (session|week)(?: \(([^)\n]+)\))?: ([\d.]+)% used(?:.*?resets ([^(\n]+))?", text, re.M):
+        only = next((f for f in FAMILIES if f in (m[2] or "").lower()), "")
+        if only or m[1] == "session" or m[2] in (None, "all models"):
+            out.append({"name": ("300" if m[1] == "session" else "10080") + (":" + only.title() if only else ""), "used": float(m[3]), "resets": reset_time(m[4] or "", today)})
     return out
 
 

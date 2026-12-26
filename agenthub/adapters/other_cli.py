@@ -32,7 +32,7 @@ class Antigravity(Adapter):
         if t.permission == "full":
             a.append("--dangerously-skip-permissions")
         else:
-            a.append("--sandbox")
+            a.append("--sandbox")      # 還沒有實測過擋不擋得住讀取，所以不能提供給別人（見 Adapter.loose）
         if t.session_id:
             a += ["--conversation", t.session_id]
         st = {"res": None}

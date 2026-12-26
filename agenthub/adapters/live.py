@@ -33,6 +33,9 @@ class Live(Adapter):
     def models(self, config=None):
         return [{"id": "live", "name": tr("那個對話自己的模型")}]
 
+    def loose(self, agent):
+        return tr("自己開的對話不能提供給團隊：它的權限由那個對話決定，AgentHub 限制不了。")
+
     def desk(self, aid):
         with self.cv:
             return self.desks.setdefault(aid, Desk())

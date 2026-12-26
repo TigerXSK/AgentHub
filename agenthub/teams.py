@@ -21,7 +21,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from . import __version__, files as filelib, link, tools
+from . import __version__, files as filelib, link, quota, tools
 from .adapters.base import Result, Turn
 from .db import now
 from .docs import DocError, disk_read, disk_write
@@ -179,11 +179,18 @@ class Team:
         return self.hub.db.val("SELECT coalesce(sum(cost),0) FROM usage WHERE mission_id=? AND agent_id=? AND ts>=?",
                                "t:" + self.id, aid, day_start())
 
+    def tokens_today(self, aid):
+        return self.hub.db.val("SELECT coalesce(sum(inp+cr+w5+w1+out),0) FROM usage WHERE mission_id=? AND agent_id=? AND ts>=?",
+                               "t:" + self.id, aid, day_start())
+
     def _why(self, a):
         """現在不能工作的原因。"""
         acc, d = a["config"].get("account"), self.hub.detected.get(a["provider"]) or {}
         login = self.hub.accounts.state.get(acc, {}).get("login") if acc else d.get("login")
         name = self.row["me"]
+        why = self.hub.loose(a, allowed(a["permission"], self.row["shares"][a["id"]].get("allow")))
+        if why:
+            return tr("%s 的這個 agent 不能提供給別人：%s") % (name, why)
         if d.get("installed") is False:
             return tr("%s 的電腦上沒有安裝 %s。") % (name, self.hub.adapters[a["provider"]].label)
         return tr("%s 需要重新登入 %s。") % (name, self.hub.adapters[a["provider"]].label) if login is False else ""
@@ -197,7 +204,9 @@ class Team:
             ad, acc = h.adapters[a["provider"]], a["config"].get("account", "")
             accs.add((ad.usage_source, acc))
             out.append({"id": a["id"], "name": a["name"], "provider": a["provider"], "model": a["model"], "effort": a["effort"], "role": a["role"],
-                        "permission": allowed(a["permission"], s.get("allow")), "account": acc, "account_name": h.accounts.name(acc), "cap": s.get("cap"),
+                        "permission": allowed(a["permission"], s.get("allow")), "account": acc, "account_name": h.accounts.name(acc), **{k: s.get(k) for k in ("cap", "tokens")}, "lines": quota.lines(s),
+                        "meter": h.meter(a), "used_tokens": self.tokens_today(a["id"]),
+                        "same": next((quota.code(self.row["fp"], q["source"], q["who"]) for q in h.quotas() if (q["source"], q["account"]) == (ad.usage_source, acc)), ""),
                         "used": round(self.used_today(a["id"]), 6), "why": self._why(a), "efforts": list(ad.efforts),
                         "models": [{"id": m["id"], "name": m.get("name") or m["id"]} for m in (h.detected.get(a["provider"]) or {}).get("models") or []]})
         limits = [{k: r[k] for k in ("source", "account", "win", "used", "resets", "ts")} for r in h.usage.limits() if (r["source"], r["account"]) in accs]
@@ -497,8 +506,9 @@ class Work:
                 self.push("limits", {k: r[k] for k in ("source", "win", "used", "resets", "ts")})
 
     def _check_cap(self):
-        cap = (self.team.row["shares"].get(self.agent["id"]) or {}).get("cap")
-        if cap is not None and self.team.used_today(self.agent["id"]) >= cap and not self.cancel.is_set():
+        s, aid = self.team.row["shares"].get(self.agent["id"]) or {}, self.agent["id"]
+        cap, most = s.get("cap"), s.get("tokens")
+        if (cap is not None and self.team.used_today(aid) >= cap or most is not None and self.team.tokens_today(aid) >= most) and not self.cancel.is_set():
             self.over = "share"
             self.cancel.set()
 
@@ -506,11 +516,15 @@ class Work:
         ok, key = self.team.limit_ok, (self.job["mission"]["id"], self.agent["id"])
         return key in ok and (ok[key] is None or now() < ok[key])
 
+    def _over(self, late=False):
+        """我的訂閱額度裡，到了線的那幾個上限。"""
+        src, a = self.hub.adapters[self.agent["provider"]].usage_source, self.agent
+        rows = self.hub.usage.rows(src, a["config"].get("account", ""), getattr(self, "model", "") or str(self.job.get("model") or a["model"])) if src else []
+        return quota.over(rows, self.hub.setting("limit_stop"), quota.lines(self.team.row["shares"].get(a["id"])), late)
+
     def guard_limit(self):
         """和自己任務裡的規則一樣：過了停止線可以收尾，再多就先停下來。"""
-        src, line = self.hub.adapters[self.agent["provider"]].usage_source, self.hub.setting("limit_stop")
-        used = self.hub.usage.limit_used(src, self.agent["config"].get("account", "")) if src else None
-        if used is not None and used >= (line + 100) / 2 and not self.cancel.is_set() and not self._limit_ok():
+        if self._over(True) and not self.cancel.is_set() and not self._limit_ok():
             self.over = "limit"
             self.cancel.set()
 
@@ -557,9 +571,13 @@ class Work:
         self._check_cap()
         if self.over:
             return Result(False), "", []
-        used = h.usage.limit_used(ad.usage_source, a["config"].get("account", "")) if ad.usage_source else None
-        if used is not None and used >= h.setting("limit_stop") and not self._limit_ok():
-            return Result(False, error=tr("%s 的 %s 訂閱額度已用 %.0f%%，超過他設定的保護線。") % (me, ad.label, used), kind="limit"), "", []
+        over = self._over()
+        if over and not self._limit_ok():
+            return Result(False, error=tr("%s 的 %s 訂閱額度（%s）已用 %.0f%%，超過他設定的保護線。") % (me, ad.label, quota.win_name(over[0]["win"]), over[0]["used"]), kind="limit"), "", []
+        permission = allowed(a["permission"], (team.row["shares"].get(a["id"]) or {"allow": "read"}).get("allow"))
+        why = h.loose(a, permission)         # 對方照理不會派來；派來了也不做，不能默默放行
+        if why:
+            return Result(False, error=tr("%s 的這個 agent 不能提供給別人：%s") % (me, why), kind="error"), "", []
         self.dir = team.folder(j["mission"], a)
         self.cwd = team.row["folders"].get(j["mission"]["id"]) or self.dir
         if not os.path.isdir(self.cwd):
@@ -582,7 +600,7 @@ class Work:
             agent=dict(a, is_leader=self.is_leader, hub_tools=tools.visible(self.is_leader), teammates=[str(x) for x in j.get("teammates") or []],
                        leader_name=str(j.get("leader_name") or "")),
             prompt=fill_paths(str(j["prompt"]), self.cwd, self.dir), cwd=self.cwd, model=self.model, effort=effort if effort in ad.efforts else a["effort"],
-            permission=allowed(a["permission"], (team.row["shares"].get(a["id"]) or {"allow": "read"}).get("allow")), session_id=self.sid, home=h.accounts.home(a["config"].get("account", "")),
+            permission=permission, inside=True, session_id=self.sid, home=h.accounts.home(a["config"].get("account", "")),
             extra_dirs=[self.dir] if self.cwd != self.dir else [], mcp_url=h.base_url + "/mcp" if ad.mcp else "", mcp_token=self.token,
             scratch=str(scratch), call_tool=lambda n, x: self.call_tool(n, x)[0], cancel=self.cancel, emit=lambda kind, /, **kw: self._emit(kind, kw)))
         if job:
@@ -709,10 +727,17 @@ class Teams:
             if not a or a["owner"]:
                 raise link.LinkError(tr("找不到這個 agent"))
             if s.get("on"):
-                cap = None if s.get("cap") in (None, "") else float(s["cap"])
-                if cap is not None and not 0 <= cap < 1e6:
-                    raise link.LinkError(tr("金額不正確"))
-                t.row["shares"][a["id"]] = {"cap": cap, "allow": new_range(a["permission"], dict(t.row["shares"][a["id"]], on=True) if a["id"] in t.row["shares"] else None, s.get("allow"))}
+                if a["id"] not in t.row["shares"] and not any(k in s for k in ("cap", "tokens", "lines")):
+                    s = dict(s, **quota.first(self.hub.meter(a)))
+                try:
+                    limit = quota.rule(s, t.row["shares"].get(a["id"]))
+                except (TypeError, ValueError, AttributeError):
+                    raise link.LinkError(tr("用量上限不正確"))
+                allow = new_range(a["permission"], dict(t.row["shares"][a["id"]], on=True) if a["id"] in t.row["shares"] else None, s.get("allow"))
+                why = self.hub.loose(a, allowed(a["permission"], allow))
+                if why:
+                    raise link.LinkError(tr("這個 agent 現在不能提供給別人：%s") % why)
+                t.row["shares"][a["id"]] = dict(limit, allow=allow)
             else:
                 t.row["shares"].pop(a["id"], None)
                 for w in list(t.works.values()):
@@ -743,7 +768,7 @@ class Teams:
     def describe(self, t):
         r = t.row
         return {"id": t.id, "team": r["team"], "me": r["me"], "online": t.online, "error": t.error, "out": t.out, "waiting": t.waiting, "folders": r["folders"], "manual": r["manual"], "passcode": r.get("pass", ""),
-                "shares": {a: dict(s, used=t.used_today(a), permission=allowed((self.hub.agent(a) or {}).get("permission") or "read", s.get("allow"))) for a, s in r["shares"].items()}, "working": len(t.works),
+                "shares": {a: dict(s, lines=quota.lines(s), by=self.hub.meter(self.hub.agent(a)) if self.hub.agent(a) else "money", used=t.used_today(a), used_tokens=t.tokens_today(a), permission=allowed((self.hub.agent(a) or {}).get("permission") or "read", s.get("allow"))) for a, s in r["shares"].items()}, "working": len(t.works),
                 "ids": {v: k for k, v in t.ids.items()}}
 
     def listing(self):
@@ -761,4 +786,4 @@ class Teams:
         rid = next((k for k, v in t.ids.items() if v == hub_agent), None)
         if rid:
             a, u = self.hub.agent(rid), self.hub.usage
-            t.limit_ok[(mission, rid)] = u.limit_until(self.hub.adapters[a["provider"]].usage_source, a["config"].get("account", ""), self.hub.setting("limit_stop"))
+            t.limit_ok[(mission, rid)] = u.limit_until(self.hub.adapters[a["provider"]].usage_source, a["config"].get("account", ""), self.hub.setting("limit_stop"), a["model"], quota.lines(t.row["shares"].get(rid)))

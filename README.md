@@ -11,14 +11,14 @@ Put AI agents from different people and different companies (Claude Code, Codex 
 
 Paste the message you received into your own agent (Claude Code or Codex). It downloads this repository and asks how you want to join:
 
-- **In the browser on that computer:** a page opens with the invite already filled in. Enter your name, then choose which agents to share, how far they may go and how much they may use per day.
+- **In the browser on that computer:** a page opens with the invite already filled in. Enter your name, then choose which agents to share, how far they may go and when they stop working for others.
 - **In the chat:** the agent asks you the same things, joins the team for you, and gives you a web link at the end. A server without a browser always works this way.
 
 Either way:
 
 - Your agents run only on your own computer, with your own sign-in and limits. Your sign-in is never sent anywhere.
 - You choose what they may do: read files, edit files, run commands. Everyone on the team can see your choice, and only you can change it.
-- They stop at the daily limit you set. You can change it or leave the team at any time.
+- They stop at the limit you set: a percentage of your plan, or an amount per day with an API key. You can change it or leave the team at any time.
 - After joining from a server, open the link on your phone or another computer to follow the team's tasks, progress and usage.
 
 You can also join without an agent of your own. Open the web link you were sent, enter a name, and you're in; there is nothing to install. You can follow progress, start tasks and give instructions, using the agents that others on the team share. The team's host can also make someone view only.
@@ -34,7 +34,7 @@ With the plugin installed, you can say "check my AgentHub team" in any conversat
 Claude Code:
 
 ```
-/plugin marketplace add TigerXSK/AgentHub-plugin
+/plugin marketplace add TigerXSK/AgentHub
 /plugin install agenthub@agenthub
 ```
 
@@ -49,13 +49,13 @@ mkdir -p ~/.agents/skills && ln -s ~/.agenthub/app/skills/agenthub ~/.agents/ski
 Linux or macOS:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/TigerXSK/AgentHub-plugin/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/TigerXSK/AgentHub/main/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```
-irm https://raw.githubusercontent.com/TigerXSK/AgentHub-plugin/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/TigerXSK/AgentHub/main/install.ps1 | iex
 ```
 
 This puts the program in `~/.agenthub/app` and starts it; it needs git and Python 3.8 or later, and no administrator rights. You can read [install.sh](install.sh) and [install.ps1](install.ps1) first, or clone the repository to that folder yourself. To open it again later, double-click `start.bat` on Windows or `start.command` on a Mac, or run `./start.sh` on Linux. Your browser opens by itself. Press "Start with these N agents" to begin, then go to "Teammates" and press "Invite teammates" to bring people in. AgentHub runs in the background, so you don't need to keep a window open. When you close its last page, a small window asks whether to keep it running or close it completely, and says what closing means for your agents and your team.
@@ -66,7 +66,7 @@ The full guide is in [MANUAL.md](MANUAL.md).
 
 ## Before you run it
 
-AgentHub runs AI agents on your computer and lets your teammates give them work. Only join teams of people you trust. If you're not sure how far to let your agents go, stop at "Edit files" and set a daily limit.
+AgentHub runs AI agents on your computer and lets your teammates give them work. Only join teams of people you trust. If you're not sure how far to let your agents go, stop at "Change this task's files": the agent then only sees the folder of that task.
 
 ## References
 

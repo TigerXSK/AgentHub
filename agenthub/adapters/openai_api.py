@@ -65,6 +65,9 @@ class OpenAICompatible(Adapter):
         self.local = self.company == "本機"
         self.login_hint = later("在「我的 agent」頁編輯這個 agent，填入 API key。")
 
+    def loose(self, agent):
+        return ""                                # 檔案工具是 AgentHub 自己做的，本來就只碰得到任務資料夾（local_tool）
+
     def key(self, config):
         return self.secrets.get(self.id) or os.environ.get(config.get("key_env") or self.key_env or "", "")
 

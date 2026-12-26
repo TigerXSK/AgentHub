@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import branches
 from . import files as filelib
-from . import tools
+from . import quota, tools
 from .accounts import Accounts, homes
 from .adapters import build
 from .adapters.base import Result, Turn, short
@@ -184,6 +184,7 @@ class Hub:
             except Exception as e:
                 log.warning("models %s: %s", pid, e)
                 d["models"] = []
+            d["loose"] = a.loose({"config": {}}) if d.get("installed") or not a.home_env else ""        # 先試好，畫面才能說明哪些不能提供給別人
             self.detected[pid] = d
             if a.home_env and d.get("installed"):
                 self.accounts.exe[pid] = d.get("path", "")
@@ -283,17 +284,67 @@ class Hub:
             a["away"] = self.adapters["live"].away(a["id"]) if a["provider"] == "live" else ""
         return rows
 
-    def share(self, aid, on, cap=None, allow=None):
-        """要不要讓團隊使用自己的這個 agent、一天最多用多少、可以做到哪裡。"""
+    def share(self, aid, on, limit=None, allow=None):
+        """要不要讓團隊使用自己的這個 agent、用到多少就停（見 quota.rule；只給數字就是每天的金額）、可以做到哪裡。"""
         a = self.agent(aid)
         if not a or a["owner"]:
             raise HubError(tr("找不到這個 agent"))
-        if on and a["provider"] == "live":
-            raise HubError(tr("自己開的對話不能提供給團隊：它的權限由那個對話決定，AgentHub 限制不了。"))
-        a["config"]["share"] = {"on": bool(on), "cap": _money(cap), "allow": new_range(a["permission"], a["share"], allow)}
+        allow = new_range(a["permission"], a["share"], allow)
+        why = on and self.loose(a, allowed(a["permission"], allow))
+        if why:
+            raise HubError(tr("這個 agent 現在不能提供給別人：%s") % why)
+        try:
+            limit = limit if isinstance(limit, dict) else {} if limit is None else {"cap": limit}
+            limit = quota.rule(limit or a["share"] and {} or quota.first(self.meter(a)), a["share"])
+        except (TypeError, ValueError, AttributeError):
+            raise HubError(tr("用量上限不正確"))
+        a["config"]["share"] = dict(limit, on=bool(on), allow=allow)
         self.db.update("agents", {"id": aid}, config=json.dumps(a["config"], ensure_ascii=False))
         self.notify("agents")
         self._unblock_all()
+
+    def meter(self, a):
+        """替這個 agent 設上限時看什麼：訂閱制看各家給的百分比，按量付費看金額，都讀不到就看 token 數。"""
+        ad, acc = self.adapters[a["provider"]], a["config"].get("account", "")
+        if ad.usage_source:
+            if any((r["source"], r["account"]) == (ad.usage_source, acc) for r in self.usage.limits()):
+                return "percent"
+            how = (self.accounts.state.get(acc) if acc else self.detected.get(ad.id)) or {}
+            return "money" if re.search("key|console", str(how.get("detail") or "").split("@")[0], re.I) else "tokens"
+        return "money" if ad.id == "demo" or ad.id.startswith("api-") and ad.id not in ("api-ollama", "api-lmstudio") else "tokens"
+
+    def place(self):
+        """別人請我的 agent 做事時，它在這台電腦的哪裡工作。"""
+        return str(Path(self.db.get_setting("workspace") or default_workspace()).expanduser())
+
+    def gauge(self, a):
+        """給畫面用：替這個 agent 設上限時看什麼，以及它的帳號現在有哪些訂閱上限。"""
+        src, acc = self.adapters[a["provider"]].usage_source, a["config"].get("account", "")
+        return {"by": self.meter(a), "wins": [{k: r[k] for k in ("win", "used", "expired")} for r in self.usage.limits() if src and (r["source"], r["account"]) == (src, acc)]}
+
+    def lendable(self):
+        """自己電腦上的 agent 和找到的程式，附上設上限要看的東西。"""
+        return ([dict(a, gauge=self.gauge(a)) for a in self.agents() if not a["owner"]],
+                [dict(p, gauge=self.gauge({"provider": p["id"], "config": {}})) for p in self.providers()])
+
+    def limits(self):
+        """所有讀得到的訂閱上限。same：同一個帳號在另一台電腦也有登入時，兩邊的 same 相同，畫面只算一份。"""
+        rows, first = self.usage.limits(), {}
+        codes = self.people.codes()
+        for key, c in sorted(codes.items(), key=lambda x: x[0][1].startswith("r:")):
+            first.setdefault(c, key[1])
+        many = {c for c in codes.values() if sum(1 for x in codes.values() if x == c) > 1}
+        for r in rows:
+            c = codes.get((r["source"], r["account"]))
+            r["same"] = (first[c] or "*") if c in many else ""
+        return rows
+
+    def loose(self, agent, permission):
+        """別人也能請這個 agent 做事時，為什麼不行；可以就回傳空字串。能執行程式的，主人已經知道它看得到整台電腦。"""
+        ad, cfg = self.adapters[agent["provider"]], agent["config"]
+        if ad.home_env and permission in ("auto", "full"):
+            return ""
+        return ad.loose({"config": dict(cfg, path=cfg.get("path") or (self.detected.get(ad.id) or {}).get("path", ""))})
 
     def name_demos(self):
         """示範 agent 的預設名字跟著這台電腦的語言換；使用者自己取的名字不動。"""
@@ -1039,27 +1090,40 @@ class Hub:
     def _limit_line(self, mem):
         return (mem["remote"] or {}).get("limit_stop") or self.setting("limit_stop")     # 組員的額度用他自己設的保護線
 
-    def _limit_until(self, mem):
+    def _lines(self, mem):
+        """主人給別人用時另外設的線。自己電腦上的 agent 做自己開的任務，不受這個限制。"""
+        if mem["owner"]:
+            return (mem["remote"] or {}).get("lines")
+        by = self.db.val("SELECT creator FROM missions WHERE id=? AND team=1", mem["mission_id"])
+        return quota.lines(mem["share"]) if by else None
+
+    def _rows(self, mem):
+        """這個 agent 用的帳號現在有效的訂閱上限，只管別的模型的不算。"""
         src = self.adapters[mem["provider"]].usage_source
-        return self.usage.limit_until(src, mem["account"], self._limit_line(mem)) if src else None
+        return self.usage.rows(src, mem["account"], mem["use_model"]) if src else []
+
+    def _limit_until(self, mem):
+        rows = [r for r in self._rows(mem) if r["resets"]]
+        return quota.until(quota.over(rows, self._limit_line(mem), self._lines(mem)) or sorted(rows, key=lambda r: r["used"])[-1:])
 
     def _limit_why(self, mem):
         """訂閱額度超過保護線時的說明；還能用就回傳空字串。"""
-        src = self.adapters[mem["provider"]].usage_source
-        used, line = self.usage.limit_used(src, mem["account"]) if src else None, self._limit_line(mem)
-        if used is None or used < line or still(self.limit_ok, (mem["mission_id"], mem["agent_id"])):
+        rows = quota.over(self._rows(mem), self._limit_line(mem), self._lines(mem))
+        if not rows or still(self.limit_ok, (mem["mission_id"], mem["agent_id"])):
             return ""
+        r = max(rows, key=lambda r: r["used"])
         who = self.adapters[mem["provider"]].label + (tr("（%s）") % self.account_name(mem["account"]) if mem["account"] else "")
-        return tr("%s 訂閱額度已用 %.0f%%，超過%s設定的保護線 %g%%。") % (who, used, self.people.name(mem["owner"]) if mem["owner"] else tr("你"), line)
+        return (tr("%s 的「%s」額度已用 %.0f%%，超過%s給別人用的上限 %g%%。") if r["lent"] else tr("%s 的「%s」額度已用 %.0f%%，超過%s設定的保護線 %g%%。")) % (
+            who, quota.win_name(r["win"]), r["used"], self.people.name(mem["owner"]) if mem["owner"] else tr("你"), r["line"])
 
     def _guard_limits(self):
         """正在做的回合可以收尾，但過了停止線和 100% 的中間點就先停，免得把主人的額度用光。重置後會從停下的地方接著做。"""
         for c in list(self.running.values()):
             if c.agent["owner"] or c.cancel.is_set() or still(self.limit_ok, c.key):
                 continue
-            src, line = self.adapters[c.agent["provider"]].usage_source, self.setting("limit_stop")
-            used = self.usage.limit_used(src, c.account) if src else None
-            if used is not None and used >= (line + 100) / 2:
+            src = self.adapters[c.agent["provider"]].usage_source
+            rows = self.usage.rows(src, c.account, c.member["use_model"]) if src else []
+            if quota.over(rows, self.setting("limit_stop"), self._lines(c.member), late=True):
                 c.stop_reason = c.stop_reason or "limit"
                 c.cancel.set()
         self.teams.guard_limits()
@@ -1110,10 +1174,17 @@ class Hub:
         why = self._over_budget(mission, mem)
         if why:
             return "budget", why
+        if mission["team"] and not mem["owner"] and mem["provider"] != "live":
+            why = self.loose(self.agent(mem["agent_id"]), mem["permission"])
+            if why:
+                return "loose", tr("這個任務有別人一起做，「%s」不能在這裡工作：%s") % (mem["name"], why)
         if mission["team"]:
             cap, used = self.people.day_cap(mem)
             if cap is not None and used >= cap:
                 return "share", tr("%s 今天給團隊的額度 %s 用完了（%s）。") % (self.people.name(mem["owner"]), _usd(cap), mem["name"])
+            most, used = self.people.day_tokens(mem)
+            if most is not None and used >= most:
+                return "share", tr("%s 今天給團隊的額度 %s 用完了（%s）。") % (self.people.name(mem["owner"]), tr("%s 個 token") % format(int(most), ","), mem["name"])
         return "", ""
 
     def _block(self, mission, mem, reason, text):
@@ -1124,7 +1195,8 @@ class Hub:
         at = self._limit_until(mem) if reason == "limit" else None
         self._set_state(mid, aid, "blocked", reason, at)
         back = tr("%s 重置後會自動繼續。") % clock(at) if at else ""
-        self._system(mid, text + {"budget": tr("可以提高額度，或改派其他人。"), "share": tr("明天會自動恢復，也可以請他調高，或改派其他人。")}.get(
+        self._system(mid, text + {"budget": tr("可以提高額度，或改派其他人。"), "share": tr("明天會自動恢復，也可以請他調高，或改派其他人。"),
+                                                        "loose": tr("可以改派其他人，或把任務改成只有你看得到。")}.get(
             reason, (back or tr("可以等額度重置。")) + tr("要現在就用，請按「仍要繼續」。")), "warn")
         if aid != mission["leader_id"]:
             self._tell_leader(mission, mem, text + back)
@@ -1145,7 +1217,7 @@ class Hub:
     def _unblock_budget(self, mid):
         mission = self.mission(mid)
         for m in self.members(mid):
-            if m["state"] == "blocked" and m["reason"] in ("budget", "share") and not self._stop_reason(mission, m)[0]:
+            if m["state"] == "blocked" and m["reason"] in ("budget", "share", "loose") and not self._stop_reason(mission, m)[0]:
                 self._set_state(mid, m["agent_id"], "idle", "")
                 self.db.run("UPDATE tasks SET status='doing' WHERE mission_id=? AND assignee=? AND status='blocked'", mid, m["agent_id"])
                 self._requeue(mid, [m["agent_id"]])
@@ -1260,7 +1332,7 @@ class Hub:
             t = None if away else Turn(
                      agent=agent, prompt=prompt, cwd=cwd, model=c.member["use_model"], effort=c.member["use_effort"],
                      permission=c.member["permission"], session_id=c.member["session_id"] or "", home=self.accounts.home(c.account),
-                     extra_dirs=[c.member["dir"]] if c.mission["project_dir"] else [],
+                     extra_dirs=[c.member["dir"]] if c.mission["project_dir"] else [], inside=bool(c.mission["team"]),
                      mcp_url=self.base_url + "/mcp" if ad.mcp else "", mcp_token=c.token, scratch=str(scratch),
                      call_tool=lambda n, a: self.call_tool(c, n, a)[0], cancel=c.cancel,
                      emit=lambda kind, /, **kw: self._emit(c, kind, kw))
@@ -1548,6 +1620,8 @@ class Hub:
             lines.append(tr("  隊友完成的東西在他的分支上，要用 merge_work 合併過來才看得到。") + (tr("大家都交件後，把成果合併到你的分支並確認可以用；使用者會從你的分支合併回專案。分派時不必要求隊友 commit。") if c.is_leader else ""))
         elif c.mission["project_dir"] and not away:
             lines.append(tr("  這是全隊共用的專案資料夾，修改前先確認沒有隊友正在改同一個檔案。"))
+        if c.mission["team"] and c.member["permission"] in ("read", "edit"):
+            lines.append(tr("- 為了保護這台電腦，你只看得到上面和下面這兩個資料夾，其他位置會被擋下來，不用嘗試。需要別的檔案時，請對方用 send_files 傳給你。"))
         lines.append(tr("- 收件匣（別人傳來的檔案）：%s") % (HOME + "/inbox" if away else os.path.join(c.member["dir"], "inbox")))
         if c.member["remote"]["os"] == "windows" if away else WINDOWS:
             lines.append(tr("- 文字檔一律是 UTF-8。用 PowerShell 讀寫文字檔要加 -Encoding utf8，否則中文會變成亂碼，看起來像檔案壞掉。"))
@@ -1570,8 +1644,33 @@ class Hub:
             parts.append(tr("整個任務已用 %s，預算 %s") % (_usd(self.spent(c.mission["id"])[0]), _usd(c.mission["budget_usd"])))
         out = tr("## 額度\n") + tr("；").join(parts) + tr("。") if parts else ""
         mates = self.members(c.mission["id"])
-        if c.is_leader and len({m["owner"] for m in mates}) > 1:
+        if c.is_leader and (len({m["owner"] for m in mates}) > 1 or any(self._rows(m) for m in mates)):
             out = (out or tr("## 額度")) + tr("\n各隊友目前狀況：\n") + "\n".join(tr("- %s：%s") % (m["name"], self._quota(c.mission, m)) for m in mates)
+            out += "".join("\n" + x for x in self._shared_accounts(mates) + self._tight(c.mission, mates))
+        return out
+
+    def _windows(self, m):
+        """這個 agent 的訂閱上限，每個都寫已用多少、什麼時候重置。"""
+        return tr("、").join(tr("%s已用 %.0f%%") % (quota.win_name(r["win"]), r["used"]) + (tr("（%s 重置）") % clock(r["resets"]) if r["resets"] else "") for r in self._rows(m))
+
+    def _shared_accounts(self, mates):
+        """同一個帳號的額度是一起用的，不能當成兩份來分派。"""
+        same = {(r["source"], r["account"]): r["same"] for r in self.limits()}
+        groups = {}
+        for m in mates:
+            key = self.adapters[m["provider"]].usage_source, m["account"]
+            if key[0] and self._rows(m):
+                groups.setdefault((key[0], same.get(key) or key[1]), []).append(m["name"])
+        return [tr("%s 用的是同一個帳號，額度是同一份。") % listed(names) for names in groups.values() if len(names) > 1]
+
+    def _tight(self, mission, mates):
+        """快到上限的隊友：先提醒 leader，不要等停下來才知道。"""
+        out = []
+        for m in mates:
+            near = [x for x in quota.over(self._rows(m), self._limit_line(m) - 10, {k: v - 10 for k, v in (self._lines(m) or {}).items()})]
+            if near and m["state"] != "blocked":
+                r = max(near, key=lambda r: r["used"])
+                out.append(tr("%s 的「%s」額度快到上限了（已用 %.0f%%，到 %g%% 會停）。大的工作先交給別人，或拆成小份；急著要的先做。") % (m["name"], quota.win_name(r["win"]), r["used"], r["line"] + 10))
         return out
 
     def _quota(self, mission, m):
@@ -1580,9 +1679,11 @@ class Hub:
         why = self.people.unavailable(m)
         if why:
             out.append(str(why).rstrip("。."))
-        used = self.usage.limit_used(self.adapters[m["provider"]].usage_source or "", m["account"])
-        if used is not None:
-            out.append(tr("訂閱額度已用 %.0f%%") % used)
+        if m["state"] == "blocked" and m["reason"] == "limit":
+            out.append(tr("額度用完，已停下") + (tr("（%s 恢復）") % clock(m["until"]) if m["until"] else ""))
+        win = self._windows(m)
+        if win:
+            out.append(tr("訂閱額度") + win)
         cap = self._cap(m)
         out.append(tr("這個任務已用 %s%s") % (_usd(m["spent_usd"]), " / " + _usd(cap) if cap is not None else ""))
         day, today = self.people.day_cap(m)
@@ -1690,14 +1791,15 @@ class Hub:
         mid = c.mission["id"]
         lines = [tr("agent：")]
         for m in self.members(mid):
-            cap, used = self._cap(m), self.usage.limit_used(self.adapters[m["provider"]].usage_source or "", m["account"])
+            cap, win = self._cap(m), self._windows(m)
             st = {"idle": tr("閒置"), "running": tr("工作中"), "paused": tr("已暫停"), "blocked": tr("額度用完"), "error": tr("發生錯誤")}.get(m["state"], m["state"])
             why, (day, today) = self.people.unavailable(m), self.people.day_cap(m)
             lines.append(tr("- %s%s｜%s %s %s｜%s｜已用 %s%s%s%s") % (
                 m["name"], tr("（leader）") if m["agent_id"] == c.mission["leader_id"] else "", self.adapters[m["provider"]].label,
                 m["use_model"], m["use_effort"], st if not why or m["state"] == "running" else tr("不能開工：") + str(why).rstrip("。."), _usd(m["spent_usd"]), tr(" / 配額 ") + _usd(cap) if cap is not None else "",
-                tr("｜訂閱額度已用 %.0f%%") % used if used is not None else "",
+                tr("｜訂閱額度") + win if win else "",
                 tr("｜今天還能用 %s") % _usd(max(0, day - today)) if c.mission["team"] and day is not None else ""))
+        lines += self._shared_accounts(self.members(mid)) + self._tight(c.mission, self.members(mid))
         if c.mission["budget_usd"] is not None:
             lines.append(tr("任務預算：已用 %s / %s") % (_usd(self.spent(mid)[0]), _usd(c.mission["budget_usd"])))
         ts = self.db.all("SELECT * FROM tasks WHERE mission_id=? ORDER BY id DESC LIMIT 30", mid)

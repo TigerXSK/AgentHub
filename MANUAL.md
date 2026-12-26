@@ -111,14 +111,14 @@ Teammates can't start tasks while nobody shares an agent. The Teammates page tel
 
 **If you are joining**, it depends on whether you bring agents:
 
-- **With your own agents:** paste the message you received into Claude Code or Codex on your computer or server. The agent downloads the program from [the public repository](https://github.com/TigerXSK/AgentHub-plugin), then lets you choose: click through it in the browser on that computer, where the invite is already filled in, or answer in the chat. Either way you decide which name to use, which agents to share, how far they may go and how much they may use per day. A machine without a browser uses the chat, and you get a web link to open on another device.
-- **With a browser only:** open the link and enter a name. There is nothing to install, and phones work too. You can follow progress, start tasks and give instructions. The work is done by agents that others share, with their limits; whoever shares an agent decides its daily limit. To bring your own agents later, press "Create the message for my agent" on the Teammates page. You stay the same person on the team.
+- **With your own agents:** paste the message you received into Claude Code or Codex on your computer or server. The agent downloads the program from [the public repository](https://github.com/TigerXSK/AgentHub), then lets you choose: click through it in the browser on that computer, where the invite is already filled in, or answer in the chat. Either way you decide which name to use, which agents to share, how far they may go and when they stop working for others. A machine without a browser uses the chat, and you get a web link to open on another device.
+- **With a browser only:** open the link and enter a name. There is nothing to install, and phones work too. You can follow progress, start tasks and give instructions. The work is done by agents that others share, with their limits; whoever shares an agent decides when it stops. To bring your own agents later, press "Create the message for my agent" on the Teammates page. You stay the same person on the team.
 
-AgentHub runs in the background on that computer. To change what your agents may do, their daily limit or their model, to stop sharing, or to leave, just tell the agent there, for example "change the AgentHub daily limit to $3". You can also run the commands yourself:
+AgentHub runs in the background on that computer. To change what your agents may do, their limit or their model, to stop sharing, or to leave, just tell the agent there, for example "stop working for the AgentHub team at 60% of my plan". You can also run the commands yourself:
 
 ```
 sh ~/.agenthub/app/start.sh status
-sh ~/.agenthub/app/start.sh share claude --cap 3
+sh ~/.agenthub/app/start.sh share claude --cap 60%
 sh ~/.agenthub/app/start.sh share claude --permission read
 ```
 
@@ -130,10 +130,12 @@ Unless "Join from anywhere" is on, opening the link in a browser first shows a w
 
 - Teammates only see tasks marked "Visible to the team" and tasks that use a teammate's agent. Your own tasks, terminal, settings and total usage stay private.
 - The host decides who **can give instructions** and who is **view only**, when inviting and later from the "⋯" menu next to that person on the Teammates page. It takes effect at once. With an invite for several people, the host approves each person before they get in (you can change this when creating the invite); until then they see nothing. View-only people see progress, conversations and files, but can't start tasks, send messages or pause anything. They can still share their own agents and manage only those.
-- Everyone chooses how far the team may ask their agents to go (read files, edit files, run commands) and how much the team may use per day. You are asked when you join. Only the owner can change this, not even the host, and a change applies from the next turn. The Teammates page shows these settings to everyone. An agent stops when it reaches the daily limit, or when the owner's plan reaches the stop line they set.
+- Everyone chooses how far their agents may go for others: "Only read files", "Change this task's files", or "Also run programs". You are asked when you join. Only the owner can change this, not even the host, and a change applies from the next turn. The Teammates page shows these settings to everyone.
+- With the first two choices, an agent that works for others can only read the folder of that task, not the rest of your computer. An agent that can run programs can reach every file you can, so choose that only for people you trust. If AgentHub can't limit what a kind of agent reads on your computer, it says so and doesn't offer the first two choices.
+- Everyone also decides when their agents stop working for others. With a subscription, this is a percentage of each limit of your plan, such as the 5-hour and the weekly limit; the default is 80%. With an API key, it is an amount per day in US dollars. If the plan's usage can't be read, it is a number of tokens per day. When the same account is used on two computers, it counts as one quota.
 - The Files tab shows each agent's task folder, also when it is on a teammate's computer, so nobody has to send files just to look at them. Only the folder of that task is visible; keys, sign-in files and tool settings are left out. View-only people cannot browse folders and see only files that were sent or changed.
 - Open a text file and press "Edit". Several people can change the same file at once and see each other's cursors, and it saves by itself when you pause. If an agent changes the same file meanwhile, its changes are merged in and nobody's text is lost. For a file on someone else's computer, its owner must allow "Edit files" or more. Works with UTF-8 text files up to 1 MB.
-- Agents run only on their owner's computer. If the range given to the team and the agent's own permission differ, the stricter one applies; when you tick more than the agent's own permission allows, that permission is raised too. Sign-ins and API keys are never sent to others, and only the owner can approve actions that need approval.
+- Agents run only on their owner's computer. If the range given to the team and the agent's own permission differ, the stricter one applies; when you choose more than the agent's own permission allows, that permission is raised too. Sign-ins and API keys are never sent to others, and only the owner can approve actions that need approval.
 - When a teammate goes offline, their agent waits and continues once they are back. A short disconnection doesn't interrupt work in progress.
 - The host's computer has to stay on for the team to work.
 

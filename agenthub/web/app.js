@@ -87,7 +87,7 @@ function stateIcon(m) {
 }
 
 const WIN = { 300: tr("每 5 小時"), 10080: tr("每週"), 1440: tr("每日"), 43200: tr("每月") };
-export const winName = (w) => WIN[w] || (/^\d+$/.test(w) ? (w >= 1440 ? tr("{0} 天", Math.round(w / 1440)) : tr("{0} 小時", Math.round(w / 60))) : w);
+export const winName = (w) => (String(w).includes(":") ? tr("{0}（{1}）", winName(w.split(":")[0]), w.split(":")[1]) : WIN[w]) || (/^\d+$/.test(w) ? (w >= 1440 ? tr("{0} 天", Math.round(w / 1440)) : tr("{0} 小時", Math.round(w / 60))) : w);
 export const SOURCES = { claude: "Claude Code", codex: "Codex" };
 export const sourceName = (s) => SOURCES[s] || providerOf(s)?.label || s || tr("其他");
 

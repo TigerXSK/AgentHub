@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import REPO, link, tools
+from . import REPO, link, quota, tools
 from .adapters.base import Result, short
 from .db import new_id, now
 from .public import Public
@@ -440,7 +440,9 @@ class People:
             models = [{"id": clean(m.get("id"), 80), "name": clean(m.get("name"), 80)} for m in (x.get("models") or [])[:60]]
             remote = dict(base, rid=rid, on=True, why=clean(x.get("why"), 200), models=models,
                           efforts=[clean(e, 12) for e in (x.get("efforts") or [])[:12]], account_name=clean(x.get("account_name"), 20),
-                          cap=None if x.get("cap") is None else max(0.0, float(x["cap"])), used=max(0.0, float(x.get("used") or 0)))
+                          used=max(0.0, float(x.get("used") or 0)), used_tokens=max(0, int(x.get("used_tokens") or 0)),
+                          meter=x.get("meter") if x.get("meter") in ("percent", "money", "tokens") else "money", same=clean(x.get("same"), 16),
+                          **dict({"lines": {}}, **quota.rule({"cap": x.get("cap"), "tokens": x.get("tokens"), "lines": {clean(k, 20): v for k, v in (x.get("lines") or {}).items()}})))
             kw = dict(name=self._agent_name(person["name"], clean(x.get("name"), 30), cur and cur["id"]), model=clean(x.get("model"), 80),
                       effort=clean(x.get("effort"), 12), role=clean(x.get("role"), 500),
                       permission=x.get("permission") if x.get("permission") in ("read", "edit", "auto", "full") else "edit",
@@ -705,6 +707,32 @@ class People:
         return self.db.val("""SELECT coalesce(sum(u.cost),0) FROM usage u JOIN missions m ON m.id=u.mission_id
             WHERE u.agent_id=? AND u.ts>=? AND m.team=1""", aid, day_start())
 
+    def tokens_today(self, aid):
+        """這個 agent 今天在團隊任務裡用掉的 token 數。"""
+        return self.db.val("""SELECT coalesce(sum(u.inp+u.cr+u.w5+u.w1+u.out),0) FROM usage u JOIN missions m ON m.id=u.mission_id
+            WHERE u.agent_id=? AND u.ts>=? AND m.team=1""", aid, day_start())
+
+    def day_tokens(self, a):
+        """(主人設定的每日 token 上限或 None, 今天用掉的)。只有讀不到訂閱額度的才用這個。"""
+        aid, r = a.get("agent_id") or a["id"], a["remote"] if a["owner"] else a.get("share")
+        most = (r or {}).get("tokens")
+        return most, max(self.tokens_today(aid), (r or {}).get("used_tokens") or 0) if most is not None else 0
+
+    def codes(self):
+        """(來源, 帳號) → 帳號代碼。代碼相同就是同一個帳號，兩台電腦登入同一個帳號時不會看成兩份額度。"""
+        out = {}
+        for a in self.db.all("SELECT provider, config, remote FROM agents WHERE owner<>''"):
+            r = json.loads(a["remote"] or "{}")
+            if r.get("same"):
+                out[(self.hub.adapters[a["provider"]].usage_source or "", json.loads(a["config"])["account"])] = r["same"]
+        if out:
+            salt = self.cert()[2]
+            for q in self.hub.quotas():
+                c = quota.code(salt, q["source"], q["who"])
+                if c:
+                    out[(q["source"], q["account"])] = c
+        return out
+
     def day_cap(self, a):
         """(主人設定的每日上限或 None, 今天用掉的)。a 可以是 agent，也可以是任務裡的一筆。"""
         aid = a.get("agent_id") or a["id"]
@@ -746,7 +774,7 @@ class People:
         mine = {(self.hub.adapters[a["provider"]].usage_source or "", a["config"].get("account", "")) for a in self.hub.agents()
                 if not a["owner"] and (a.get("share") or {}).get("on")}
         gone = {"r:" + p["id"] for p in self.db.all("SELECT id FROM people WHERE removed=1")}
-        return [r for r in self.hub.usage.limits() if (r["account"].startswith("r:") and r["account"][:14] not in gone) or (r["source"], r["account"]) in mine]
+        return [r for r in self.hub.limits() if (r["account"].startswith("r:") and r["account"][:14] not in gone) or (r["source"], r["account"]) in mine]
 
     def view(self):
         """主持人的管理畫面。"""
@@ -883,6 +911,9 @@ class People:
         for a in h.agents(archived=True):
             shared = not a["archived"] and (a["owner"] or (a.get("share") or {}).get("on"))
             if shared or a["id"] in seen:
+                (a["remote"] or {}).pop("same", None)
+                if not a["owner"]:
+                    a["gauge"] = {"by": h.meter(a), "wins": []}
                 a["config"] = {"account": a["config"].get("account", "") if a["owner"] else ""}
                 agents.append(dict(a, archived=int(not shared), permission=a["share"]["permission"] if a["share"] else a["permission"]))
         keep = ("id", "label", "company", "efforts", "mcp", "verified", "models", "api")

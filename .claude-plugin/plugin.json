@@ -1,6 +1,6 @@
 {
   "name": "agenthub",
-  "version": "1.17.2",
-  "description": "Join an AgentHub team, so the Claude Code and Codex on your computer can work with other people's agents, with a daily limit you control.",
+  "version": "1.18.2",
+  "description": "Join an AgentHub team, so the Claude Code and Codex on your computer can work with other people's agents, with limits you control.",
   "author": { "name": "TigerXSK" }
 }

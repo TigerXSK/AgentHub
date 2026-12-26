@@ -13,21 +13,20 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from . import autostart, link, upkeep
+from . import autostart, link, quota, upkeep
 from .paths import WINDOWS, data_dir, desktop
 from .i18n import every, later, listed, tr
 
 ASK = 2         # 結束代碼：還需要使用者回答
 COMMANDS = ("join", "status", "share", "login-link", "leave", "up", "stop", "autostart", "update", "uninstall", "here", "wait", "answer", "ask", "agents")
 MODEL = {"claude": "claude-opus-5-6"}
-PERMISSION = {"read": later("只看檔案"), "edit": later("看檔案、改檔案（只限各任務自己的資料夾）"), "auto": later("看檔案、改檔案、執行指令（由 Claude Code 或 Codex 自己的自動審核把關）")}
+PERMISSION = {"read": later("只能看檔案"), "edit": later("可以改這個任務的檔案"), "auto": later("還可以執行程式（等於看得到這台電腦上的檔案，只給信任的人）")}
 LEVELS = list(PERMISSION) + ["full"]
 
 
 def can_text(level):
-    """給人看的勾選清單。full 只會出現在舊設定裡。"""
-    n = LEVELS.index(level) if level in LEVELS else 0
-    return tr("完全放行") if n == 3 else " ".join(("✓" if i <= n else "✗") + t for i, t in enumerate((tr("看檔案"), tr("改檔案"), tr("執行指令"))))
+    """給人看的一句話。full 只會出現在舊設定裡。"""
+    return {"edit": tr("可以改這個任務的檔案"), "auto": tr("可以改檔案，也能執行程式"), "full": tr("完全放行")}.get(level, tr("只能看檔案"))
 
 
 class Fail(Exception):
@@ -119,20 +118,34 @@ class Hub:
         return got[0]
 
 
-def money(text):
-    if str(text).lower() in ("none", "no", *every("不限")):
-        return None
+def limit(text):
+    """「80%」是訂閱額度用到 80% 就停，「5」是每天 5 美元，「3000000t」是每天 300 萬個 token。"""
+    text = str(text).strip().lower()
+    if text in ("none", "no", *every("不限")):
+        return {"cap": None, "tokens": None, "lines": {}}
     try:
-        v = float(str(text).lstrip("$"))
-        if 0 <= v < 1e6:
-            return v
+        v = float(text.strip("$%t"))
+        if text.endswith("%") and 1 <= v <= 100:
+            return {"cap": None, "tokens": None, "lines": {"*": v}}
+        if text.endswith("t") and 0 <= v < 1e13:
+            return {"cap": None, "tokens": v}
+        if text[-1:].isdigit() and 0 <= v < 1e6:
+            return {"cap": v, "tokens": None}
     except ValueError:
         pass
-    raise Fail(tr("每天上限請填美元金額，例如 5；不設上限填 none"))
+    raise Fail(tr("上限請填訂閱額度的百分比，例如 80%；用 API 金鑰的填每天幾美元，例如 5；不設上限填 none"))
 
 
-def cap_text(cap):
-    return tr("每天最多 $%g") % cap if cap is not None else tr("沒有每天上限")
+def cap_text(s):
+    lines, out = s.get("lines") or {}, []
+    if s.get("by") == "percent" and lines:
+        v = set(lines.values())
+        out.append(tr("訂閱額度用到 %g%% 就停") % v.pop() if len(v) == 1 else tr("%s 就停") % listed("%s %g%%" % (tr("其他") if k == "*" else quota.win_name(k), n) for k, n in lines.items()))
+    if s.get("cap") is not None:
+        out.append(tr("每天最多 $%g") % s["cap"])
+    if s.get("tokens") is not None:
+        out.append(tr("每天最多 %s 個 token") % format(int(s["tokens"]), ","))
+    return listed(out) if out else tr("沒有設上限")
 
 
 def web_link(hub, t):
@@ -166,7 +179,7 @@ def join(hub, a):
     if not found:
         raise Fail(tr("這台電腦上找不到 Claude Code 或 Codex。請先安裝並登入，再執行一次。"))
     todo = [x for x, miss in ((tr("名字"), not (a.name or d["who"])), (tr("要提供哪些 agent"), a.agents is None),
-                           (tr("允許他們做到哪裡"), a.permission is None and (a.agents or "").lower() != "none"), (tr("每天上限"), a.cap is None and (a.agents or "").lower() != "none")) if miss]
+                           (tr("允許他們做到哪裡"), a.permission is None and (a.agents or "").lower() != "none"), (tr("額度用到多少就先不幫別人做事"), a.cap is None and (a.agents or "").lower() != "none")) if miss]
     if todo:
         if desktop() and not (a.name or a.agents or a.cap or a.permission):
             print(tr("這是「%s」的團隊，還沒有加入。先問使用者想怎麼加入：\n"
@@ -179,13 +192,13 @@ def join(hub, a):
             print(tr("  %s（%s）%s") % (p["id"], p["label"], tr("　需要先登入") if p["login"] is False else ""))
         print(tr("\n加入之後：\n  - 團隊的人可以請這些 agent 工作。他們只在這台電腦上執行，用你自己的登入和額度，登入資訊不會傳出去。"
               "\n  - 他們在 %s 底下各任務自己的資料夾工作。") % hub.boot()["settings"]["workspace"])
-        print(tr("\n允許他們做到哪裡（請使用者自己選；團隊的每個人都看得到這個設定，只有他能改）："))
+        print(tr("\n別人請他們做事時，可以在這台電腦上做到哪裡（請使用者自己選；團隊的每個人都看得到這個設定，只有他能改）："))
         for k, text in PERMISSION.items():
             print("  %-5s %s" % (k, text))
-        print(tr("\n用到每天上限就停。以上隨時可以改，也可以退出團隊。\n\n問好之後執行（agent 用逗號分開，不提供就填 none；可以指定模型，例如 claude=claude-sonnet-5-6）："))
-        print(tr("  join <邀請碼>%s --agents %s --permission edit --cap 5") % ("" if d["who"] else tr(" --name 名字"), ",".join(p["id"] for p in found)))
+        print(tr("\n上限：訂閱制填百分比，例如 80% 是任何一個訂閱額度用到 80% 就先不幫別人做事，留給他自己用；用 API 金鑰的填每天幾美元，例如 5。\n以上隨時可以改，也可以退出團隊。\n\n問好之後執行（agent 用逗號分開，不提供就填 none；可以指定模型，例如 claude=claude-sonnet-5-6）："))
+        print(tr("  join <邀請碼>%s --agents %s --permission edit --cap 80%%") % ("" if d["who"] else tr(" --name 名字"), ",".join(p["id"] for p in found)))
         return ASK
-    cap, want = money(a.cap or "none"), [] if a.agents.lower() == "none" else [x.strip().partition("=") for x in a.agents.split(",") if x.strip()]
+    cap, want = limit(a.cap or "none"), [] if a.agents.lower() == "none" else [x.strip().partition("=") for x in a.agents.split(",") if x.strip()]
     ids = {p["id"]: p for p in found}
     for pid, _, model in want:
         if pid not in ids:
@@ -231,7 +244,7 @@ def share(hub, t, pid, cap, model="", permission=None):
         x = hub.call("POST", "/api/agents", dict({"name": {"claude": "Claude", "codex": "Codex"}.get(pid, p["label"]), "provider": pid, "model": MODEL.get(pid) or first}, **kw))
     elif kw:
         hub.call("PATCH", "/api/agents/" + x["id"], kw)
-    return hub.call("PATCH", "/api/teams/" + t["id"], {"share": dict({"agent": x["id"], "on": True, "cap": cap}, **({"allow": permission} if permission else {}))})
+    return hub.call("PATCH", "/api/teams/" + t["id"], {"share": dict(cap, agent=x["id"], on=True, **({"allow": permission} if permission else {}))})
 
 
 def show(hub, t):
@@ -243,7 +256,7 @@ def show(hub, t):
     for i, s in t["shares"].items():
         x = names.get(i)
         if x:
-            print(tr("  提供 %s（%s）：%s，%s，今天用了 $%.2f") % (x["name"], x["model"] or x["provider"], can_text(s["permission"]), cap_text(s["cap"]), s["used"]))
+            print(tr("  提供 %s（%s）：%s，%s，今天用了 $%.2f") % (x["name"], x["model"] or x["provider"], can_text(s["permission"]), cap_text(s), s["used"]))
     try:
         there = hub.call("GET", "/t/%s/api/bootstrap" % t["id"], timeout=20)
     except Fail:
@@ -278,11 +291,11 @@ def main(argv):
     p.add_argument("--browser", action="store_true", help=tr("在這台電腦的瀏覽器打開填好邀請的頁面，由使用者自己選"))
     p.add_argument("--name", help=tr("團隊裡看到的名字"))
     p.add_argument("--agents", help=tr("要提供的 agent，例如 claude,codex；不提供填 none"))
-    p.add_argument("--cap", help=tr("每個 agent 每天最多給團隊用多少美元；不限填 none"))
-    p.add_argument("--permission", choices=list(PERMISSION), help=tr("團隊最多能請他們做到哪裡：read 看檔案、edit 改檔案、auto 執行指令"))
-    p = sub.add_parser("share", help=tr("開始或停止提供 agent，或改允許範圍、每天上限、模型"))
+    p.add_argument("--cap", help=tr("用到多少就先不幫別人做事：訂閱額度的百分比，例如 80%%；或每天幾美元，例如 5；不限填 none"))
+    p.add_argument("--permission", choices=list(PERMISSION), help=tr("別人請他們做事時最多做到哪裡：read 只能看檔案、edit 可以改任務的檔案、auto 還可以執行程式"))
+    p = sub.add_parser("share", help=tr("開始或停止提供 agent，或改做到哪裡、用到多少就停、模型"))
     p.add_argument("agent", help=tr("claude、codex，或 agent 的名字"))
-    p.add_argument("--cap", help=tr("每天最多幾美元；不限填 none"))
+    p.add_argument("--cap", help=tr("用到多少就停：80%% 或每天幾美元；不限填 none"))
     p.add_argument("--model")
     p.add_argument("--permission", choices=list(PERMISSION))
     p.add_argument("--off", action="store_true", help=tr("不再提供"))
@@ -496,9 +509,9 @@ def run(a):
                 raise Fail(tr("本來就沒有提供「%s」。") % a.agent)
             hub.call("PATCH", "/api/teams/" + t["id"], {"share": {"agent": on, "on": False}})
         elif a.cap is None and not on:
-            raise Fail(tr("請先問使用者每天最多給團隊用多少、允許做到哪裡，再加上 --cap（不限填 none）和 --permission（read、edit 或 auto）。"))
+            raise Fail(tr("請先問使用者額度用到多少就停、允許做到哪裡，再加上 --cap（例如 80%；不限填 none）和 --permission（read、edit 或 auto）。"))
         elif not on and not a.permission:
             raise Fail(tr("請先問使用者允許他做到哪裡，再加上 --permission：") + tr("；").join("%s %s" % x for x in PERMISSION.items()))
         else:
-            share(hub, t, mine[on]["name"] if on else a.agent, money(a.cap) if a.cap is not None else t["shares"][on]["cap"], a.model or "", a.permission)
+            share(hub, t, mine[on]["name"] if on else a.agent, limit(a.cap) if a.cap is not None else {}, a.model or "", a.permission)
         show(hub, hub.team(t["id"]))

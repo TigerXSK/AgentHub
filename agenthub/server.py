@@ -129,8 +129,9 @@ class App:
         s.update(rules=self.rules(), hosts=self.db.get_setting("hosts", []),
                  workspace=self.db.get_setting("workspace") or str(default_workspace()),
                  welcomed=self.db.get_setting("welcomed", False), prices=self.db.get_setting("prices", {}))
-        return {"version": __version__, "repo": REPO, "agents": self.hub.agents(archived=True), "missions": self.hub.missions(),
-                "providers": self.hub.providers(), "settings": s, "limits": self.usage.limits(), "has_archived": bool(self.db.val("SELECT 1 FROM missions WHERE archived=1")), "quota": self.hub.quotas(),
+        agents = [a if a["owner"] else dict(a, gauge=self.hub.gauge(a)) for a in self.hub.agents(archived=True)]
+        return {"version": __version__, "repo": REPO, "agents": agents, "place": self.hub.place(), "missions": self.hub.missions(),
+                "providers": self.hub.lendable()[1], "settings": s, "limits": self.hub.limits(), "has_archived": bool(self.db.val("SELECT 1 FROM missions WHERE archived=1")), "quota": self.hub.quotas(),
                 "accounts": self.hub.accounts.list(), "host_status": self.usage.remote_status, "windows": WINDOWS,
                 "me": {"id": "", "name": pl.my_name(), "host": True}, "people": pl.listing(), "waiting": pl.waiting(), "team_on": bool(pl.server),
                 "teams": self.hub.teams.listing(), "stale": built() != self.built, "restarts": True}
@@ -174,7 +175,7 @@ class App:
             self.db.run("DELETE FROM invites WHERE id=?", rest[1])
             self.events.publish("people")
         elif key == ("PATCH", "share", 1):
-            self.hub.share(str(body.get("agent")), body.get("on"), body.get("cap"), body.get("allow"))
+            self.hub.share(str(body.get("agent")), body.get("on"), {k: body[k] for k in ("cap", "tokens", "lines") if k in body}, body.get("allow"))
         elif method == "PATCH" and len(rest) == 1:
             pl.set_readonly(rest[0], body["readonly"])
         elif key == ("GET", "usage", 1):
@@ -189,7 +190,8 @@ class App:
         """加入別人的團隊，以及自己在那裡提供什麼。"""
         t = self.hub.teams
         if method == "GET" and not rest:
-            return {"teams": t.listing(), "agents": [a for a in self.hub.agents() if not a["owner"]], "providers": self.hub.providers()}
+            agents, providers = self.hub.lendable()
+            return {"teams": t.listing(), "agents": agents, "providers": providers, "place": self.hub.place()}
         if method == "POST" and not rest:
             return t.join(str(body.get("code") or ""), body.get("name"), body.get("address"))
         if method == "PATCH" and len(rest) == 1:

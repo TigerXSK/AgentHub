@@ -217,7 +217,9 @@ export function dialog(title, content, opt = {}) {
     el.addEventListener("click", (e) => { if (e.target === el && downOutside && !opt.sticky) close(); });
     document.body.append(el);
     el.showModal();
-    (el.querySelector("[autofocus]") || el.querySelector("input,textarea,select") || el.querySelector("footer .primary:not(.danger)") || el).focus();
+    const first = el.querySelector("[autofocus]") || el.querySelector("input,textarea,select") || el.querySelector("footer .primary:not(.danger)") || el;
+    first.focus();
+    if (first.matches("input") && !first.readOnly) first.select();       // 預填的文字先選起來，直接打字就會換掉
   });
 }
 

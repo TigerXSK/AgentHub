@@ -247,9 +247,19 @@ def show(hub, t):
     except Fail:
         return
     print(tr("  團隊的任務：") + ("" if ms else tr("還沒有")))
-    word = {"active": tr("進行中"), "paused": tr("已暫停"), "done": tr("完成")}
     for m in ms[:10]:
-        print(tr("    %s（%s）") % (m["title"], word.get(m["status"], m["status"])))
+        print(tr("    %s（%s）") % (m["title"], doing(m)))
+
+
+def doing(m):
+    """任務現在的樣子，說法和網頁的任務列表一樣。"""
+    if m.get("asks"):
+        return tr("%d 件事等人決定") % m["asks"]
+    if m.get("running"):
+        return tr("%d 個 agent 工作中") % m["running"]
+    if m.get("errors"):
+        return tr("有 agent 停下來了")
+    return tr("已暫停") if m["status"] == "paused" else tr("這一輪做完了")
 
 
 def main(argv):

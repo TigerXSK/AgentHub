@@ -3,7 +3,7 @@ import { h, fill, api, act, icon, ago, button, confirmBox, field, toggle, toast,
 import { S, languagePicker, themePicker } from "./app.js";
 import { findHosts } from "./hosts.js";
 import { autostart, restart, shutdown, update } from "./power.js";
-import { LANG, tr } from "./words.js";
+import { AUTO, LANG, MISSING, tr } from "./words.js";
 
 export function settingsView() {
   const page = h("div", { class: "page narrow" }), hostBox = h("div", { class: "stack" }), priceBox = h("div", { class: "stack" });
@@ -57,7 +57,8 @@ export function settingsView() {
   const sec = (t, sub, ...kids) => h("section", { class: "card stack" }, h("div", {}, h("h2", {}, t), sub && h("p", { class: "muted" }, sub)), kids);
   fill(page, h("header", {}, h("h1", {}, tr("設定"))),
     sec(tr("外觀"), tr("預設跟著電腦的深淺色設定，電腦切換時會一起變。"), h("div", {}, themePicker())),
-    sec(tr("語言") + (LANG === "en" ? "" : " · Language"), S.team_on ? tr("畫面、通知和給 agent 的說明都會換。已經寫好的對話不會翻譯；組員各自選自己的語言，不受影響。") : tr("畫面、通知和給 agent 的說明都會換。已經寫好的對話不會翻譯。"), h("div", {}, languagePicker())),
+    sec(tr("語言") + (LANG === "en" ? "" : " · Language"), S.team_on ? tr("畫面、通知和給 agent 的說明都會換。已經寫好的對話不會翻譯；組員各自選自己的語言，不受影響。") : tr("畫面、通知和給 agent 的說明都會換。已經寫好的對話不會翻譯。"), h("div", {}, languagePicker()),
+      h("small", {}, MISSING ? tr("你的瀏覽器用的是{0}，這裡還沒有這個語言，所以「自動」先用 {1}。", new Intl.DisplayNames([LANG], { type: "language" }).of(MISSING), AUTO) : tr("「自動」會照你瀏覽器的語言選。"))),
     sec(tr("通知"), null, toggle(tr("需要你決定，或一輪工作做完時，跳出桌面通知"), localStorage.notify === "1" && window.Notification?.permission === "granted", async (v, el) => {
       if (!v) { localStorage.notify = "0"; return; }
       const ok = window.Notification && await Notification.requestPermission() === "granted";

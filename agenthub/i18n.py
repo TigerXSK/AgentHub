@@ -1,7 +1,7 @@
 """多國語言。
 
 程式裡直接寫繁體中文，原文就是翻譯的鍵；翻譯放在 web/lang/語言代號.json，網頁和這裡共用同一份。
-要新增語言，只要照 en.json 再放一個檔案，設定頁就會出現。沒翻到的句子先用英文，再不行才用原文。
+要新增語言，只要照 en.json 再放一個檔案，選單就會出現（整理待翻的句子用 tests/translate.py）。沒翻到的句子先用英文，再不行才用原文。
 
 - 每個請求照那個人的語言回答（thread 各自的設定）；背景工作與給 agent 的提示用這台電腦的語言。
 - 帶變數的句子會記得原文和變數，所以存下來的系統訊息，每個人看的時候都能換成自己的語言。
@@ -26,13 +26,20 @@ def table(code):
     at = f.stat().st_mtime
     if _tables.get(code, (0,))[0] != at:
         d = json.loads(f.read_text(encoding="utf-8"))
+        d.setdefault("", code)
         _tables[code] = at, dict(table("en"), **d) if code != "en" else d
     return _tables[code][1]
 
 
 def languages():
     """[(代號, 名稱)]，原文排第一。"""
-    return [(SOURCE, "繁體中文")] + [(f.stem, table(f.stem).get("") or f.stem) for f in sorted(FOLDER.glob("*.json"))]
+    out = [(SOURCE, "繁體中文")]
+    for f in sorted(x for x in FOLDER.glob("*.json") if "." not in x.stem):        # ko.todo.json 是待翻的句子
+        try:
+            out.append((f.stem, table(f.stem)[""]))
+        except (OSError, ValueError, TypeError, AttributeError):         # 正在翻的檔案格式還不對：先不列出來，其他語言照常
+            pass
+    return out
 
 
 def match(tag):
@@ -41,7 +48,9 @@ def match(tag):
     if tag.lower().startswith("zh"):
         plain = re.search(r"(?i)hans|cn|sg", tag)
         return "zh-Hans" if plain and "zh-Hans" in have else SOURCE
-    return next((c for c in have if c.lower() == tag.lower()), "") or next((c for c in have if tag and c.lower() == tag.split("-")[0].lower()), "")
+    base = lambda x: x.split("-")[0].lower()  # noqa: E731
+    same = (lambda c: c.lower() == tag.lower(), lambda c: c.lower() == base(tag), lambda c: base(c) == base(tag))       # 只有 pt-BR 時，pt-PT 的人也用它
+    return next((c for ok in same for c in have if tag and ok(c)), "")
 
 
 def system():

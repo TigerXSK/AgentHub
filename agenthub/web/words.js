@@ -4,13 +4,20 @@
 const root = document.documentElement, SOURCE = "zh-Hant";
 /** [[代號, 名稱]] */
 export const LANGS = JSON.parse(root.dataset.langs || '[["zh-Hant","繁體中文"]]');
+const base = (tag) => tag.split("-")[0].toLowerCase();
 const have = (c) => LANGS.some((x) => x[0] === c);
 const match = (tag) => (/^zh/i.test(tag) ? (/hans|cn|sg/i.test(tag) && have("zh-Hans") ? "zh-Hans" : SOURCE)
-  : LANGS.find((x) => x[0].toLowerCase() === tag.toLowerCase())?.[0] || LANGS.find((x) => x[0] === tag.split("-")[0].toLowerCase())?.[0]);
+  : [(c) => c === tag.toLowerCase(), (c) => c === base(tag), (c) => base(c) === base(tag)].map((ok) => LANGS.find((x) => ok(x[0].toLowerCase()))?.[0]).find(Boolean));
 const chosen = [root.dataset.lang, localStorage.lang].find((c) => c && have(c)) || "";
-/** 使用者選的；空字串是跟著瀏覽器。 */
+/** 使用者選的；空字串是自動。 */
 export const CHOICE = chosen;
-export const LANG = chosen || (navigator.languages || [navigator.language || "en"]).map(match).find(Boolean) || (have("en") ? "en" : SOURCE);
+const wants = navigator.languages?.length ? navigator.languages : [navigator.language || "en"];
+const auto = wants.map(match).find(Boolean) || (have("en") ? "en" : SOURCE);
+export const LANG = chosen || auto;
+/** 自動會用的語言的名稱。 */
+export const AUTO = LANGS.find((x) => x[0] === auto)[1];
+/** 瀏覽器最想要、但這裡還沒有的語言；空字串是有。 */
+export const MISSING = match(wants[0]) ? "" : base(wants[0]);
 root.lang = LANG;
 const words = LANG === SOURCE ? {} : await fetch("/lang/" + LANG + ".json").then((r) => r.json()).catch(() => ({}));
 

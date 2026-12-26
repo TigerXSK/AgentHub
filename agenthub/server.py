@@ -792,7 +792,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _static(self, path):
         name = {"/": "index.html"}.get(path, path.lstrip("/"))
-        words = re.fullmatch(r"lang/([A-Za-z-]+)\.json", name)
+        words = re.fullmatch(r"lang/([A-Za-z0-9-]+)\.json", name)
         if self.command != "GET" or not (words and words.group(1) in dict(i18n.languages()) if words else re.fullmatch(r"[a-z0-9]+\.(js|css|svg|html)", name) and (WEB / name).is_file()):
             raise LookupError
         raw = json.dumps(i18n.table(words.group(1)), ensure_ascii=False).encode("utf-8") if words else (WEB / name).read_bytes()
@@ -810,7 +810,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _language(self):
-        """主人在設定頁選的語言；空字串是跟著瀏覽器。"""
+        """主人在設定頁選的語言；空字串是自動。"""
         return self.app.db.get_setting("lang") or ""
 
     def _left(self):

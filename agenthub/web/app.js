@@ -9,7 +9,7 @@ import { settingsView } from "./settings.js";
 import { mustRestart, restart, shutdown } from "./power.js";
 import { quotaBox, readNow, stale } from "./quota.js";
 import { endTour, tour } from "./home.js";
-import { CHOICE, LANG, LANGS, tr } from "./words.js";
+import { AUTO, CHOICE, LANG, LANGS, tr } from "./words.js";
 
 export const S = { agents: [], missions: [], providers: [], settings: {}, limits: [], accounts: [], host_status: {}, people: [], teams: [], me: { id: "", name: "", host: true } };
 export const agentOf = (id) => S.agents.find((a) => a.id === id);
@@ -199,13 +199,13 @@ export async function setLanguage(code) {
   if (ticket) history.replaceState(null, "", "/#join=" + ticket);      // 還在登入畫面：重新載入後邀請要還在
   location.reload();
 }
-const AUTO = "跟著瀏覽器 · Browser default";
+const languages = () => [["", tr("自動（{0}）", AUTO)], ...LANGS];
 export const languagePicker = () => h("select", { "aria-label": tr("語言") + " · Language", onchange: (e) => setLanguage(e.target.value) },
-  [["", AUTO], ...LANGS].map(([v, name]) => h("option", { value: v, selected: v === CHOICE, lang: v || null }, name)));
+  languages().map(([v, name]) => h("option", { value: v, selected: v === CHOICE, lang: v || null }, name)));
 /** 歡迎頁和登入畫面用的小選單。看不懂目前語言的人也認得地球圖示和 Language。 */
 export const languageRow = () => h("label", { class: "langrow" }, icon("globe", 16), "Language", languagePicker());
 function chooseLanguage() {
-  dialog(tr("語言") + (LANG === "en" ? "" : " · Language"), (close) => h("div", { class: "menulist" }, [["", AUTO], ...LANGS].map(([v, name]) =>
+  dialog(tr("語言") + (LANG === "en" ? "" : " · Language"), (close) => h("div", { class: "menulist" }, languages().map(([v, name]) =>
     h("button", { type: "button", class: "btn", lang: v || null, "aria-pressed": String(v === CHOICE), onclick: () => { close(); setLanguage(v); } }, h("span", { class: "grow" }, name), v === CHOICE && icon("check", 16)))), { class: "small" });
 }
 export const themePicker = () => segments([{ value: "", label: tr("跟著系統") }, { value: "light", label: tr("淺色") }, { value: "dark", label: tr("深色") }], localStorage.theme || "", setTheme, tr("外觀"));

@@ -64,7 +64,7 @@ If a term has a "?" next to it, hover or click for an explanation.
 
 ### Language
 
-Choose a language in Settings, or from the menu under your name. The default follows your browser.
+Choose a language in Settings, or from the menu under your name. The default is Auto: it picks your browser's language, or English if that language isn't available yet, and shows which one it uses.
 
 - Pages, notifications, error messages, the command line and the instructions given to agents all change. Conversations that are already written are not translated.
 - Teammates choose their own language. People who join with a browser can also choose it on the sign-in page.

@@ -2026,5 +2026,8 @@
 "已經通知「%s」了，對方同意後就會自動進去。": "\"%s\" has been told. You'll get in automatically once they approve.",
 "對方沒有同意你加入。": "They did not approve your request to join.",
 "可能是認不出你的名字。直接和對方說一聲，再請他給你一份新的邀請。": "They may not have recognized your name. Let them know it was you and ask for a new invite.",
-"「%s」沒有同意你加入。": "\"%s\" did not approve your request to join."
+"「%s」沒有同意你加入。": "\"%s\" did not approve your request to join.",
+"自動（{0}）": "Auto ({0})",
+"你的瀏覽器用的是{0}，這裡還沒有這個語言，所以「自動」先用 {1}。": "Your browser is set to {0}, which isn't available here yet, so Auto uses {1}.",
+"「自動」會照你瀏覽器的語言選。": "Auto picks your browser's language."
 }

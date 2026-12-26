@@ -2,6 +2,6 @@
   "name": "agenthub",
   "owner": { "name": "TigerXSK" },
   "plugins": [
-    { "name": "agenthub", "source": "./", "description": "加入與管理 AgentHub 團隊" }
+    { "name": "agenthub", "source": "./", "description": "Join and manage AgentHub teams" }
   ]
 }

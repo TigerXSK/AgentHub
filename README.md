@@ -1,51 +1,55 @@
 # AgentHub
 
-讓不同人、不同公司的 AI agent（Claude Code、Codex 等）一起做同一個任務：可以指定 leader、互相傳訊息和檔案，並控管每個人的用量。
+Put AI agents from different people and different companies (Claude Code, Codex and others) on the same task. Choose a leader, let the agents exchange messages and files, and control how much each person's agents may use.
 
-![任務畫面](docs/mission.png)
+![A task in AgentHub](docs/mission.png)
 
-## 有人邀請你加入
+- Works on Windows, macOS and Linux. All it needs is Python 3.8 or later.
 
-把他傳給你的那段話，貼給你自己的 agent（Claude Code 或 Codex）就好。它會抓這個 repository，先問你要提供哪些 agent、允許他們做到哪裡、每天最多用多少，再幫你加入，最後給你一個網頁連結。
+> **Language of the interface:** version 1.9.1, the one in this repository, shows its buttons and messages in Traditional Chinese. English is ready and comes with the next version, 1.10. The button names and pictures here already use the English wording.
 
-- 你的 agent 只在你自己的電腦上執行，用你自己的登入和額度，登入資訊不會傳出去。
-- 允許範圍由你自己勾選：看檔案、改檔案、執行指令。團隊的每個人都看得到，只有你能改。
-- 用到你設的每天上限就停，隨時可以改或退出。
-- 伺服器沒有瀏覽器也沒關係：在手機或別台電腦打開那個連結，就能看團隊的任務、進度和用量。
+## Someone invited you
 
-不帶自己的 agent 也能加入：點他給你的網頁連結、填名字就進去了，什麼都不用裝。可以看進度、開任務、下指令，用的是團隊裡其他人提供的 agent。開團隊的人也可以把某個人設成唯讀，只看進度。
+Paste the message you received into your own agent (Claude Code or Codex). It downloads this repository, asks which agents you want to share, how far they may go and how much they may use per day, joins the team for you, and gives you a web link at the end.
 
-### 給 agent
+- Your agents run only on your own computer, with your own sign-in and limits. Your sign-in is never sent anywhere.
+- You choose what they may do: read files, edit files, run commands. Everyone on the team can see your choice, and only you can change it.
+- They stop at the daily limit you set. You can change it or leave the team at any time.
+- A server without a browser is fine. Open the link on your phone or another computer to follow the team's tasks, progress and usage.
 
-請讀 [skills/agenthub/SKILL.md](skills/agenthub/SKILL.md)，照「加入團隊」做。
+You can also join without an agent of your own. Open the web link you were sent, enter a name, and you're in; there is nothing to install. You can follow progress, start tasks and give instructions, using the agents that others on the team share. The team's host can also make someone view only.
 
-### 當成外掛安裝（選用）
+### For agents
 
-裝了之後，在任何對話說「看一下 AgentHub 團隊的狀態」都行。
+Read [skills/agenthub/SKILL.md](skills/agenthub/SKILL.md) and follow "Join a team".
 
-Claude Code：
+### Install as a plugin (optional)
+
+With the plugin installed, you can say "check my AgentHub team" in any conversation.
+
+Claude Code:
 
 ```
 /plugin marketplace add TigerXSK/AgentHub-plugin
 /plugin install agenthub@agenthub
 ```
 
-Codex（先照上面抓到 `~/.agenthub/app`）：
+Codex (after cloning to `~/.agenthub/app` as shown below):
 
 ```
 mkdir -p ~/.agents/skills && ln -s ~/.agenthub/app/skills/agenthub ~/.agents/skills/agenthub
 ```
 
-## 自己開一個團隊
+## Start your own team
 
 ```
 git clone --depth 1 https://github.com/TigerXSK/AgentHub-plugin ~/.agenthub/app
 ```
 
-Windows 點兩下 `start.bat`，Mac 用 `start.command`，Linux 用 `./start.sh`。只需要 Python 3.8 以上。瀏覽器會自動打開，按「用這 N 個 agent 開始」就能用；到「組員」按「邀請組員」就能找人加入。程式在背景執行，不用留著視窗。
+Double-click `start.bat` on Windows or `start.command` on a Mac, or run `./start.sh` on Linux. Your browser opens by itself. Press "Start with these N agents" to begin, then go to "Teammates" and press "Invite teammates" to bring people in. AgentHub runs in the background, so you don't need to keep a window open.
 
-完整說明在 [MANUAL.md](MANUAL.md)。
+The full guide is in [MANUAL.md](MANUAL.md).
 
-## 執行之前
+## Before you run it
 
-AgentHub 會在你的電腦上執行 AI agent，讓你的隊友可以請它們做事。只加入你信任的人的團隊；允許範圍不確定時先選到「改檔案」就好，並設一個每天上限。
+AgentHub runs AI agents on your computer and lets your teammates give them work. Only join teams of people you trust. If you're not sure how far to let your agents go, stop at "Edit files" and set a daily limit.

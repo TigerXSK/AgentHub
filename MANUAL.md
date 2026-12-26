@@ -1,100 +1,110 @@
-# AgentHub
+# AgentHub manual
 
-讓不同公司的 AI agent 組成一個團隊：你選誰當 leader，他負責拆工作、分派、驗收；agent 之間可以互傳訊息和檔案；每個人用了多少、最多能用多少，都由你控制。也可以邀請別人帶著他們的 agent 加入，一起做同一個任務。
+Build a team from AI agents made by different companies. You choose the leader; it splits up the work, hands it out and reviews the results. Agents can send each other messages and files, and you control how much each of them may use. You can also invite other people, with their own agents, to work on the same task.
 
-![任務畫面](docs/mission.png)
+![A task in AgentHub](docs/mission.png)
 
-- Windows、macOS、Linux 都能用，只需要 Python 3.8 以上，不用安裝任何套件。
-- 介面是網頁，在自己的電腦上執行。預設只聽 `127.0.0.1`，別台電腦連不進來；只有你開放組員加入後，才會接受加密連線。
-- 使用你已經登入的 Claude Code、Codex；也能接 API key 或本機模型。
-- 深色、淺色，或跟著電腦自動切換。
+- Runs on Windows, macOS and Linux. It needs Python 3.8 or later and no other packages.
+- The interface is a web page served from your own computer. By default it listens only on `127.0.0.1`, so other computers can't connect. Encrypted connections from teammates are accepted only after you turn that on.
+- Uses the Claude Code and Codex you are already signed in to. API keys and local models work too.
+- Light, dark, or matching your computer.
 
-## 開始
+> **Language of the interface:** version 1.9.1, the one in this repository, shows its buttons and messages in Traditional Chinese. English is ready and comes with the next version, 1.10. The button names and pictures here already use the English wording.
 
-| 系統 | 啟動方式 |
+## Getting started
+
+| System | How to start |
 |---|---|
-| Windows | 雙擊 `start.bat` |
-| macOS | 雙擊 `start.command`，或在終端機執行 `./start.sh` |
-| Linux | 執行 `./start.sh` |
+| Windows | Double-click `start.bat` |
+| macOS | Double-click `start.command`, or run `./start.sh` in a terminal |
+| Linux | Run `./start.sh` |
 
-瀏覽器會自動打開並登入，啟動用的視窗會自己關掉（Mac 可能要手動關）。之後 AgentHub 在背景執行：
+Your browser opens and signs in by itself, and the starter window closes (on a Mac you may have to close it yourself). From then on AgentHub runs in the background:
 
-- **關掉瀏覽器分頁不會停止**，agent 會繼續工作。要回來看，再點一次啟動檔。
-- 要停止，按左下角的名字，選「關閉 AgentHub」。正在工作的 agent 會一起停。
-- 更新後要換成新版，在「設定」按「重新啟動」。
-- 重新開機後要再點一次啟動檔。不想每次點，就在「設定」打開自動啟動（預設關閉）。
+- **Closing the browser tab doesn't stop it.** Agents keep working. To come back, open the start file again.
+- To stop it, click your name at the bottom left and choose "Quit AgentHub". Agents that are working stop too.
+- After an update, press "Restart" in Settings to switch to the new version.
+- After restarting the computer, open the start file again. To avoid that, turn on automatic start in Settings (off by default).
 
-第一次使用：
+The first time:
 
-1. 畫面會列出這台電腦上找到的 Claude Code、Codex。按「用這 N 個 agent 開始」就行；沒把握的話，先按「用示範 agent 試試看」，它照劇本演出，不花任何額度。
-2. 寫下想完成的事，或點一個範例，按 Enter 開始。要換誰參加、誰當 leader、用哪個模型、最多花多少，輸入框旁邊都能改。
-3. 第一次打開任務時，會指給你看各個地方是做什麼的。之後想再看一次，按左下角的名字，選「這一頁怎麼用」。
+1. AgentHub lists the Claude Code and Codex it found on this computer. Press "Start with these N agents". If you'd rather look around first, press "Try it with demo agents"; they follow a script and cost nothing.
+2. Write what you want done, or click an example, and press Enter. Next to the message box you can change who takes part, who leads, which model to use and how much to spend.
+3. The first time you open a task, a short tour shows what each area is for. To see it again, click your name at the bottom left and choose "How this page works".
 
-有人邀請你的話，不用做上面這些：在同一頁按「加入別人的團隊」。
+If someone invited you, skip all of this and press "Join someone's team" on the same page.
 
-### 畫面怎麼用
+### Finding your way around
 
-左邊是任務清單，中間是對話，右邊是可以收起來的面板：
+Tasks are on the left, the conversation is in the middle, and a panel you can hide is on the right:
 
-| 分頁 | 內容 |
+| Tab | What it shows |
 |---|---|
-| agent | 誰在工作、各用了多少、對話有多長，可以換模型、暫停、壓縮對話、調額度 |
-| 分工 | leader 拆出來的工作、誰負責、做到哪裡 |
-| 檔案 | 預覽 Markdown、程式碼、表格、圖片、PDF，也能下載 |
-| 瀏覽器 | 預覽 agent 做的網頁，或本機正在跑的網站 |
-| 終端機 | 在任務資料夾裡執行指令。關掉面板仍會繼續跑 |
+| Agents | Who is working, how much each has used and how long its conversation is. Change models, pause, compact conversations, adjust budgets |
+| Plan | The pieces the leader split the work into, who has each one, and how far it is |
+| Files | Previews of Markdown, code, tables, images and PDFs, with download |
+| Browser | Previews of pages the agents made, or sites running on this computer |
+| Terminal | Run commands in the task folder. They keep running when you close the panel |
 
-| 快速鍵 | 作用 |
+| Shortcut | Action |
 |---|---|
-| `Ctrl/⌘ K` | 搜尋任務或前往頁面 |
-| `Ctrl/⌘ B` | 收起或展開左邊 |
-| `Ctrl/⌘ Shift O` | 新任務 |
-| `` Ctrl ` `` | 開關終端機 |
-| `Enter`、`Shift Enter` | 送出、換行 |
+| `Ctrl/⌘ K` | Search tasks or go to a page |
+| `Ctrl/⌘ B` | Hide or show the sidebar |
+| `Ctrl/⌘ Shift O` | New task |
+| `` Ctrl ` `` | Open or close the terminal |
+| `Enter`, `Shift Enter` | Send, new line |
 
-在輸入框打 `/` 會列出指令，例如 `/compact`、`/model`、`/stop`，見[對話太長時](#對話太長時)。檔案可以直接拖進對話，或用貼上的。按左下角的名字可以切換深淺色和進設定。
+Type `/` in the message box to list commands such as `/compact`, `/model` and `/stop`; see [Long conversations](#long-conversations). Drag files into the conversation or paste them. Click your name at the bottom left for appearance, language and settings.
 
-看不懂的名詞，旁邊有「?」的話，滑過或點一下就有說明。
+If a term has a "?" next to it, hover or click for an explanation.
 
-**封存與刪除**：任務右邊的「⋯」可以封存，只是從清單收起來，對話和檔案都還在。按清單下方的「顯示已封存」找得到，也可以取消封存。已封存的任務才能「永久刪除」：對話會清掉、無法復原；任務資料夾要另外勾選才會刪；專案資料夾和已經統計的用量不會動。
+**Archiving and deleting.** Use "⋯" next to a task to archive it. That only hides it from the list; the conversation and files stay. "Show archived" below the list brings it back, and you can unarchive it. Only archived tasks can be deleted permanently: the conversation is erased and can't be recovered, the task folder is deleted only if you tick the box, and your project folder and usage that was already counted are never touched.
 
-![深色模式與檔案預覽](docs/files-dark.png)
+![Dark mode and file preview](docs/files-dark.png)
 
-### 同一家用兩個以上的帳號
+### Language (from version 1.10)
 
-Claude Code 和 Codex 可以同時用好幾個帳號，每個 agent 各自指定要用哪一個。
+Choose a language in Settings, or from the menu under your name. The default follows your browser.
 
-1. 到「我的 agent」，在 Claude Code 或 Codex 的卡片按「加另一個帳號」，取個名字，例如「工作」。
-2. 按「開啟登入視窗」，在瀏覽器登入那個帳號。Linux 上請複製畫面上的指令到終端機執行。
-3. 加入或編輯 agent 時，在「帳號」選它。
+- Pages, notifications, error messages, the command line and the instructions given to agents all change. Conversations that are already written are not translated.
+- Teammates choose their own language. People who join with a browser can also choose it on the sign-in page.
+- Translations live in `agenthub/web/lang`, one JSON file per language. To add one, copy `en.json`, translate the values and put the language's own name under the empty key; it then appears in the menu. Sentences without a translation are shown in English.
 
-- 原本的登入不受影響。每個帳號的登入與對話存在各自的資料夾，AgentHub 不會讀取登入檔。
-- 訂閱額度、保護線和用量都依帳號分開計算。一個帳號到了保護線，只停用那個帳號的 agent，不會自動換到別的帳號。
-- agent 換帳號後，會在各任務裡開始新的對話，因為對話存在原本的帳號裡。
-- 請確認你有權使用每個帳號，並遵守該公司的條款，特別是用多個帳號避開用量限制的規定。
+### Two or more accounts from the same company
 
-### 在遠端 Linux 主機上執行
+Claude Code and Codex can use several accounts at once, and each agent can use a different one.
 
-用 SSH 連進去執行 `./start.sh`，它會印出一行 `ssh -N -L …` 指令。在自己的電腦執行那一行，再打開它給的連結。
+1. Go to "My agents" and press "Add another account" on the Claude Code or Codex card. Give it a name, such as "Work".
+2. Press "Open sign-in window" and sign in to that account in the browser. On Linux, copy the command shown and run it in a terminal.
+3. When you add or edit an agent, pick the account under "Account".
 
-## 和別人一起工作
+- Your original sign-in is not affected. Each account's sign-in and conversations are kept in a separate folder, and AgentHub never reads sign-in files.
+- Plan limits, the stop line and usage are all tracked per account. When one account reaches its stop line, only the agents on that account stop; AgentHub never switches to another account by itself.
+- An agent that changes accounts starts a new conversation in each task, because conversations belong to the original account.
+- Make sure you are allowed to use each account, and follow the provider's terms, especially those about using several accounts to get around usage limits.
 
-每個人留著自己的帳號和自己電腦上的 agent，但在同一個任務裡一起工作、一起看用量。
+### Running on a remote Linux machine
 
-**開團隊的人**
+Connect over SSH and run `./start.sh`. It prints a line starting with `ssh -N -L …`. Run that line on your own computer, then open the link it gave you.
 
-1. 到「組員」，按「邀請組員」。
-2. 選他從哪裡加入（同一個網路，或別的地方，見下面「不在同一個網路時」）、可以下指令還是唯讀，以及要不要借他用你的 agent。入口會自動打開。Windows 若跳出防火牆詢問，選「允許」，只勾「私人網路」。
-3. 把產生的連結或那段話用私訊傳給他。
+## Working with other people
 
-沒有任何人提供 agent 時，組員開不了任務；「組員」頁會提醒你。
+Everyone keeps their own account and the agents on their own computer, while working on the same task and seeing the usage together.
 
-**加入的人**，看他要不要帶自己的 agent：
+**If you host the team**
 
-- **帶 agent 一起工作**：把收到的那段話貼給自己電腦或伺服器上的 Claude Code、Codex。agent 會從 [公開的 repository](https://github.com/TigerXSK/AgentHub-plugin) 抓程式，先問要用什麼名字、提供哪些 agent、允許做到哪裡、每天最多用多少，再加入，最後給一個網頁連結。那台電腦不需要瀏覽器。
-- **只用瀏覽器**：點連結、填名字就進來，不用安裝，手機也行。可以看進度、開任務、下指令；做事的是你和其他組員提供的 agent，用的是提供者的額度，每天上限由提供的人決定。之後想帶自己的 agent，到「組員」頁按「產生要貼給 agent 的話」，加進來還是同一個人。
+1. Go to "Teammates" and press "Invite teammates".
+2. Choose where they will join from (the same network or somewhere else; see [On different networks](#on-different-networks)), whether they can give instructions or are view only, and which of your agents they may use. The entrance opens by itself. If Windows asks about the firewall, choose "Allow" and tick only "Private networks".
+3. Send them the link or the message privately.
 
-程式在那台電腦的背景執行。要改允許範圍、每天上限、換模型、停止提供或退出，跟那台的 agent 說就好，例如「把 AgentHub 每天上限改成 3 美元」。自己打指令也可以：
+Teammates can't start tasks while nobody shares an agent. The Teammates page tells you when that is the case.
+
+**If you are joining**, it depends on whether you bring agents:
+
+- **With your own agents:** paste the message you received into Claude Code or Codex on your computer or server. The agent downloads the program from [the public repository](https://github.com/TigerXSK/AgentHub-plugin), asks which name to use, which agents to share, how far they may go and how much they may use per day, joins, and gives you a web link. That machine doesn't need a browser.
+- **With a browser only:** open the link and enter a name. There is nothing to install, and phones work too. You can follow progress, start tasks and give instructions. The work is done by agents that others share, with their limits; whoever shares an agent decides its daily limit. To bring your own agents later, press "Create the message for my agent" on the Teammates page. You stay the same person on the team.
+
+AgentHub runs in the background on that computer. To change what your agents may do, their daily limit or their model, to stop sharing, or to leave, just tell the agent there, for example "change the AgentHub daily limit to $3". You can also run the commands yourself:
 
 ```
 sh ~/.agenthub/app/start.sh status
@@ -102,184 +112,184 @@ sh ~/.agenthub/app/start.sh share claude --cap 3
 sh ~/.agenthub/app/start.sh share claude --permission read
 ```
 
-換手機或換電腦時，在同一頁產生「登入連結」，點開還是同一個人。已經進不去的人，請開團隊的人從他名字旁的選單給一個新的。
+For a new phone or computer, press "Create sign-in link" on the same page; opening it signs you in as the same person. If you can't get in any more, ask the host for a new link from the menu next to your name.
 
-沒有打開「從任何地方加入」時，用瀏覽器開連結會先警告「連線不是私人連線」，因為憑證是開團隊那台電腦自己產生的；按「進階」再繼續就能進去。帶 agent 加入的連線會核對憑證，不會有這個問題。
+Unless "Join from anywhere" is on, opening the link in a browser first shows a warning that the connection isn't private, because the host's computer made its own certificate. Choose "Advanced" and continue. Joining with an agent checks the certificate and doesn't have this problem.
 
-**誰能決定什麼**
+**Who decides what**
 
-- 組員只看得到設為「團隊都看得到」的任務，以及用了組員 agent 的任務。你自己的任務、終端機、設定和全部用量，別人都看不到。
-- 開團隊的人決定誰**可以下指令**、誰是**唯讀**：邀請時先選，之後在「組員」頁那個人的「⋯」選單隨時能改，馬上生效。唯讀的人看得到進度、對話和檔案，不能開任務、傳訊息或暫停；他仍然可以提供自己的 agent，也只管得到自己的。
-- 每個人自己勾選團隊能請他的 agent 做到哪裡（看檔案／改檔案／執行指令）、每天最多給團隊用多少，加入時就會問。只有主人自己能改，開團隊的人也不行；改了從下一回合生效。這些設定列在「組員」頁，團隊裡每個人都看得到。到了上限，或訂閱額度到了自己設的保護線，那個 agent 就停下來。
-- agent 只在主人的電腦上執行。主人給團隊的允許範圍和 agent 自己的權限，以比較嚴的為準；勾選的範圍超過他自己的權限時，會一起放寬。登入資訊和 API key 不會傳給別人；要核准的動作，也只有主人能按。
-- 組員離線時，他的 agent 會等他回來再接著做。短暫斷線不影響正在做的工作。
-- 開團隊的電腦要一直開著，團隊才能運作。
+- Teammates only see tasks marked "Visible to the team" and tasks that use a teammate's agent. Your own tasks, terminal, settings and total usage stay private.
+- The host decides who **can give instructions** and who is **view only**, when inviting and later from the "⋯" menu next to that person on the Teammates page. It takes effect at once. View-only people see progress, conversations and files, but can't start tasks, send messages or pause anything. They can still share their own agents and manage only those.
+- Everyone chooses how far the team may ask their agents to go (read files, edit files, run commands) and how much the team may use per day. You are asked when you join. Only the owner can change this, not even the host, and a change applies from the next turn. The Teammates page shows these settings to everyone. An agent stops when it reaches the daily limit, or when the owner's plan reaches the stop line they set.
+- Agents run only on their owner's computer. If the range given to the team and the agent's own permission differ, the stricter one applies; when you tick more than the agent's own permission allows, that permission is raised too. Sign-ins and API keys are never sent to others, and only the owner can approve actions that need approval.
+- When a teammate goes offline, their agent waits and continues once they are back. A short disconnection doesn't interrupt work in progress.
+- The host's computer has to stay on for the team to work.
 
-**不在同一個網路時**
+### On different networks
 
-邀請時選「別的地方」，或在「組員」頁打開「從任何地方加入」，邀請連結在哪裡都打得開。組員**不用裝任何東西、不用註冊、也不用在同一個網路**，點連結、填名字就進來了。
+Choose "Somewhere else" when inviting, or turn on "Join from anywhere" on the Teammates page, and invite links work from any place. Teammates **don't install anything, don't sign up and don't need the same network**. They open the link and enter a name.
 
-- 只有開團隊的那台電腦要裝 [Tailscale](https://tailscale.com/download)（免費）。它的 [Funnel](https://tailscale.com/kb/1223/funnel) 功能會給這台電腦一個固定的 `https://` 網址；第一次打開時，要到 Tailscale 的網頁按一次同意。路由器不用設定。
-- 公開的只有組員入口，不是你的 AgentHub。網路上的人看得到登入畫面，沒有邀請進不來；通行碼有約 78 位元的亂數，放在連結的 `#` 後面，不會送到任何伺服器的紀錄裡。
-- 電腦在 Tailscale 上的名字會出現在網址裡，也會留在公開的憑證紀錄中。介意的話，先在 Tailscale 改名。
-- 關掉開關或關閉 AgentHub，網址就會停用。電腦突然斷電時，網址可能還在，但背後沒有程式接聽；下次打開 AgentHub 會接手。
-- Funnel 目前是 Tailscale 的測試版功能，有不公開的流量上限。已經有自己的網址或 VPN，也可以填在「名字與連線設定 → 別人連得到的位址」。
+- Only the host's computer needs [Tailscale](https://tailscale.com/download) (free). Its [Funnel](https://tailscale.com/kb/1223/funnel) feature gives that computer a fixed `https://` address. The first time, you approve it once on Tailscale's web page. No router settings are needed.
+- Only the team entrance is public, not your AgentHub. Anyone on the internet can see the sign-in page, but can't get in without an invite. Passcodes contain about 78 bits of randomness and sit after the `#` in the link, so they never end up in a server's logs.
+- The computer's Tailscale name appears in the address and stays in public certificate records. If that bothers you, rename it in Tailscale first.
+- Turning the switch off or quitting AgentHub takes the address down. After a sudden power cut the address may still exist, but nothing answers behind it; AgentHub takes over again the next time it starts.
+- Funnel is currently a beta feature of Tailscale with undisclosed traffic limits. If you already have your own address or a VPN, enter it under "Name and connection settings → Address others can reach".
 
-## 用量
+## Usage
 
-「用量」頁會讀 Claude Code 與 Codex 留在電腦裡的紀錄，**包括不是從 AgentHub 開的對話**，並依廠商、帳號、模型、每個 agent 對話、專案、日期分開列出。
+The Usage page reads the records Claude Code and Codex keep on your computer, **including conversations that weren't started in AgentHub**, and breaks them down by company, account, model, conversation, project and date.
 
-- 「每段對話」可以依費用、最後使用、開始時間、token、名稱、模型、公司排序。按表格標題也可以，再按一次會反過來。
-- **訂閱額度**（左下角和用量頁最上面）是這台電腦登入的 Claude Code 與 Codex 帳號，整個方案已經用掉的比例，在 AgentHub 之外用的也算。數字直接向官方程式讀取（`claude` 的 `/usage`、`codex app-server`），不會呼叫模型，也不花額度；有 agent 在工作時每 30 秒讀一次，只是開著畫面時每分鐘一次。
-- 只從紀錄裡取出 token 數、模型、時間、對話標題與資料夾名稱，不保存也不顯示對話內容。
-- **約當費用**是依官方 API 牌價換算的金額，用來比較與控管。你用訂閱方案時，不會真的扣這筆錢。
-- 內建牌價抄自官方價目表（[Anthropic](https://platform.claude.com/docs/en/about-claude/pricing)、[OpenAI](https://developers.openai.com/api/docs/pricing)），2026-12-26 逐項核對過。輸入、快取讀取、快取寫入、輸出分開計價，超長對話的加價也算。
-- 紀錄裡沒有的算不到：Codex 的快取寫入（這部分當成一般輸入，會略為少算）、Codex 的快速模式加價，以及網路搜尋等另外計次的費用。有新模型或價格變動，可以到「設定 → 模型價格」自己填。
-- 「原本的帳號」是指沒有在 AgentHub 另外加帳號的所有對話，包括桌面 app 的。中途換過登入的話，紀錄裡分不出來。
-- 用量頁最上面的「統計範圍」寫明算了哪幾台電腦、各從哪一天開始。在別台電腦或伺服器上用的 Claude Code、Codex，按「加入其他電腦」就會自動找：AgentHub 用你現有的 SSH 設定去看哪幾台有紀錄，共用家目錄的伺服器會併成一組，加一台就好。只讀 token 數、模型、對話標題和資料夾名稱，不在那邊安裝東西。
-- 沒有 SSH 的 Windows 和 Mac 也在同一個視窗加入：把小工具拿到那台電腦執行一次，它會寫出一個只有 token 數、模型、時間、對話標題和資料夾名稱的檔案。兩台都登入同一個 [Tailscale](https://tailscale.com) 帳號的話，小工具可以直接傳過去，結果也會自動傳回「下載」資料夾並收進統計；沒有的話，手動把檔案拿回來選它。想更新時再執行一次，重複的不會多算。
-- 桌面版 app 裡的 Claude Code、Codex 對話，以及用手機遙控電腦上的對話，都是在電腦上執行，所以會算到。
-- Claude Code 會自動刪掉 30 天沒用過的對話紀錄。AgentHub 讀過的會留著，所以越早加入越完整。claude.ai 和 ChatGPT 的網頁、手機版沒有紀錄檔，算不到。
+- "Conversations" can be sorted by cost, last used, start time, tokens, name, model or company. Clicking a column title works too; click again to reverse the order.
+- **Plan limits** (bottom left, and at the top of the Usage page) show how much of the whole plan is used for the Claude Code and Codex accounts signed in on this computer, including use outside AgentHub. The numbers come straight from the official programs (`/usage` in `claude`, and `codex app-server`). Reading them doesn't call a model or use up any limit. They are read every 30 seconds while agents work and once a minute while the page is open.
+- Only token counts, models, times, conversation titles and folder names are taken from the records. Conversations themselves are neither stored nor shown.
+- **Equivalent cost** is converted at official API prices, for comparison and control. On a subscription plan you are not actually charged this amount.
+- The built-in prices come from the official price lists ([Anthropic](https://platform.claude.com/docs/en/about-claude/pricing), [OpenAI](https://developers.openai.com/api/docs/pricing)) and were checked item by item on 2026-12-26. Input, cache reads, cache writes and output are priced separately, including the surcharge for very long conversations.
+- What isn't in the records can't be counted: Codex cache writes (treated as normal input, so slightly undercounted), the Codex fast mode surcharge, and items billed per use such as web search. For new models or price changes, enter prices yourself under "Settings → Model prices".
+- "Original account" means every conversation that didn't use an account added in AgentHub, including the desktop apps. If you changed sign-ins along the way, the records can't tell them apart.
+- "What's counted" at the top of the Usage page shows which computers are included and since when. For Claude Code or Codex on another computer or server, press "Add another computer". AgentHub uses your existing SSH settings to find machines with records; servers that share a home folder are grouped, and adding one of them is enough. It reads only token counts, models, conversation titles and folder names, and installs nothing there.
+- Windows and Mac computers without SSH are added in the same window: run a small tool on that computer once, and it writes a file with only token counts, models, times, conversation titles and folder names. If both computers use the same [Tailscale](https://tailscale.com) account, the tool can be sent over directly and the result comes back to the Downloads folder and is counted by itself. Otherwise bring the file back and choose it. Run the tool again to update; nothing is counted twice.
+- Claude Code and Codex conversations in the desktop apps, and conversations on the computer that you control from a phone, run on the computer and are counted.
+- Claude Code deletes conversations that haven't been used for 30 days. What AgentHub has read is kept, so the sooner you add a computer, the more complete it is. claude.ai and ChatGPT on the web or phone leave no records and can't be counted.
 
-不開網頁也能看：
+Without the web page:
 
 ```
 python -m agenthub usage --days 7
 ```
 
-## 控制用量
+## Controlling usage
 
-| 控制 | 在哪裡 | 用完時 |
+| Control | Where | When it runs out |
 |---|---|---|
-| 任務總額度 | 開任務時，或任務裡的「分配額度」 | 全部停下來等你 |
-| 每個 agent 的上限 | 「分配額度」 | 只停那個 agent，並通知 leader |
-| leader 給 agent 的配額 | leader 自己調，不能超過你設的上限 | 只停那個 agent |
-| 訂閱額度保護線 | 設定，預設 95% | 不再開始新的回合，正在做的可以收尾；過了停止線和 100% 的中間點（預設 97.5%）也先停。額度重置後自動接著做；急著用可以按「仍要繼續」，只到這次重置為止 |
-| 自動回合上限 | 任務裡的「規則與選項」，預設連續 40 回合沒有你的訊息 | 暫停，讓你確認方向 |
+| Total budget of a task | When you start it, or "Split the budget" in the task | Everything stops and waits for you |
+| Limit per agent | "Split the budget" | Only that agent stops, and the leader is told |
+| Share the leader gives an agent | Set by the leader, never above your limit | Only that agent stops |
+| Plan stop line | Settings, 95% by default | No new turns start and turns in progress can finish, but they also stop halfway between the line and 100% (97.5% by default). Work continues by itself after the limit resets. If you're in a hurry, "Continue anyway" applies until that reset |
+| Automatic turns | "Rules and options" in the task, 40 turns without a message from you by default | The task pauses so you can check the direction |
 
-用到 80% 會先提醒。因為額度停下的工作不會遺失，調高後會接著做。
+You get a reminder at 80%. Work that stopped because of a limit isn't lost and continues once you raise the limit.
 
-用量每幾秒更新一次，所以停下來時可能已經稍微超過上限。
+Usage is updated every few seconds, so an agent may already be slightly over the limit when it stops.
 
-## 對話太長時
+## Long conversations
 
-每次回應，AI 都會把整段對話重讀一次，所以對話越長就越慢、越花額度，也越容易漏掉細節。「agent」面板會顯示每個人用了幾成；用到七成，或超過 200K token，就會提醒你。
+An AI rereads the whole conversation every time it answers, so a longer conversation is slower and costlier, and details are missed more easily. The "Agents" panel shows how full each one is, and you are reminded at 70% or past 200K tokens.
 
-| 情況 | 怎麼做 |
+| Situation | What to do |
 |---|---|
-| 剛做完一個段落，下一步還跟前面有關 | **壓縮對話**：整理成摘要再繼續。這是最好的時機 |
-| 下一件事跟前面無關 | **開始新的對話**：最省，檔案和任務清單都還在 |
-| 事情做到一半、正在除錯 | 先不要壓縮，摘要可能會省略正需要的細節 |
-| 都不管 | 快滿時會自動壓縮，只是時間點不能選 |
+| A stage is finished and the next step builds on it | **Compact conversation**: summarize and carry on. This is the best time |
+| The next thing is unrelated | **Start a new conversation**: the cheapest option. Files and the plan stay |
+| In the middle of something, or debugging | Don't compact yet. The summary may drop a detail you need |
+| You leave it alone | It compacts by itself when nearly full; you just can't choose when |
 
-按 agent 的「⋯」，或在輸入框打指令。指令只給 AgentHub，不會當成訊息送給 AI：
+Use the "⋯" menu of the agent, or type a command in the message box. Commands go to AgentHub only and are never sent to the AI:
 
-| 指令 | 作用 |
+| Command | Action |
 |---|---|
-| `/compact [@agent] [重點]` | 壓縮對話，可以寫一定要保留什麼，例如 `/compact @小陳 保留檔案路徑` |
-| `/clear [@agent]` | 開始新的對話 |
-| `/context` | 看對話長度 |
-| `/model [@agent]` | 換模型與思考強度 |
-| `/stop [@agent]` | 停止這一回合 |
-| `/pause`、`/resume` | 暫停、繼續整個任務 |
-| `/help` | 指令說明 |
+| `/compact [@agent] [focus]` | Compact the conversation. You can say what must be kept, such as `/compact @Casey keep the file paths` |
+| `/clear [@agent]` | Start a new conversation |
+| `/context` | Show conversation length |
+| `/model [@agent]` | Change model and effort |
+| `/stop [@agent]` | Stop this turn |
+| `/pause`, `/resume` | Pause or resume the whole task |
+| `/help` | About commands |
 
-不寫 `@agent` 時，用在輸入框左下角選的那個 agent；`@全部` 是每個人。想要它自動做，到「設定 → 執行」打開「段落之間自動壓縮對話」。
+Without `@agent`, a command applies to the agent chosen at the bottom left of the message box; `@all` means everyone. To have it done for you, turn on "Compact conversations between stages automatically" under "Settings → Running".
 
-| AI | 壓縮的方式 | 能指定要保留的重點 |
+| AI | How it compacts | Can you say what to keep |
 |---|---|---|
-| Claude Code | 它自己的 `/compact` | 可以 |
-| Codex | 它自己的壓縮功能（`codex app-server`） | 不行 |
-| Gemini、OpenAI 等 API、本機模型 | AgentHub 請模型寫摘要；知道長度上限時，用到八成會自動做 | 可以 |
-| Antigravity CLI | 還不支援，請用「開始新的對話」 | |
+| Claude Code | Its own `/compact` | Yes |
+| Codex | Its own compaction (`codex app-server`) | No |
+| Gemini, OpenAI and other APIs, local models | AgentHub asks the model for a summary; when the maximum length is known, it happens by itself at 80% | Yes |
+| Antigravity CLI | Not supported yet; use "Start a new conversation" | |
 
-Claude Code 和 Codex 自己的其他 `/` 指令，不會轉過去執行。
+Other `/` commands of Claude Code and Codex are not passed on.
 
-## 溝通與檔案
+## Messages and files
 
-- 你平常只要跟 leader 說話；也可以直接傳給某個 agent，或傳給所有人。
-- agent 有新訊息才會被叫醒，沒事做就不會消耗額度。leader 派出去的工作會等收齊後再一起看。大家都停下來、任務卻還沒結案時，會提醒 leader 一次。
-- 傳檔案會複製到對方的 `inbox`，附版本號與雜湊；同名檔案不會互相覆蓋。單檔上限 500 MB。
-- agent 交付給你的檔案會出現在對話裡，也放在任務資料夾的「交給你的檔案」。
-- 只能傳自己工作資料夾裡的檔案；像 `.env`、金鑰這類檔案會被擋下。
-- 需要你決定的事會跳成卡片，只有你能按，leader 不能代替你核准。
+- Normally you only talk to the leader. You can also write to one agent directly, or to everyone.
+- Agents are woken only when there is something new for them, so idle agents use nothing. The leader reads the results of assigned work once all of it is in. If everyone has stopped but the task isn't finished, the leader is reminded once.
+- Files are copied to the recipient's `inbox` with a version number and a hash; files with the same name never overwrite each other. The limit is 500 MB per file.
+- Files delivered to you appear in the conversation and in the "Files for you" folder inside the task folder.
+- Agents can only send files from their own work folder. Files such as `.env` and keys are blocked.
+- Anything that needs your decision appears as a card that only you can answer. The leader can't approve for you.
 
-## 權限
+## Permissions
 
-每個 agent 各自設定：
+Set for each agent:
 
-| 等級 | 能做什麼 |
+| Level | What it can do |
 |---|---|
-| 只能看 | 讀檔、搜尋。Codex 還能執行唯讀的指令 |
-| 可以改檔案（預設） | 改工作資料夾裡的檔案。Claude Code 不能執行指令；Codex 會在它的沙箱裡執行指令 |
-| 可以改檔案，也能執行指令 | 由 Claude Code 或 Codex 自己的自動審核把關 |
-| 完全放行 | 什麼都能做，不會再問你。只在弄壞了也能重來的環境使用 |
+| Read only | Read and search files. Codex can also run read-only commands |
+| Can edit files (default) | Change files in the work folder. Claude Code can't run commands; Codex runs them inside its sandbox |
+| Can edit files and run commands | Checked by Claude Code's or Codex's own automatic review |
+| No restrictions | Can do anything without asking you. Use it only where breaking things doesn't matter |
 
-預設每個 agent 有自己的資料夾。開任務時按「各自的資料夾」，再選「選擇專案資料夾…」，大家就會在同一個資料夾工作；agent 會直接改你的檔案，建議先備份或用 git。
+By default every agent has its own folder. To have everyone work in one folder, press "Separate folders" when you start a task and choose "Choose a project folder…". Agents then change your files directly, so make a backup or use git first.
 
-## 支援的 AI 與實測狀況
+## Supported AIs, and what has been tested
 
-| AI | 怎麼接 | 實測 |
+| AI | How it connects | Tested |
 |---|---|---|
-| Codex | 已登入的 Codex | 有。Windows 上實際跑過當 leader、當 agent、傳檔、接續對話、撞到額度上限再繼續 |
-| Claude Code | 已登入的 Claude Code | 有。Windows 上用 Opus、Sonnet、Haiku 實際跑過，包括和 Codex 混合分工、權限限制、額度用完即停、訂閱保護線 |
-| Antigravity CLI（Google） | 已登入的 CLI | 沒有，依官方文件實作 |
-| OpenAI、Gemini、DeepSeek、Grok、OpenRouter | API key | 只用模擬伺服器測過 |
-| Ollama、LM Studio、其他相容 API | 網址 | 只用模擬伺服器測過 |
-| 任何指令列工具 | 能從 stdin 讀提示、把答案印到 stdout 就行 | 用自製指令測過 |
+| Codex | The Codex you are signed in to | Yes. On Windows, as leader and as agent, sending files, continuing conversations, and continuing after hitting a limit |
+| Claude Code | The Claude Code you are signed in to | Yes. On Windows with Opus, Sonnet and Haiku, including mixed teams with Codex, permission limits, stopping at a budget, and the stop line |
+| Antigravity CLI (Google) | The CLI you are signed in to | No. Built from the official documentation |
+| OpenAI, Gemini, DeepSeek, Grok, OpenRouter | API key | Only against a simulated server |
+| Ollama, LM Studio, other compatible APIs | Address | Only against a simulated server |
+| Any command-line tool | Must read a prompt from stdin and print the answer to stdout | With a home-made command |
 
-用量小工具：Windows 版和 Mac／Linux 版都用真實紀錄比對過，和直接掃描逐筆相同；Mac 上實際跑過的是只讀 Claude Code 的精簡版，用 Tailscale 傳回 Windows 並收到檔案；從畫面下載的完整版還沒在 Mac 上跑過。App Store 版的 Mac Tailscale 會拒收從別台傳過去的檔案，所以 Mac 要自己下載小工具。
+Usage tool: the Windows and the Mac/Linux version were both compared with a direct scan of real records and matched entry by entry. On a Mac, a reduced version that reads only Claude Code was run for real and sent its result to Windows with Tailscale; the full version downloaded from the page has not been run on a Mac yet. The App Store version of Tailscale for Mac refuses files sent from other computers, so on a Mac you download the tool yourself.
 
-壓縮對話：用真的 Claude Code（Haiku）和 Codex（gpt-6-luna）各壓縮過一段很短的對話，之後還記得原本的內容。很長的對話、API 模型只用模擬程式測過。
+Compacting: tested on one very short conversation each with real Claude Code (Haiku) and Codex (gpt-6-luna); both still remembered the original content. Very long conversations and API models were only tested with simulated programs.
 
-和別人一起工作：在 Windows 與 Linux 兩台電腦之間實際跑過加入、分工、傳檔、斷線後接續、主人重新啟動，用的是示範 agent 與 SSH 通道。組員提供的真實 Claude Code、Codex，以及 Tailscale、公開網址還沒有實測。「從任何地方加入」用假的 Tailscale 和本機的替身網址測過整個流程（同意、開啟、點連結加入、換裝置、收回），還沒有在真正的公開網址上跑過。
+Working with others: joining, assigning work, sending files, reconnecting after a disconnection and restarting the host were run between a Windows and a Linux computer, with demo agents over an SSH tunnel. Real Claude Code and Codex shared by teammates, Tailscale and public addresses have not been tested for real yet. "Join from anywhere" was tested from start to finish with a simulated Tailscale and a local stand-in address, not on a real public address.
 
-多個帳號：用真的 Claude Code、Codex 確認過登入彼此分開，沒登入的帳號不會用到原本的登入。兩個帳號同時工作、額度與用量分開，只用模擬程式測過。
+Several accounts: with real Claude Code and Codex it was confirmed that sign-ins are kept apart and that an account without a sign-in never uses the original one. Two accounts working at the same time, and their separate limits and usage, were only tested with simulated programs.
 
-| 系統 | 測過的 | 沒測過的 |
+| System | Tested | Not tested |
 |---|---|---|
-| Windows 11 | 全部自動測試、真實的 Claude Code 與 Codex、每一頁的操作 | |
-| macOS 27（M1） | 全部自動測試（Python 3.9、3.12）、示範任務、終端機、每一頁的顯示 | 真實的 agent、Safari、在 Finder 雙擊啟動 |
-| Linux（RHEL 8、Python 3.12） | 全部自動測試、示範任務、終端機 | 真實的 agent |
+| Windows 11 | All automatic tests, real Claude Code and Codex, every page | |
+| macOS 27 (M1) | All automatic tests (Python 3.9 and 3.12), demo tasks, terminal, how every page looks | Real agents, Safari, double-clicking in Finder |
+| Linux (RHEL 8, Python 3.12) | All automatic tests, demo tasks, terminal | Real agents |
 
-瀏覽器請用 2024 年中以後的版本（Chrome、Edge 123，Safari 17.5，Firefox 120 以上），太舊的會沒有顏色。
+Use a browser from mid-2024 or later (Chrome or Edge 123, Safari 17.5, Firefox 120). Older ones show no colors.
 
-API key 存在資料夾裡的私人檔案，不會寫進資料庫、記錄檔或傳給其他 agent。也可以改用環境變數，例如 `OPENAI_API_KEY`。
+API keys are kept in a private file in the data folder. They are never written to the database or logs, or sent to other agents. You can also use environment variables such as `OPENAI_API_KEY`.
 
-## 常見問題
+## Common questions
 
-**Claude Code 顯示「需要登入」**
-在終端機執行 `claude auth login`，完成後按「重新偵測」。Claude 桌面 app 的登入和命令列版是分開的，app 能用不代表命令列版已登入。
+**Claude Code shows "Needs sign-in"**
+Run `claude auth login` in a terminal, then press "Check again". The Claude desktop app and the command-line version have separate sign-ins, so a working app doesn't mean the command line is signed in.
 
-**要用另一個帳號**
-要同時用兩個，照上面「同一家用兩個以上的帳號」加進來。只想換掉原本的，請在那個工具裡重新登入，再按「重新偵測」。
+**I want to use a different account**
+To use two at the same time, add the second one as described in [Two or more accounts](#two-or-more-accounts-from-the-same-company). To replace the original, sign in again in that tool and press "Check again".
 
-**加了帳號卻顯示「是同一個帳號」**
-瀏覽器還登入著原本的帳號，所以又登入了同一個。請把登入網址貼到無痕視窗，或先在登入頁切換帳號。Codex 要等讀到額度後（通常幾秒）才知道登入的是誰。
+**I added an account, but it says it's the same one**
+Your browser was still signed in to the original account. Paste the sign-in address into a private window, or switch accounts on the sign-in page first. For Codex, AgentHub only knows who signed in after reading the limits, usually a few seconds later.
 
-**Codex 說找不到 Python**
-Codex 在 Windows 上可能用獨立帳號隔離（`elevated` 沙箱），那個帳號執行不了裝在你個人資料夾的 Python。可以在 agent 設定打開「可以執行裝在我個人資料夾的程式」，代價是隔離較弱；或把 Python 安裝給所有使用者。另外加入的 Codex 帳號一律用一般沙箱，因為獨立帳號隔離只設定在原本的帳號裡。
+**Codex says it can't find Python**
+On Windows, Codex may isolate commands in a separate account (the `elevated` sandbox), and that account can't run a Python installed in your personal folder. You can turn on "Can run programs installed in my personal folder" in the agent's settings, which isolates less, or install Python for all users. Codex accounts you add always use the regular sandbox, because the separate account is only set up for the original one.
 
-**組員連不上**
-先確認兩邊的 AgentHub 都開著、在同一個網路，防火牆允許連接埠 8766。學校或公司的無線網路常常不讓電腦互連，這時請打開「從任何地方加入」，再傳一次邀請連結。
+**A teammate can't connect**
+Check that AgentHub is running on both sides, that you are on the same network, and that the firewall allows port 8766. School and company Wi-Fi often keeps computers from reaching each other. In that case turn on "Join from anywhere" and send a new invite link.
 
-**macOS 說無法打開 `start.command`**
-在檔案上按右鍵選「打開」，或在終端機執行 `sh start.sh`。
+**macOS won't open `start.command`**
+Right-click the file and choose "Open", or run `sh start.sh` in a terminal.
 
-**想看它在背景做什麼，或背景啟動失敗**
-在終端機執行啟動檔時加上 `serve`（例如 `start.bat serve`），就會在那個視窗裡執行，按 `Ctrl+C` 結束。紀錄在 `.agenthub` 資料夾的 `agenthub.log`。
+**I want to see what it does in the background, or it doesn't start**
+Add `serve` when running the start file in a terminal (for example `start.bat serve`). It then runs in that window until you press `Ctrl+C`. The log is `agenthub.log` in the `.agenthub` folder.
 
-**關掉時還有工作沒做完**
-下次打開，任務會停在「已暫停」。按「繼續」就會重送沒做完的訊息。
+**Work was unfinished when I closed it**
+The next time you open AgentHub, the task is paused. Press "Resume" to send the unfinished messages again.
 
-**agent 的對話越來越長、越來越貴**
-在 agent 的「⋯」選「壓縮對話」或「開始新的對話」，見[對話太長時](#對話太長時)。
+**An agent's conversation keeps getting longer and more expensive**
+Choose "Compact conversation" or "Start a new conversation" from its "⋯" menu. See [Long conversations](#long-conversations).
 
-## 資料放在哪裡
+## Where things are stored
 
-| 內容 | 位置 | 改位置的環境變數 |
+| What | Where | Environment variable to change it |
 |---|---|---|
-| 設定、訊息、用量、登入鑰匙 | 家目錄的 `.agenthub` | `AGENTHUB_HOME` |
-| 任務資料夾與 agent 的檔案 | 家目錄的 `AgentHub` | `AGENTHUB_WORKSPACE`，或在「設定」修改 |
+| Settings, messages, usage, the sign-in key | `.agenthub` in your home folder | `AGENTHUB_HOME` |
+| Task folders and the agents' files | `AgentHub` in your home folder | `AGENTHUB_WORKSPACE`, or change it in Settings |
 
-要完全移除，刪掉這兩個資料夾和程式資料夾即可。`access.key` 等於登入密碼，不要給別人。
+To remove AgentHub completely, delete these two folders and the program folder. `access.key` works like your password; don't give it to anyone.

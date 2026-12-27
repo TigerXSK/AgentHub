@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS shared_turns(
   team TEXT, turn INTEGER, cwd TEXT, changed TEXT, ts REAL, PRIMARY KEY(team, turn));
 """
 # 舊版資料庫缺少的欄位
-ADDED = [("invites", "missions", "TEXT DEFAULT ''"), ("people", "missions", "TEXT DEFAULT ''"), ("web_sessions", "seen", "REAL"), ("web_sessions", "device", "TEXT DEFAULT ''"),
+ADDED = [("mission_people", "readonly", "INTEGER DEFAULT 0"), ("people", "opener", "INTEGER DEFAULT 0"), ("invites", "opener", "INTEGER DEFAULT 0"),
+         ("invites", "missions", "TEXT DEFAULT ''"), ("people", "missions", "TEXT DEFAULT ''"), ("web_sessions", "seen", "REAL"), ("web_sessions", "device", "TEXT DEFAULT ''"),
          ("usage", "account", "TEXT DEFAULT ''"), ("agents", "owner", "TEXT DEFAULT ''"), ("agents", "remote", "TEXT"),
          ("missions", "stop_pct", "REAL"), ("missions", "extra_cap", "REAL"), ("members", "extra", "INTEGER DEFAULT 0"), ("members", "extra_usd", "REAL DEFAULT 0"), ("approvals", "data", "TEXT DEFAULT ''"), ("missions", "team", "INTEGER DEFAULT 0"), ("missions", "creator", "TEXT DEFAULT ''"),
          ("missions", "split", "INTEGER DEFAULT 0"), ("missions", "base", "TEXT DEFAULT ''"), ("members", "branch", "TEXT DEFAULT ''"),
@@ -96,11 +97,15 @@ class DB:
         self.con.execute("PRAGMA synchronous=NORMAL")
         old = {r["name"] for r in self.con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.con.executescript(SCHEMA)
+        shared_role = "mission_people" in old and "readonly" not in [r["name"] for r in self.con.execute("PRAGMA table_info(mission_people)")]
         for table, col, kind in ADDED:
             if col not in [r["name"] for r in self.con.execute("PRAGMA table_info(%s)" % table)]:
                 self.con.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, col, kind))
         if "missions" in old and "mission_people" not in old:       # 舊版的「團隊都看得到」：當時在團隊裡的人都看得到
-            self.con.execute("INSERT INTO mission_people SELECT m.id, p.id FROM missions m, people p WHERE m.team=1 AND p.removed=0")
+            self.con.execute("INSERT INTO mission_people(mission_id, person) SELECT m.id, p.id FROM missions m, people p WHERE m.team=1 AND p.removed=0")
+        if shared_role or "missions" in old and "mission_people" not in old:       # 以前唯讀是整個團隊共用一種，現在每個任務分開：照原本的帶過來
+            self.con.execute("INSERT OR IGNORE INTO mission_people(mission_id, person) SELECT m.id, p.id FROM missions m JOIN people p ON p.id=m.creator WHERE p.readonly=1")
+            self.con.execute("UPDATE mission_people SET readonly=1 WHERE person IN (SELECT id FROM people WHERE readonly=1)")
         for r in self.con.execute("SELECT id, title FROM missions WHERE title LIKE '%…'").fetchall():      # 1.25.0 以前自動取的名稱只留 28 個字，側欄拉寬也看不到後面
             body = self.con.execute("SELECT body FROM messages WHERE mission_id=? AND sender='user' ORDER BY id LIMIT 1", (r["id"],)).fetchone()
             first, cut = (body["body"] or "").strip().split("\n")[0] if body else "", r["title"][:-1]

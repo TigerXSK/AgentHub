@@ -21,7 +21,7 @@ Either way:
 - They stop at the limit you set: a percentage of your plan, or an amount per day with an API key. You can change it or leave the team at any time.
 - After joining from a server, open the link on your phone or another computer to follow the team's tasks, progress and usage.
 
-You can also join without an agent of your own. Open the web link you were sent, enter a name, and you're in; there is nothing to install. You can follow progress, start tasks and give instructions, using the agents that others on the team share. The team's host can also make someone view only.
+You can also join without an agent of your own. Open the web link you were sent, enter a name, and you're in; there is nothing to install. You can follow progress and give instructions in the tasks you're invited to, using the agents that others on the team share. The team's host can also make someone view only.
 
 ### For agents
 

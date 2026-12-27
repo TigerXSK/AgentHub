@@ -2,7 +2,7 @@
 import { canDo } from "./range.js";
 import { h, fill, refill, add, api, localApi, SPACE, act, url, icon, avatar, agentColor, brand, stopPick, stopHint, GAP, markdown, money, num, bytes, clock, when, ago, day, dur, effortName, modelName, button, dialog,
   confirmBox, menu, field, moneyInput, modelPop, meter, toggle, empty, toast, command, help, onBack, withHelp } from "./ui.js";
-import { S, SPACE_HOME, active, agentOf, canManage, archiveMission, deleteMission, go, modelsOf, ownerName, personOf, providerOf, refresh, renameMission, shared, title as setTitle, winName } from "./app.js";
+import { S, SPACE_HOME, active, agentOf, canManage, archiveMission, deleteMission, go, mayOpen, modelsOf, ownerName, personOf, providerOf, refresh, renameMission, shared, title as setTitle, watching, winName } from "./app.js";
 import { accountDialog, accountName, accountOf, loginCommand, withAccount } from "./accounts.js";
 import { addDialog } from "./roster.js";
 import { composer as inputBox, touch } from "./composer.js";
@@ -47,7 +47,7 @@ export function missionView(id, who = "") {
   const mem = (x) => d.members.find((m) => m.agent_id === x) || { name: x === "user" ? tr("你") : x === "system" ? tr("指揮台") : agentOf(x)?.name || tr("已離開的 agent"), color: agentOf(x)?.color };
   const nearEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 90;
   const boss = () => canManage(d.mission);           // 能改預算、leader、規則的人
-  const mayAct = () => !S.me.readonly;               // 唯讀的人只能看，和管自己的 agent
+  const mayAct = () => !watching(d?.mission);         // 唯讀的人只能看，和管自己的 agent
   const mayEdit = (x) => boss() || (x.owner || "") === S.me.id;
   const ofWhom = (x) => (shared() && x.owner !== undefined ? tr("{0}的", ownerName(x.owner)) : "");
   let atEnd = true;
@@ -117,7 +117,7 @@ export function missionView(id, who = "") {
   // ---- 標題列 ----
   function drawHead() {
     const m = d.mission, running = d.members.filter((x) => x.state === "running").length;
-    part(head, [m.title, m.status, m.spent, m.tokens, taskTight(d.quota), priced(), m.budget_usd, extra(), m.archived, m.people, running, open, tab, boss(), d.tasks.length, d.files.length, shared()], () => [
+    part(head, [m.title, m.status, m.spent, m.tokens, taskTight(d.quota), priced(), m.budget_usd, extra(), m.archived, m.people, m.readers, running, open, tab, boss(), d.tasks.length, d.files.length, shared()], () => [
       h("div", { class: "m-title" }, h("h1", {}, h("button", { type: "button", class: "bare", title: m.title, "aria-haspopup": "menu", onclick: (e) => more(e.currentTarget) }, h("span", { class: "clip" }, m.title), icon("down", 14))),
         m.archived ? h("span", { class: "tag" }, tr("已封存")) : m.status === "paused" ? h("span", { class: "tag warn" }, icon("pause", 13), tr("已暫停")) : running ? h("span", { class: "tag good" }, h("span", { class: "pulse" }), tr("{0} 個工作中", running)) : null,
         h("button", { type: "button", class: "tag word with", title: tr("誰可以參加這個任務"), "aria-haspopup": "dialog", onclick: withWhom }, icon(m.people.length || !S.me.host ? "people" : "lock", 13), whoText(m.people).replace(/^./, (c) => c.toUpperCase()), boss() && icon("plus", 13))),
@@ -142,7 +142,7 @@ export function missionView(id, who = "") {
   function more(btn) {
     const m = d.mission, ok = boss();
     menu(btn, [
-      { label: tr("開新任務接著做…"), note: tr("帶入這個任務的結論和檔案"), icon: "send", onclick: () => { sessionStorage.carry = id; go("#/new"); } },
+      mayOpen() && { label: tr("開新任務接著做…"), note: tr("帶入這個任務的結論和檔案"), icon: "send", onclick: () => { sessionStorage.carry = id; go("#/new"); } },
       { label: tr("規則與選項"), icon: "gear", onclick: options },
       { label: tr("用到多少就停…"), icon: "gauge", onclick: allocate },
       S.me.host && null,
@@ -162,7 +162,7 @@ export function missionView(id, who = "") {
     if (invite && !mates().length) return invite();
     const must = Object.fromEntries(d.members.filter((x) => x.owner && x.owner !== S.me.id).map((x) => [x.owner, tr("他的 agent 在這個任務裡，所以他看得到")]));
     if (m.creator && m.creator !== S.me.id) must[m.creator] = tr("這個任務是他開的");
-    whoDialog({ on: m.people, must, save: boss() ? (people) => patch({ people }) : null, invite });
+    whoDialog({ on: m.people, readers: m.readers, must, opener: m.creator, save: boss() ? (people, readers) => patch({ people, readers }) : null, invite });
   }
 
   function options() {
@@ -550,7 +550,7 @@ export function missionView(id, who = "") {
     if (m.archived) return;
     if (!mayAct()) {
       box = null; hint.hidden = true;
-      return part(typing, ["readonly", S.team_name], () => h("p", { class: "note", style: { margin: 0 } }, icon("eye"), h("span", {}, tr("你目前是唯讀：可以看進度、對話和檔案，不能下指令。需要的話，請 {0} 在「組員」頁幫你打開。", S.team_name))));
+      return part(typing, ["readonly", S.team_name], () => h("p", { class: "note", style: { margin: 0 } }, icon("eye"), h("span", {}, tr("你在這個任務裡是唯讀：可以看進度、對話和檔案，不能下指令。需要的話，請 {0} 幫你打開。", S.team_name))));
     }
     if (!box) {
       typing._sig = null;
@@ -577,7 +577,7 @@ export function missionView(id, who = "") {
       boss() && null, boss() && { label: tr("加入 agent…"), note: tr("讓別的 agent 也來做這個任務"), icon: "plus", onclick: addMembers },
     ].filter((y) => y !== false)) }, x ? avatar(x, "s") : icon("team"), h("span", { class: "clip" }, x ? x.name : tr("所有人")), x && !to && h("span", { class: "muted word" }, "leader"), icon("down", 14)));
     part(brain, [x?.agent_id, x?.use_model, x?.use_effort, x && mayEdit(x), p?.models?.length], () => !x || ["demo", "custom", "live"].includes(x.provider) ? [] : h("button", { type: "button", class: "bare", disabled: !mayEdit(x), title: tr("{0} 用的模型與思考強度", x.name), "aria-haspopup": "dialog", onclick: (e) => pickModel(e.currentTarget, mem(x.agent_id), true) },
-      h("span", { class: "clip" }, tr("{0}：{1}", x.name, modelName(p, x.use_model))), x.use_effort && h("span", { class: "muted word" }, effortName(x.use_effort)), icon("down", 14)));
+      h("span", { class: "clip whole" }, x.name + tr("：")), h("span", { class: "clip slim" }, modelName(p, x.use_model)), x.use_effort && h("span", { class: "muted word" }, effortName(x.use_effort)), icon("down", 14)));
     part(sendBox, [stop], () => stop ? h("button", { type: "button", class: "btn send", "aria-label": tr("全部暫停"), title: tr("全部暫停"), onclick: (e) => act(e.currentTarget, () => api("POST", "missions/" + id + "/pause")) }, icon("stop"))
       : h("button", { type: "button", class: "btn primary send", "aria-label": tr("送出"), title: tr("送出（Enter）"), onclick: submit }, icon("send")));
     const b = sendBox.querySelector(".primary"); if (b) b.style.opacity = box.empty ? ".45" : "1";
@@ -607,7 +607,7 @@ export function missionView(id, who = "") {
     part(el, sig(), () => make(kept)); el.scrollTop = top;
   } }; };
   const panes = {
-    members: plain(membersPanel, () => [S.me.readonly, d.members.map((x) => ({ ...x, live: 0, last_event: 0, last_activity: 0, brief: 0, turn_id: 0 })), d.mission.leader_id, d.quota, Math.floor(Date.now() / 60000), S.people.map((x) => [x.name, x.online])]),
+    members: plain(membersPanel, () => [mayAct(), d.members.map((x) => ({ ...x, live: 0, last_event: 0, last_activity: 0, brief: 0, turn_id: 0 })), d.mission.leader_id, d.quota, Math.floor(Date.now() / 60000), S.people.map((x) => [x.name, x.online])]),
     tasks: plain(tasksPanel, () => [d.tasks, d.members.map((x) => x.name), d.files.length]),
     files: filesPane(ctx), web: webPane(ctx), term: termPane(ctx), branches: branchPane(ctx),
   };

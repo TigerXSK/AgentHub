@@ -1,6 +1,6 @@
 // 組員：開放團隊、邀請、決定提供哪些 agent 和每天最多多少、看大家的用量；加入別人的團隊。
 import { h, fill, api, localApi, act, SPACE, icon, avatar, ago, button, confirmBox, copyText, dialog, field, menu, meter, modelName, money, num, segments, select, toast, toggle, withHelp } from "./ui.js";
-import { S, SPACE_HOME, active, modelsOf, refresh } from "./app.js";
+import { S, SPACE_HOME, active, canManage, modelsOf, refresh } from "./app.js";
 import { quotaCards, quotaGroups } from "./quota.js";
 import { face } from "./mission.js";
 import { ready } from "./create.js";
@@ -38,12 +38,22 @@ export function joinDialog(given = "") {
   }, { sticky: true });
 }
 
-/** 開團隊的人決定每個人的身分。 */
-const ROLES = [[false, tr("可以下指令"), tr("開任務、傳訊息、暫停，也看得到全部進度。")], [true, tr("唯讀"), tr("只看得到進度、檔案和用量，不能開任務或下指令。他仍然可以提供自己的 agent，並管理它們。")]];
+/** 一個人在一個任務裡能做什麼。 */
+const ROLES = [[false, tr("可以下指令"), tr("傳訊息、暫停，也看得到全部進度。")], [true, tr("唯讀"), tr("只看得到進度、檔案和用量。他仍然可以提供自己的 agent，並管理它們。")]];
 
 /** 貼給自己的 agent 就能加入的一段話。who 有值代表他已經用瀏覽器進來過，不用再取名字。 */
 const forAgent = (team, code, who = "") => tr("請幫我加入「{0}」的 AgentHub 團隊，讓這台電腦上的 agent 可以和團隊一起工作。\n\n1. 把 {1} 抓到 ~/.agenthub/app（已經有的話就更新），先讀裡面的 skills/agenthub/SKILL.md，照「Join a team」那一段做。\n2. 先問我想怎麼加入：在這台電腦的瀏覽器裡自己點，或在這裡回答你。這台沒有瀏覽器的話，直接在這裡問。\n3. 在這裡回答的話，加入之前要問我：{2}要提供哪些 agent、別人請他們做事時可以在我的電腦上做到哪裡（只能看檔案／可以改任務的檔案／還可以執行程式）、我的額度用到多少就先不幫別人做事。完成後把網頁連結給我，我要用瀏覽器看團隊的進度。\n\n邀請碼（只給我用，不要寫進任何檔案，也不要貼到別的地方）：\n{3}", team, S.repo, (who ? "" : tr("團隊裡要顯示的名字、")), code);
 const agentBox = (text) => [h("div", { class: "codebox", style: { "white-space": "pre-wrap", "max-height": "210px", overflow: "auto" }, tabindex: "0" }, text), h("div", { class: "row" }, button(tr("複製這段話"), () => copyText(text), { class: "primary", icon: "copy" }))];
+
+/** 登入連結：進來還是同一個人。p 省略時是給自己的其他裝置。 */
+async function loginLink(p) {
+  const r = await act(null, () => api("POST", p ? "people/again/" + p.id : "people/again"));
+  if (r) await dialog(p ? tr("給 {0} 的登入連結", p.name) : tr("在別的裝置登入"), (close) => [h("p", {}, tr("{0}點開就是「{1}」，不用再填名字。用一次就失效，{2} 前有效。", (p ? tr("傳給他，") : tr("在另一個裝置")), r.name, day(r.expires))), h("div", { class: "codebox mono" }, r.link),
+    h("footer", {}, button(tr("複製連結"), () => copyText(r.link), { icon: "copy" }), button(tr("完成"), () => close(), { class: "primary" }))], { class: "small" });
+}
+
+/** 對方現在是哪一種情況：決定要傳什麼給他。 */
+const KINDS = [["agent", tr("有 Claude Code 或 Codex，還沒有 AgentHub")], ["hub", tr("已經有 AgentHub")], ["web", tr("只用瀏覽器，手機也可以")]];
 
 /** 在任務裡按邀請：先拿「組員」頁的資料。 */
 export async function openInvite(mission) {
@@ -55,15 +65,16 @@ function inviteDialog(v, done, mission = null) {
   let gone = false;
   return dialog(mission ? tr("邀請組員參加「{0}」", mission.title) : tr("邀請組員"), (close) => {
     const box = h("div", { class: "stack" }), own = S.agents.filter((a) => !a.archived && !a.owner && a.provider !== "live"), real = own.filter((a) => a.provider !== "demo"), mine = real.length ? real : own, lent = S.agents.some((a) => !a.archived && (a.owner ? a.remote?.on : a.share?.on)), pub = v.public, lend = new Set();
-    let uses = 1, days = 7, readonly = false, approve = null, far = !!pub?.wanted, join = mission?.id || "";
+    let kind = "agent", uses = 1, days = 7, readonly = false, opener = false, approve = null, far = !!pub?.wanted, join = mission?.id || "";
     const which = h("select", { required: true, onchange: () => { join = which.value === "-" ? "" : which.value; } }, h("option", { value: "", disabled: true, selected: true }, tr("請選擇")), S.missions.map((m) => h("option", { value: m.id }, m.title)), h("option", { value: "-" }, tr("先不選，之後再加")));
     const group = (title, body) => h("fieldset", { class: "plain" }, h("legend", {}, title), body);
     const pick = (name, list, cur, set) => h("div", { class: "radio" }, list.map(([x, a]) => h("label", {}, h("input", { type: "radio", name, checked: x === cur, onchange: () => set(x) }), h("span", { class: "grow" }, a))));
+    const openRow = h("div", { class: "checks" }, h("label", {}, h("input", { type: "checkbox", onchange: (e) => { opener = e.target.checked; } }), h("span", {}, tr("也可以自己開新任務"), h("small", {}, tr("用的是大家提供的 agent 和額度")))));
     const farNote = farWarning(), gate = h("input", { type: "checkbox", onchange: (e) => { approve = e.target.checked; } });
     const drawNote = () => { farNote.hidden = !far || pub?.wanted; gate.checked = approve ?? (far || uses > 1); };
     const many = h("input", { type: "number", min: 2, max: 50, step: 1, value: 2, "aria-label": tr("可以邀請幾個人"), disabled: true, oninput: () => { uses = Number(many.value); } });
     const count = (x) => { many.disabled = !x; uses = x ? Number(many.value) : 1; drawNote(); if (x) many.focus(); };
-    const make = async () => { const r = await api("POST", "people/invite", { uses, days, readonly, approve: gate.checked, missions: join ? [join] : [] }); if (!gone) show(r); done(); return true; };
+    const make = async () => { const r = await api("POST", "people/invite", { uses, days, readonly, opener: opener && !readonly, approve: gate.checked, missions: join ? [join] : [] }); if (!gone) show(r); done(); return true; };
     const ask = () => fill(box, h("form", { class: "stack", onsubmit: (e) => { e.preventDefault(); act(e.submitter, async () => {
       if (!v.on || far && !pub?.wanted) v = await api("PATCH", "people", { on: true, ...(far ? { public: true } : {}) });
       if (!v.on) throw new Error(v.error || tr("沒有開放成功，請再試一次"));
@@ -71,15 +82,18 @@ function inviteDialog(v, done, mission = null) {
       done();
       return far && !(v.public?.state === "on" && v.public.ready) ? wait() : make();
     }); } },
+      v.people.length > 1 && h("div", { class: "note" }, icon("info"), h("span", { class: "grow" }, tr("已經在團隊裡的人換手機或電腦，不用再邀請一次。")), button(tr("給他登入連結"), (e) => menu(e.currentTarget, v.people.filter((p) => !p.host).map((p) => ({ label: p.name, icon: "people", onclick: () => { close(); loginLink(p); } }))), { class: "tiny" })),
+      group(tr("對方現在是哪一種情況？"), pick("kind", KINDS, kind, (x) => { kind = x; })),
       !mission && S.missions.length > 0 && field(tr("邀請他參加哪個任務？"), which, tr("其他任務他都看不到。")),
       pub && !pub.wanted && group(tr("他和你在同一個網路嗎？"), pick("where", [[false, tr("同一個網路（同一個 Wi‑Fi、辦公室或實驗室）")], [true, tr("在別的地方")]], far, (x) => { far = x; drawNote(); })), farNote,
-      group(tr("他可以下指令，還是只能看？"), pick("role", [[false, tr("可以下指令")], [true, tr("只能看進度（唯讀）")]], readonly, (x) => { readonly = x; })),
+      group(tr("他可以下指令，還是只能看？"), pick("role", [[false, tr("可以下指令")], [true, tr("只能看進度（唯讀）")]], readonly, (x) => { readonly = x; openRow.hidden = x; })),
+      openRow,
       group(tr("可以邀請幾個人？"), h("div", { class: "radio" }, h("label", {}, h("input", { type: "radio", name: "uses", checked: true, onchange: () => count(false) }), h("span", { class: "grow" }, tr("只能邀請 1 個人"))),
         h("label", {}, h("input", { type: "radio", name: "uses", onchange: () => count(true) }), h("span", { class: "grow" }, tr("設定人數")), many))),
       h("div", { class: "checks" }, h("label", {}, gate, h("span", {}, tr("進來前要先經過我同意")))),
       !lent && mine.length > 0 && group(tr("讓他用你的哪些 agent"), h("div", { class: "checks" }, mine.filter((a) => !S.providers.find((p) => p.id === a.provider)?.loose).map((a) => h("label", {}, h("input", { type: "checkbox", onchange: (e) => { if (e.target.checked) lend.add(a); else lend.delete(a); } }), h("span", {}, a.name, h("small", {}, a.permission === "read" ? tr("只能看檔案") : tr("可以改這個任務的檔案"), tr("；"), limitText(null, a.gauge?.by) === tr("沒有設上限") ? tr("用的是你的額度") : limitText(null, a.gauge?.by)))))),
         ),
-      !lent && h("small", {}, mine.length ? tr("都不勾也可以，但要等有人提供 agent，組員才能開任務。之後在「組員」頁隨時能改。") : tr("團隊裡還沒有 agent，要等有人提供，組員才能開任務。")),
+      !lent && h("small", {}, mine.length ? tr("都不勾也可以，之後在「組員」頁隨時能改。") : tr("團隊裡還沒有 agent，要等有人提供，任務才能開始。")),
       h("details", {}, h("summary", { class: "muted" }, tr("改有效期限")), h("div", { style: { "margin-top": "10px" } }, field(tr("幾天內有效"), select([1, 3, 7, 30].map((x) => ({ value: String(x), label: tr("{0} 天", x) })), "7", (x) => { days = Number(x); })))),
       !v.on && h("p", { class: "note" }, icon("info"), tr("這台電腦會開始接受加密連線，只有拿到邀請的人進得來。{0}你沒有加他進去的任務，他都看不到。", (S.windows ? tr("Windows 跳出防火牆詢問時，請按「允許」。") : ""))),
       h("footer", {}, button(tr("取消"), () => close()), h("button", { class: "btn primary" }, tr("產生邀請")))));
@@ -101,18 +115,21 @@ function inviteDialog(v, done, mission = null) {
     };
     const show = (r) => {
       const msg = tr("{0} 邀請你加入 AgentHub 團隊，點這個連結、填名字就能進來：\n{1}{2}", S.me.name, r.link, (r.anywhere ? "" : tr("\n（要和我在同一個網路。瀏覽器會先提醒「連線不是私人連線」，按「進階」，再按「繼續前往」就能進來。）")));
-      const pick = h("div", { class: "stack" });
-      const draw = (kind) => fill(pick, segments([{ value: "agent", label: tr("他會帶自己的 agent") }, { value: "web", label: tr("他只用瀏覽器") }], kind, draw, tr("加入方式")),
-        kind === "agent" ? h("section", { class: "stack tight" }, h("p", {}, tr("把這段話傳給{0}，請他貼給自己的 Claude Code 或 Codex。agent 會自己抓程式，再讓他選要在瀏覽器裡點，還是在對話裡回答。沒有瀏覽器的伺服器也可以，完成後會給他一個網頁連結。", (r.uses === 1 ? tr("對方") : tr("他們")))), agentBox(forAgent(S.me.name, r.code)))
-          : h("section", { class: "stack tight" }, h("p", {}, tr("把這個連結傳給{0}，點開、填名字就進來了，不用安裝，也不用註冊。{1}之後想帶自己的 agent，在「組員」頁就能加。", (r.uses === 1 ? tr("對方") : tr("他們")), (r.readonly ? tr("這份邀請是唯讀：可以看進度，不能開任務或下指令。") : tr("可以看進度、開任務、下指令，做事的是你和其他組員提供的 agent，用的是提供者的額度。")))),
-            h("div", { class: "codebox mono" }, r.link), h("div", { class: "row" }, button(tr("複製邀請訊息"), () => copyText(msg), { class: "primary", icon: "copy" }), button(tr("只複製連結"), () => copyText(r.link)))));
-      const once = r.uses === 1 ? tr("兩種選一種傳，只能給 1 個人用。要邀請別人，就再開一次邀請。") : tr("兩種都可以傳，合計最多 {0} 個人用。要邀請更多人，就再開一次邀請。", r.uses), till = day(r.expires);
-      draw("agent");
-      fill(box, pick, h("small", {}, once + " ", r.approve ? tr("{0} 前有效，只會顯示這一次。拿到的人填好名字後，要等你在「組員」頁按同意才進得來。", till) : tr("{0} 前有效，只會顯示這一次。請私下傳給本人；拿到的人就能進來。", till)),
-        r.anywhere ? h("div", { class: "note warn" }, icon("alert"), h("span", {}, tr("這份邀請在網路上任何地方都能用。請用私訊傳給本人，不要貼在群組或公開的地方。"))) : h("div", { class: "note warn" }, icon("alert"), h("div", { class: "grow stack tight" }, h("b", {}, tr("這份邀請只有同一個網路的人能用")), h("small", {}, tr("對方在別的地方，請先到「組員」頁打開「從任何地方加入」，再產生一次。在同一個網路用瀏覽器打開時，會先警告「連線不是私人連線」，因為憑證是這台電腦自己產生的；按「進階」再繼續就能進去。")))),
-        h("details", {}, h("summary", { class: "muted" }, tr("邀請碼和通行碼")), h("div", { class: "stack", style: { "margin-top": "10px" } },
-          h("section", { class: "stack tight" }, h("b", {}, tr("在 AgentHub 裡貼上邀請碼")), h("small", {}, tr("對方按左下角的名字，選「加入別人的任務」。")), h("div", { class: "codebox mono" }, r.code), h("div", { class: "row" }, button(tr("複製邀請碼"), () => copyText(r.code), { icon: "copy" }))),
-          h("section", { class: "stack tight" }, h("b", {}, tr("自己開網址、輸入通行碼")), r.urls.length ? r.urls.map((u) => h("div", { class: "cmd" }, h("code", {}, u), h("button", { type: "button", class: "bare", "aria-label": tr("複製網址"), title: tr("複製"), onclick: () => copyText(u) }, icon("copy", 16)))) : h("p", { class: "note warn" }, icon("alert"), tr("找不到其他人連得到的位址，請檢查這台電腦的網路。")), h("div", { class: "big-code mono" }, r.passcode)))),
+      const what = h("div"), who = r.uses === 1 ? tr("對方") : tr("他們"), end = day(r.expires);
+      const send = {
+        agent: () => [h("p", {}, tr("把這段話傳給{0}，請他貼給自己的 Claude Code 或 Codex。agent 會自己抓程式，再讓他選要在瀏覽器裡點，還是在對話裡回答。沒有瀏覽器的伺服器也可以，完成後會給他一個網頁連結。", who)), agentBox(forAgent(S.me.name, r.code))],
+        hub: () => [h("p", {}, tr("把邀請碼傳給{0}，請他在自己的 AgentHub 按左下角的名字，選「加入別人的任務」，再貼上。", who)), h("div", { class: "codebox mono" }, r.code), h("div", { class: "row" }, button(tr("複製邀請碼"), () => copyText(r.code), { class: "primary", icon: "copy" }))],
+        web: () => [h("p", {}, tr("把這個連結傳給{0}，點開、填名字就進來了，不用安裝，也不用註冊。{1}之後想帶自己的 agent，在「組員」頁就能加。", who, (r.readonly ? tr("這份邀請是唯讀：可以看進度，不能下指令。") : tr("可以看進度、下指令，做事的是你和其他組員提供的 agent，用的是提供者的額度。")))),
+          h("div", { class: "codebox mono" }, r.link), h("div", { class: "row" }, button(tr("複製邀請訊息"), () => copyText(msg), { class: "primary", icon: "copy" }), button(tr("只複製連結"), () => copyText(r.link))),
+          h("details", {}, h("summary", { class: "muted" }, tr("連結打不開的時候")), h("div", { class: "stack tight", style: { "margin-top": "10px" } }, h("small", {}, tr("請他自己打開這個網址，再輸入通行碼。和上面的連結是同一份邀請。")),
+            r.urls.length ? r.urls.map((u) => h("div", { class: "cmd" }, h("code", {}, u), h("button", { type: "button", class: "bare", "aria-label": tr("複製網址"), title: tr("複製"), onclick: () => copyText(u) }, icon("copy", 16)))) : h("p", { class: "note warn" }, icon("alert"), tr("找不到其他人連得到的位址，請檢查這台電腦的網路。")), h("div", { class: "big-code mono" }, r.passcode)))],
+      };
+      const warn = h("small", {}, tr("用瀏覽器打開時會先警告「連線不是私人連線」，因為憑證是這台電腦自己產生的；按「進階」再繼續就能進去。"));
+      const draw = () => { fill(what, h("section", { class: "stack tight" }, send[kind]())); warn.hidden = kind !== "web"; };
+      draw();
+      fill(box, what, h("small", {}, (r.uses === 1 ? tr("只能給 1 個人用。要邀請別人，就再開一次邀請。") : tr("合計最多 {0} 個人用。要邀請更多人，就再開一次邀請。", r.uses)) + " ", r.approve ? tr("{0} 前有效，只會顯示這一次。拿到的人填好名字後，要等你在「組員」頁按同意才進得來。", end) : tr("{0} 前有效，只會顯示這一次。請私下傳給本人；拿到的人就能進來。", end)),
+        r.anywhere ? h("div", { class: "note warn" }, icon("alert"), h("span", {}, tr("這份邀請在網路上任何地方都能用。請用私訊傳給本人，不要貼在群組或公開的地方。"))) : h("div", { class: "note warn" }, icon("alert"), h("div", { class: "grow stack tight" }, h("b", {}, tr("這份邀請只有同一個網路的人能用")), h("small", {}, tr("對方在別的地方，請先到「組員」頁打開「從任何地方加入」，再產生一次。")), warn)),
+        h("details", {}, h("summary", { class: "muted" }, tr("對方是別種情況？")), h("div", { style: { "margin-top": "10px" } }, pick("other", KINDS, kind, (x) => { kind = x; draw(); }))),
         h("footer", {}, button(tr("完成"), () => close(), { class: "primary" })));
     };
     ask(); drawNote();
@@ -120,8 +137,14 @@ function inviteDialog(v, done, mission = null) {
   }, { sticky: true }).finally(() => { gone = true; });
 }
 
+/** 關掉公開網址。有人正從那裡連進來，就先問一次，寫出誰會離線。沒有關就回傳空的。 */
+export async function closePublic() {
+  const far = (await api("GET", "people")).people.filter((p) => p.far && (p.online || p.looking)).map((p) => p.name).join(tr("、"));
+  if (far && !await confirmBox(tr("關掉公開網址？"), tr("現在從公開網址連進來的是 {0}，關掉後就會離線。重新打開，會自己連回來。", far), tr("關掉"), { danger: true })) return null;
+  return api("PATCH", "people", { public: false });
+}
 /** 打開公開網址之前要知道的事。 */
-const FAR = () => [tr("這台電腦會有一個公開的網址，網路上任何人都看得到登入畫面。"), tr("拿到邀請的人就可能進來。可以下指令的人，能請你提供的 agent 做事。"), tr("不用的時候請關掉。開著的時候，左邊會一直有提醒。"), tr("這台電腦要裝 Tailscale（免費），對方什麼都不用裝。電腦在 Tailscale 上的名字會出現在網址裡，也會留在公開的憑證紀錄中。")];
+const FAR = () => [tr("這台電腦會有一個公開的網址，網路上任何人都看得到登入畫面。"), tr("拿到邀請的人就可能進來。可以下指令的人，能請你提供的 agent 做事。"), tr("沒有人要從外網連進來時請關掉。開著的時候，左邊會一直有提醒。"), tr("這台電腦要裝 Tailscale（免費），對方什麼都不用裝。電腦在 Tailscale 上的名字會出現在網址裡，也會留在公開的憑證紀錄中。")];
 const farWarning = () => h("div", { class: "note warn" }, icon("alert"), h("ul", { class: "facts" }, FAR().map((x) => h("li", {}, x))));
 
 /** 公開網址目前的狀態，以及需要使用者做什麼。 */
@@ -151,28 +174,30 @@ export function peopleView() {
 
   function draw() {
     if (page.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox])")) return;
-    fill(page, h("header", {}, h("div", {}, h("h1", {}, host ? tr("組員") : tr("{0} 的團隊", S.team_name)), h("p", {}, host ? tr("和你一起工作的人，以及他們提供的 agent。") : tr("這裡是團隊裡的人、大家提供的 agent 和用量。"))),
+    const was = new Map([...page.querySelectorAll("details[data-id]")].map((x) => [x.dataset.id, x.open]));
+    fill(page, h("header", {}, h("div", {}, h("h1", {}, host ? tr("組員") : tr("{0} 的團隊", S.team_name)), h("p", {}, host ? tr("每個任務有自己的組員。這裡也看得到他們提供的 agent。") : tr("這裡是團隊裡的人、大家提供的 agent 和用量。"))),
       host ? h("div", { class: "row" }, button(tr("加入別人的任務"), () => joinDialog()), (v.on || v.people.length > 1) && button(tr("邀請組員"), () => inviteDialog(v, load), { class: "primary", icon: "plus" })) : null),
-    host && askBox(), host && (v.wanted || v.people.length > 1 ? hostBox() : startBox()), host && nobody(), ...(SPACE && team && !Object.keys(team.shares).length ? [shareBox(), peopleBox()] : [(!host || v.people.length > 1 || v.on) && peopleBox(), shareBox()]), use && use.people.length ? usageBox() : null, limitsBox(), host ? teamsBox() : leaveBox());
+    host && askBox(), host && (v.wanted || v.people.length > 1 ? hostBox() : startBox()), host && nobody(), ...(SPACE && team && !Object.keys(team.shares).length ? [shareBox(), tasksBox(), peopleBox()] : [tasksBox(), (!host || v.people.length > 1 || v.on) && peopleBox(), shareBox()]), use && use.people.length ? usageBox() : null, limitsBox(), host ? teamsBox() : leaveBox());
+    for (const x of page.querySelectorAll("details[data-id]")) if (was.has(x.dataset.id)) x.open = was.get(x.dataset.id);       // 打開或收起的地方，重畫後不變
   }
 
   // ---- 開放 ----
   /** 還沒有和別人一起用過：只有一個按鈕，其他都在邀請的時候問。 */
   function startBox() {
-    return h("section", { class: "card stack" }, h("h2", {}, tr("和別人一起工作")), h("p", { class: "muted" }, tr("把邀請傳給對方，他就能進來看進度、開任務，也能讓他自己的 agent 一起做事。")),
+    return h("section", { class: "card stack" }, h("h2", {}, tr("和別人一起工作")), h("p", { class: "muted" }, tr("把邀請傳給對方，他就能進來看進度、下指令，也能讓他自己的 agent 一起做事。")),
       h("div", { class: "row" }, button(tr("邀請組員"), () => inviteDialog(v, load), { class: "primary big", icon: "plus" })), v.error && h("p", { class: "note bad" }, icon("alert"), v.error), netBox());
   }
   /** 有組員，卻沒有任何可以用的 agent：他們進來什麼都不能做。 */
   function nobody() {
     if (v.people.length < 2 || S.agents.some((a) => !a.archived && (a.owner ? a.remote?.on : a.share?.on))) return null;
-    return h("div", { class: "note warn" }, icon("alert"), h("div", { class: "grow" }, tr("組員現在還不能開任務，因為團隊裡沒有人提供 agent。"), h("div", { class: "row" }, button(tr("提供我的 agent"), () => page.querySelector("[data-share]")?.scrollIntoView({ block: "center", behavior: "smooth" }), { class: "tiny primary" }))));
+    return h("div", { class: "note warn" }, icon("alert"), h("div", { class: "grow" }, tr("組員現在還不能請 agent 做事，因為團隊裡沒有人提供 agent。"), h("div", { class: "row" }, button(tr("提供我的 agent"), () => page.querySelector("[data-share]")?.scrollIntoView({ block: "center", behavior: "smooth" }), { class: "tiny primary" }))));
   }
   /** 用邀請進來、等主持人同意的人。 */
   function askBox() {
     if (!v.waiting?.length) return null;
     const answer = (p, yes) => async (e) => act(e.currentTarget, async () => { v = await api(yes ? "POST" : "DELETE", "people/" + (yes ? "accept/" : "") + p.id); await refresh(); draw(); return true; }, yes ? tr("{0} 進來了", p.name) : tr("沒有讓 {0} 進來", p.name));
     return h("section", { class: "card" }, h("h2", {}, tr("想加入你的團隊")), h("p", { class: "muted" }, tr("名字是對方自己填的。不確定是不是本人，先問一聲再同意。")), h("div", { class: "people" }, v.waiting.map((p) => h("div", {}, face(p.name, "l"), h("div", { class: "grow" }, h("b", {}, p.name),
-      h("small", {}, ago(p.joined) + "・" + (p.readonly ? tr("進來後是唯讀") : tr("進來後可以下指令")))), button(tr("不要"), answer(p, false), { class: "tiny" }), button(tr("同意"), answer(p, true), { class: "tiny primary" })))));
+      h("small", {}, ago(p.joined) + "・" + (p.readonly ? tr("進來後是唯讀") : p.opener ? tr("進來後可以下指令、開新任務") : tr("進來後可以下指令"))), p.missions && h("small", {}, tr("參加：{0}", titles(p.missions.split(" "))))), button(tr("不要"), answer(p, false), { class: "tiny" }), button(tr("同意"), answer(p, true), { class: "tiny primary" })))));
   }
   function hostBox() {
     return h("section", { class: "card stack" }, toggle(tr("開放組員加入"), v.wanted, async (on, el) => {
@@ -199,31 +224,50 @@ export function peopleView() {
     if (!p) return h("p", { class: "note" }, icon("info"), tr("重新啟動 AgentHub 後，就能讓不同網路的人點連結加入。"));
     return h("div", { class: "stack tight" }, toggle(tr("從任何地方加入"), p.wanted, async (on, el) => {
       if (on && !await confirmBox(tr("讓組員從任何地方加入？"), FAR().map((x) => "・" + x).join("\n") + "\n\n" + tr("關掉開關，或關閉 AgentHub，網址就會停用。"), tr("打開"))) { el.checked = false; return; }
-      await change(null, { public: on });
+      if (on) return change(null, { public: true });
+      const r = await act(null, closePublic);
+      if (!r) { el.checked = true; return; }
+      v = r; await refresh(); draw();
     }, p.state === "on" ? "" : tr("不同網路的人也能點連結進來。只有你這台要裝 Tailscale（免費），組員什麼都不用裝。")), publicState(p));
   }
 
   // ---- 人 ----
+  /** 每個任務自己的組員：誰參加、他在這個任務裡能做什麼。 */
+  function tasksBox() {
+    const list = S.missions.filter((m) => !host || m.people.length), alone = S.missions.length - list.length;
+    if (!list.length) return null;
+    const put = (m, d, done) => act(null, async () => { await api("PATCH", "missions/" + m.id, d); S.missions = await api("GET", "missions"); draw(); return true; }, done);
+    const seat = (m, p) => {
+      const open = (m.creator || "") === p.id, look = m.readers?.includes(p.id), me = p.id === S.me.id, ags = (m.crew || []).filter((c) => (S.agents.find((a) => a.id === c.id)?.owner || "") === p.id);
+      const tone = look ? " warn" : " good", word = look ? tr("唯讀") : tr("可以下指令");
+      const role = p.host && !open ? h("span", { class: "tag" }, tr("開團隊的人")) : open && !look ? h("span", { class: "tag" }, tr("開任務的人")) : !m.readers ? null : !canManage(m) ? h("span", { class: "tag" + tone }, word)
+        : h("button", { type: "button", class: "tag word with" + tone, "aria-haspopup": "menu", title: tr("{0} 在這個任務裡能做什麼", p.name), onclick: (e) => menu(e.currentTarget, [...ROLES.map(([on, label, note]) => ({ label, note, icon: on ? "eye" : "edit", checked: on === look, onclick: () => on === look || put(m, { readers: on ? [...m.readers, p.id] : m.readers.filter((x) => x !== p.id) }, on ? tr("{0} 在這個任務裡是唯讀", p.name) : tr("{0} 在這個任務裡可以下指令", p.name)) })),
+          !open && null, !open && (ags.length ? { label: tr("移出這個任務"), note: tr("他的 agent 還在這個任務裡，不能移出"), icon: "out", disabled: true } : { label: tr("移出這個任務"), note: tr("他會看不到這個任務，但還在團隊裡"), icon: "out", onclick: () => put(m, { people: m.people.filter((x) => x !== p.id) }, tr("{0} 看不到這個任務了", p.name)) })]) }, word, icon("down", 13));
+      return h("div", {}, face(p.name), h("div", { class: "grow" }, h("b", {}, p.name), me && h("span", { class: "tag", style: { "margin-left": "7px" } }, tr("你")), ags.length > 0 && h("small", {}, tr("帶了 {0}", ags.map((a) => a.name).join(tr("、"))))), role);
+    };
+    return h("section", { class: "card stack tight" }, withHelp(h("h2", {}, tr("每個任務的組員")), [tr("加進任務的人才看得到那個任務。"), tr("「可以下指令」和「唯讀」每個任務分開設定，由開任務的人或開團隊的人決定，馬上生效。")]),
+      list.map((m, i) => { const cast = [...new Set([m.creator || "", "", ...m.people])].map((x) => v.people.find((p) => p.id === x)).filter(Boolean); return h("details", { class: "tgroup", open: i < 3, data: { id: "t-" + m.id } }, h("summary", {}, h("b", { class: "clip" }, m.title), h("small", {}, tr("{0} 人", cast.length))), h("div", { class: "people" }, cast.map((p) => seat(m, p))),
+        h("div", { class: "row" }, host && button(tr("邀請組員"), () => inviteDialog(v, load, m), { class: "tiny", icon: "plus", size: 14 }), h("a", { class: "btn tiny", href: "#/m/" + m.id }, tr("打開任務")))); }),
+      host && alone > 0 && h("small", {}, tr("另外 {0} 個任務只有你看得到。", alone)));
+  }
   function peopleBox() {
-    return h("section", { class: "card" }, withHelp(h("h2", {}, tr("團隊裡的人")), [tr("這份名單每個人都看得到。"), tr("「可以下指令」和「唯讀」由開團隊的人決定，馬上生效。"), tr("每個 agent 後面寫的，是別人請他做事時最多做到哪裡、用到多少就停。只有他的主人能改。")]), h("div", { class: "people" }, v.people.map((p) => {
+    // 公開網址開著時才需要分：他是從哪裡連進來的，換到別的地方後連不連得回來
+    const way = (p) => (!host || p.host || v.public?.state !== "on" ? "" : p.far ? tr("・從公開網址連進來") : tr("・從同一個網路連進來") + (!p.devices.some((d) => d.id === "hub") ? "" : p.told ? tr("，已經拿到公開網址") : tr("，還沒拿到公開網址")));
+    const uses = (p) => p.devices.map((d) => (d.id === "hub" ? "AgentHub" + (WHERE[d.os] ? tr("（{0}）", WHERE[d.os]) : "") : d.device || tr("瀏覽器"))).join(tr("、"));
+    return h("section", { class: "card" }, withHelp(h("h2", {}, tr("團隊裡的人")), [tr("這份名單每個人都看得到。"), host && tr("同一個人的電腦和手機算一個人。他要換裝置，就給他新的登入連結，不用再邀請一次。"), tr("每個 agent 後面寫的，是別人請他做事時最多做到哪裡、用到多少就停。只有他的主人能改。")].filter(Boolean)), h("div", { class: "people" }, v.people.map((p) => {
       const ags = active().filter((a) => (a.owner || "") === p.id && (a.owner || (a.share?.on ?? !S.me.host))), me = p.id === S.me.id, here = me || p.online || p.looking;
-      return h("div", {}, face(p.name, "l"), h("div", { class: "grow" }, h("div", { class: "row", style: { gap: "7px" } }, h("b", {}, p.name), me && h("span", { class: "tag" }, tr("你")), p.host ? h("span", { class: "tag" }, tr("開團隊的人")) : p.readonly !== undefined && h("span", { class: "tag" + (p.readonly ? " warn" : " good") }, p.readonly ? tr("唯讀") : tr("可以下指令"))),
-        h("small", {}, h("span", { class: "dot inl" + (here ? " on" : "") }), (here ? tr("在線上") : tr("離線・上次上線：{0}", ago(p.seen))) + (WHERE[p.os] ? "・" + WHERE[p.os] : "") + (!p.host && !p.agents ? tr("・用瀏覽器加入") : "")),
-        host && !p.host && h("small", { class: "clip2" }, S.missions.some((m) => m.people.includes(p.id)) ? tr("參加：{0}", titles(S.missions.filter((m) => m.people.includes(p.id)).map((m) => m.id))) : tr("還沒有參加任何任務。在任務上方按「只有我」旁邊的加號，就能加他進去。")),
+      return h("div", {}, face(p.name, "l"), h("div", { class: "grow" }, h("div", { class: "row", style: { gap: "7px" } }, h("b", {}, p.name), me && h("span", { class: "tag" }, tr("你")), p.host ? h("span", { class: "tag" }, tr("開團隊的人")) : p.opener && h("span", { class: "tag good" }, tr("可以開新任務"))),
+        h("small", {}, h("span", { class: "dot inl" + (here ? " on" : "") }), (here ? tr("在線上") + way(p) : tr("離線・上次上線：{0}", ago(p.seen))) + (p.devices ? "" : (WHERE[p.os] ? "・" + WHERE[p.os] : "") + (!p.host && !p.agents ? tr("・用瀏覽器加入") : ""))),
+        p.devices?.length > 0 && h("small", {}, tr("裝置：{0}", uses(p))),
+        host && !p.host && !S.missions.some((m) => m.people.includes(p.id)) && h("small", {}, tr("還沒有參加任何任務。在任務上方按「只有我」旁邊的加號，就能加他進去。")),
         ags.length ? h("ul", { class: "offers" }, ags.map((a) => h("li", {}, avatar(a, "s"), h("b", {}, a.name), h("span", { class: "muted" }, modelName(modelsOf(a), a.model)), canDo(a, a.share?.permission || a.permission),
           h("span", { class: "muted num" }, a.owner ? limitText(a.remote, a.remote?.meter) : limitText(a.share, a.gauge?.by)), ready(a) && h("span", { class: "status bad" }, icon("alert", 14), ready(a))))) : null),
-      host && !p.host && h("button", { type: "button", class: "bare", "aria-label": tr("{0} 的選項", p.name), "aria-haspopup": "menu", onclick: (e) => menu(e.currentTarget, [...(p.readonly === undefined ? [] : [...ROLES.map(([on, label, note]) => ({ label, note, icon: on ? "eye" : "edit", checked: p.readonly === on, onclick: () => p.readonly === on || act(null, async () => { v = await api("PATCH", "people/" + p.id, { readonly: on }); draw(); }, on ? tr("{0} 現在是唯讀", p.name) : tr("{0} 現在可以下指令", p.name)) })), null]), { label: tr("登入的裝置（{0}）", p.devices), icon: "lock", onclick: () => devicesDialog(p) }, { label: tr("給他新的登入連結"), note: tr("換手機、換電腦，或打不開時用"), icon: "link", onclick: () => loginLink(p) }, { label: tr("請他離開團隊"), note: tr("他的邀請和登入會失效"), icon: "out", danger: true, onclick: async () => {
+      host && !p.host && h("button", { type: "button", class: "bare", "aria-label": tr("{0} 的選項", p.name), "aria-haspopup": "menu", onclick: (e) => menu(e.currentTarget, [{ label: tr("可以開新任務"), note: tr("用的是大家提供的 agent 和額度"), icon: "plus", checked: p.opener, onclick: () => act(null, async () => { v = await api("PATCH", "people/" + p.id, { opener: !p.opener }); draw(); }, p.opener ? tr("{0} 不能開新任務了", p.name) : tr("{0} 可以開新任務了", p.name)) }, null, { label: tr("登入的裝置（{0}）", p.devices.length), icon: "lock", onclick: () => devicesDialog(p) }, { label: tr("給他新的登入連結"), note: tr("換手機、換電腦，或打不開時用"), icon: "link", onclick: () => loginLink(p) }, { label: tr("請他離開團隊"), note: tr("他的邀請和登入會失效"), icon: "out", danger: true, onclick: async () => {
         if (await confirmBox(tr("請 {0} 離開團隊？", p.name), tr("他會馬上看不到團隊的任務，他的 agent 也會停止工作。過去的對話與檔案都會保留。"), tr("請他離開"), { danger: true })) act(null, async () => { v = await api("DELETE", "people/" + p.id); await refresh(); draw(); }, tr("{0} 已離開團隊", p.name));
       } }].filter(Boolean)) }, icon("dots")));
     })), host && v.people.length === 1 && h("p", { class: "muted", style: { "margin-top": "8px" } }, tr("還沒有其他人。按右上角的「邀請組員」，把連結傳給他們。")));
   }
 
-  /** 登入連結：進來還是同一個人。p 省略時是給自己的其他裝置。 */
-  const loginLink = async (p) => {
-    const r = await act(null, () => api("POST", p ? "people/again/" + p.id : "people/again"));
-    if (r) await dialog(p ? tr("給 {0} 的登入連結", p.name) : tr("在別的裝置登入"), (close) => [h("p", {}, tr("{0}點開就是「{1}」，不用再填名字。用一次就失效，{2} 前有效。", (p ? tr("傳給他，") : tr("在另一個裝置")), r.name, day(r.expires))), h("div", { class: "codebox mono" }, r.link),
-      h("footer", {}, button(tr("複製連結"), () => copyText(r.link), { icon: "copy" }), button(tr("完成"), () => close(), { class: "primary" }))], { class: "small" });
-  };
   /** 用瀏覽器加入的人，把自己電腦上的 agent 帶進來。 */
   function bring() {
     const mine = v.people.find((p) => p.id === S.me.id);

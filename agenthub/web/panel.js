@@ -1,6 +1,6 @@
 // 右側面板裡的檔案、預覽網頁、終端機。
 import { h, fill, api, act, url, avatar, icon, bytes, copyText, when, markdown, highlight, button, menu, select, empty, toast } from "./ui.js";
-import { S } from "./app.js";
+import { S, watching } from "./app.js";
 import { editor } from "./editor.js";
 import { terminal, termSize } from "./term.js";
 import { tr } from "./words.js";
@@ -71,12 +71,12 @@ export function viewer(file, { back, browse, doc } = {}) {
 export function filesPane(ctx) {
   const el = h("div", { class: "p-body" }), tree = h("div", { class: "tree", role: "tree", "aria-label": tr("資料夾") }), lists = h("div", { class: "stack tight" }), top = h("div", { class: "row", style: { "flex-wrap": "nowrap" } }), where = h("div", { class: "where" });
   let who = null, open = new Set(), cache = {}, view = null, sig = "", again = 0, scroll = 0;
-  const may = (id) => !S.me.readonly && !ctx.data().mission.archived && ctx.data().members.some((x) => x.agent_id === id && ((x.owner || "") === S.me.id || x.permission !== "read"));
+  const may = (id) => !watching(ctx.data().mission) && !ctx.data().mission.archived && ctx.data().members.some((x) => x.agent_id === id && ((x.owner || "") === S.me.id || x.permission !== "read"));
   // 看得到資料夾的人：主持人，和能下指令的組員。共用同一個專案的 agent 只列一次
   const mem = () => ctx.data().members.find((x) => x.agent_id === who), here = (x = mem()) => S.me.host && !!x && !x.owner;
   const proj = () => { const m = ctx.data().mission; return m.split ? "" : m.project_dir; }, shared = () => !!proj() || !S.me.host && ctx.data().mission.shared_dir;
   function places() {
-    if (S.me.readonly) return [];
+    if (watching(ctx.data().mission)) return [];
     const all = ctx.data().members, own = all.filter((x) => !x.owner), lead = own.find((x) => x.agent_id === ctx.data().mission.leader_id) || own[0];
     return [...(shared() ? [lead].filter(Boolean) : own), ...all.filter((x) => x.owner)].map((x) => ({ value: x.agent_id, label: shared() && !x.owner ? proj() ? base(proj()) : tr("專案資料夾") : tr("{0} 的資料夾", x.name) }));
   }

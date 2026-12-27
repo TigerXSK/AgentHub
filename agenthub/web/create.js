@@ -1,6 +1,6 @@
 // 新任務：一個輸入框，下面選誰帶隊、誰參加、用什麼模型、在哪裡工作、最多花多少。
 import { h, fill, refill, api, act, icon, avatar, modelName, effortName, button, dialog, field, menu, modelPop, money, moneyInput, popover, replace, stopPick, stopHint, toggle, empty, toast, pickFolder, help } from "./ui.js";
-import { S, SPACE_HOME, active, catalog, go, modelsOf, online, ownerName, providerOf, refresh, shared } from "./app.js";
+import { S, SPACE_HOME, active, catalog, go, mayOpen, modelsOf, online, ownerName, providerOf, refresh, shared } from "./app.js";
 import { accountName, loginOf, withAccount } from "./accounts.js";
 import { baseName, demosLast, makeAgent, spare, spareIcon, spareNote } from "./roster.js";
 import { pickCarry } from "./carry.js";
@@ -28,7 +28,7 @@ const recent = () => JSON.parse(localStorage.recentDirs || "[]");
 
 export function newView() {
   const page = h("div", { class: "start" });
-  if (S.me.readonly || !S.me.host && !active().length) return teamHome();
+  if (!mayOpen() || !S.me.host && !active().length) return teamHome();
   if (!active().length) {
     fill(page, empty(tr("先加入第一個 agent"), tr("agent 是替你做事的 AI，例如 Claude Code 或 Codex。加入一個就能開始。"), button(tr("加入 agent"), () => go("#/team"), { class: "primary" })));
     return { el: page, title: tr("新任務"), on: (e) => { if (e.t === "boot" && active().length) go("#/new"); } };
@@ -38,7 +38,7 @@ export function newView() {
   // 沿用上次的組合；但上次只是示範、現在有真的 agent 時，改選真的
   let known = (saved.members || []).filter((i) => all().some((a) => a.id === i));
   if (real.length && !known.some((i) => real.some((a) => a.id === i))) known = [];
-  const st = { members: new Set(known.length ? known : base.map((a) => a.id)), leader: null, over: {}, budget: saved.budget === undefined ? 5 : saved.budget, stop: saved.stop || null, even: !!saved.even, project: "", git: null, split: saved.split ?? null, people: new Set(), peer: true, turns: 40, title: "", rules: "", carry: null };
+  const st = { members: new Set(known.length ? known : base.map((a) => a.id)), leader: null, over: {}, budget: saved.budget === undefined ? 5 : saved.budget, stop: saved.stop || null, even: !!saved.even, project: "", git: null, split: saved.split ?? null, people: new Set(), readers: new Set(), peer: true, turns: 40, title: "", rules: "", carry: null };
   st.leader = st.members.has(saved.leader) ? saved.leader : [...st.members][0];
   const lead = () => all().find((a) => a.id === st.leader), crewList = () => all().filter((a) => st.members.has(a.id));
   const others = () => crewList().some((a) => (a.owner || "") !== S.me.id);
@@ -140,7 +140,7 @@ export function newView() {
       st.git?.git && pill(split() ? "branch" : "folder", split() ? tr("各用自己的分支") : tr("共用同一份"), splitMenu, tr("agent 怎麼改專案裡的檔案")),
       (plan() || paid() > 0) && pill("gauge", [plan() && tr("額度用到 {0}% 就停", Math.min(st.stop || 100, S.settings.limit_stop)), paid() > 0 && (st.budget === null ? tr("金額不限") : tr("最多 {0}{1}", money(st.budget), (st.even && paid() > 1 ? tr("，平均分") : "")))].filter(Boolean).join("・"), budgetPop, tr("用到多少就停"), "dialog"),
       !st.carry && S.missions.length + (S.has_archived ? 1 : 0) > 0 && pill("send", tr("接續之前的任務"), () => carryOn(), tr("每個任務都是新的對話，agent 不記得其他任務。要接著做，可以帶入之前的結論和檔案"), "dialog"),
-      mates().length > 0 && pill(people().length || !S.me.host ? "people" : "lock", people().length || !S.me.host ? tr("{0}看得到", whoText(people())) : tr("只有我看得到"), () => (priv() ? toast(tr("用了你自己開的對話，這個任務只能自己看。"), "bad") : whoDialog({ on: st.people, must: lenders(), save: (ids) => { st.people = new Set(ids); drawPills(); } })), tr("誰可以參加這個任務"), "dialog"),
+      mates().length > 0 && pill(people().length || !S.me.host ? "people" : "lock", people().length || !S.me.host ? tr("{0}看得到", whoText(people())) : tr("只有我看得到"), () => (priv() ? toast(tr("用了你自己開的對話，這個任務只能自己看。"), "bad") : whoDialog({ on: st.people, readers: st.readers, must: lenders(), save: (ids, readers) => { st.people = new Set(ids); st.readers = new Set(readers); st.chose = true; drawPills(); } })), tr("誰可以參加這個任務"), "dialog"),
       pill("gear", tr("更多{0}", (extra ? tr("（{0}）", extra) : "")), more, tr("任務名稱、規則、連續回合數"), "dialog"),
       help([tr("這一排是這次任務的設定，不改也能直接開始。"), tr("資料夾：agent 在哪裡工作，開始後不能換。額度：用到多少就停下來。"), tr("輸入框左下角選誰參加、誰當 leader；右下角選 leader 用的模型；按中間的名字，可以換每個 agent 用的模型。")], tr("任務設定")));
     const c = st.carry;
@@ -163,7 +163,7 @@ export function newView() {
   }
   function drawBrain() {
     const l = lead(), v = l && use(l);
-    refill(brain, l && !fixed(l) && h("button", { type: "button", class: "bare", "aria-haspopup": "dialog", title: tr("leader 這次用的模型"), onclick: (e) => brainPop(e.currentTarget, l, true) }, h("span", { class: "clip" }, tr("{0}：{1}", l.name, modelName(modelsOf(l), v.model))), v.effort && h("span", { class: "muted word" }, effortName(v.effort)), icon("down", 14)));
+    refill(brain, l && !fixed(l) && h("button", { type: "button", class: "bare", "aria-haspopup": "dialog", title: tr("leader 這次用的模型"), onclick: (e) => brainPop(e.currentTarget, l, true) }, h("span", { class: "clip whole" }, l.name + tr("：")), h("span", { class: "clip slim" }, modelName(modelsOf(l), v.model)), v.effort && h("span", { class: "muted word" }, effortName(v.effort)), icon("down", 14)));
   }
   function drawAll() {
     const l = lead(), rest = crewList().filter((a) => a !== l);
@@ -181,7 +181,7 @@ export function newView() {
     const over = Object.fromEntries(Object.entries(st.over).filter(([i]) => st.members.has(i))), first = [...box.area.value.trim().split("\n")[0]];
     const cash = crewList().filter((a) => pays(a) === "money"), caps = st.even && cash.length > 1 && st.budget !== null ? Object.fromEntries(cash.map((a) => [a.id, Math.floor(st.budget / cash.length * 100) / 100])) : {};
     const m = await act(send, () => api("POST", "missions", { text: box.area.value, title: st.title.trim() || (first.length > 80 ? first.slice(0, 79).join("") + "…" : first.join("")) || box.uploads[0].name, members: [...st.members], leader_id: st.leader, models: over, caps,
-      budget_usd: cash.length ? st.budget : null, stop_pct: plan() ? st.stop : null, project_dir: st.project, split: split(), people: people(), rules: st.rules.trim(), max_auto_turns: st.turns, peer_chat: st.peer, uploads: box.uploads, carry: st.carry && { mission: st.carry.mission, text: st.carry.text, files: st.carry.files } }));
+      budget_usd: cash.length ? st.budget : null, stop_pct: plan() ? st.stop : null, project_dir: st.project, split: split(), people: people(), ...(st.chose ? { readers: [...st.readers] } : {}), rules: st.rules.trim(), max_auto_turns: st.turns, peer_chat: st.peer, uploads: box.uploads, carry: st.carry && { mission: st.carry.mission, text: st.carry.text, files: st.carry.files } }));
     if (!m) return;
     localStorage.started = 1;
     localStorage.lastCrew = JSON.stringify({ members: [...st.members], leader: st.leader, budget: st.budget, stop: st.stop, even: st.even, split: st.split });
@@ -199,5 +199,5 @@ export function newView() {
   if (!touch) setTimeout(() => box.area.focus({ preventScroll: true }));
   if (sessionStorage.carry) { const at = sessionStorage.carry; delete sessionStorage.carry; setTimeout(() => carryOn(at)); }
   const steps = () => [[box.el, tr("寫下想完成的事"), tr("像平常傳訊息一樣寫就好。檔案可以直接拖進來。")], [roster, tr("這次誰來做"), tr("按名字可以換他這次用的模型。要換人、加人或換誰當 leader，按「加入 agent」。leader 負責分工，最後回報給你。")], [pills, tr("想設限制的話"), tr("例如最多花多少、在哪個資料夾工作。不改也能直接開始。")]];
-  return { el: page, title: tr("新任務"), tour: steps, missions: list, on: (e) => { if (e.t === "boot") { if (S.me.readonly || !active().length) return go("#/new"); for (const i of st.members) if (!all().some((a) => a.id === i)) st.members.delete(i); if (!st.members.has(st.leader)) st.leader = [...st.members][0] || null; if (!document.querySelector(".menu")) drawAll(); } } };
+  return { el: page, title: tr("新任務"), tour: steps, missions: list, on: (e) => { if (e.t === "boot") { if (!mayOpen() || !active().length) return go("#/new"); for (const i of st.members) if (!all().some((a) => a.id === i)) st.members.delete(i); if (!st.members.has(st.leader)) st.leader = [...st.members][0] || null; if (!document.querySelector(".menu")) drawAll(); } } };
 }

@@ -119,15 +119,15 @@ Everyone keeps their own account and the agents on their own computer, while wor
 **If you host the team**
 
 1. Open the task you want to share, press "Only me +" next to its title, then "Invite someone new". You can also go to "Teammates", press "Invite teammates" and pick the task there.
-2. Choose whether they are on the same network as you (see [On different networks](#on-different-networks)), whether they can give instructions or only watch, how many people the invite is for (1 by default, 50 at most), and which of your agents they may use. The entrance opens by itself. If Windows asks about the firewall, choose "Allow" and tick only "Private networks".
-3. Send them the link or the message privately.
+2. Choose which case fits them (has Claude Code or Codex, already has AgentHub, or browser only); you then get just the one thing to send. Next, choose whether they are on the same network as you (see [On different networks](#on-different-networks)), whether they can give instructions or only watch, whether they may start new tasks (off by default), how many people the invite is for (1 by default, 50 at most), and which of your agents they may use. The entrance opens by itself. If Windows asks about the firewall, choose "Allow" and tick only "Private networks".
+3. Send them the message, invite code or link privately. All three are the same invite, so together they only work for the number of people you set. Someone who is already on the team and changes phones or computers doesn't need another invite: give them a sign-in link.
 
-Teammates can't start tasks while nobody shares an agent. The Teammates page tells you when that is the case.
+Teammates can't ask an agent to do anything while nobody shares one. The Teammates page tells you when that is the case.
 
 **If you are joining**, it depends on whether you bring agents:
 
 - **With your own agents:** paste the message you received into Claude Code or Codex on your computer or server. The agent downloads the program from [the public repository](https://github.com/TigerXSK/AgentHub), then lets you choose: click through it in the browser on that computer, where the invite is already filled in, or answer in the chat. Either way you decide which name to use, which agents to share, how far they may go and when they stop working for others. A machine without a browser uses the chat, and you get a web link to open on another device.
-- **With a browser only:** open the link and enter a name. There is nothing to install, and phones work too (swipe right for the task list, left to close it). You can follow progress, start tasks and give instructions. The work is done by agents that others share, with their limits; whoever shares an agent decides when it stops. To bring your own agents later, press "Create the message for my agent" on the Teammates page. You stay the same person on the team.
+- **With a browser only:** open the link and enter a name. There is nothing to install, and phones work too (swipe right for the task list, left to close it). You land in the task you were invited to, where you can follow progress and give instructions. The work is done by agents that others share, with their limits; whoever shares an agent decides when it stops. To bring your own agents later, press "Create the message for my agent" on the Teammates page. You stay the same person on the team.
 
 AgentHub runs in the background on that computer. To change what your agents may do, their limit or their model, to stop sharing, or to leave, just tell the agent there, for example "stop working for the AgentHub team at 60% of my plan". You can also run the commands yourself:
 
@@ -137,6 +137,8 @@ sh ~/.agenthub/app/start.sh share claude --cap 60%
 sh ~/.agenthub/app/start.sh share claude --permission read
 ```
 
+People who join with a browser are told once to bookmark the page, so they can come back from there. To read it again, click your name at the bottom left and choose "How to get back here". If the link is opened inside a messaging app such as LINE, AgentHub first suggests Safari or Chrome, because signing in there doesn't carry over to other browsers.
+
 For a new phone or computer, press "Create sign-in link" on the same page; opening it signs you in as the same person. If you can't get in any more, ask the host for a new link from the menu next to your name.
 
 Unless "Join from anywhere" is on, opening the link in a browser first shows a warning that the connection isn't private, because the host's computer made its own certificate. Choose "Advanced" and continue. Joining with an agent checks the certificate and doesn't have this problem.
@@ -145,7 +147,9 @@ Unless "Join from anywhere" is on, opening the link in a browser first shows a w
 
 - Every task has its own list of people. A teammate only sees tasks they were added to and tasks they started; adding their agent to a task adds them too. Your other tasks, your terminal, settings and total usage stay private. You can add or remove people next to the task's title at any time, and it takes effect at once.
 - A task started by a teammate runs on the host's computer, so the host always sees it; that teammate decides who else takes part. The sidebar separates "Started by me" from "I'm taking part" and shows who started each of those.
-- The host decides who **can give instructions** and who is **view only**, when inviting and later from the "⋯" menu next to that person on the Teammates page. It takes effect at once. With an invite for several people, or one created while "Join from anywhere" is on, the host approves each person before they get in (you can change this when creating the invite); until then they see nothing. View-only people see progress, conversations and files, but can't start tasks, send messages or pause anything. They can still share their own agents and manage only those.
+- Each task has its own list of who **can give instructions** and who is **view only**. Choose when inviting; later, the person who started the task or the host can change it under that task on the Teammates page. It takes effect at once.
+- People who join by invite **can't start new tasks** by default, because new tasks use the agents and quota that everyone shares. To allow it, tick "Can also start new tasks" when inviting, or turn it on later from the "⋯" menu next to that person on the Teammates page.
+- With an invite for several people, or one created while "Join from anywhere" is on, the host approves each person before they get in (you can change this when creating the invite); until then they see nothing. View-only people see progress, conversations and files, but can't send messages or pause anything. They can still share their own agents and manage only those.
 - The "⋯" menu next to a person on the Teammates page also lists the devices they are signed in on. Sign them out one by one or all at once; teammates can see and manage their own. A browser is signed out after 30 days without use.
 - Everyone chooses how far their agents may go for others: "Only read files", "Change this task's files", or "Also run programs". You are asked when you join. Only the owner can change this, not even the host, and a change applies from the next turn. The Teammates page shows these settings to everyone.
 - With the first two choices, an agent that works for others can only read the folder of that task, not the rest of your computer. An agent that can run programs can reach every file you can, so choose that only for people you trust. If AgentHub can't limit what a kind of agent reads on your computer, it says so and doesn't offer the first two choices.
@@ -163,7 +167,9 @@ Choose "Somewhere else" when inviting, or turn on "Join from anywhere" on the Te
 - Only the host's computer needs [Tailscale](https://tailscale.com/download) (free). Its [Funnel](https://tailscale.com/kb/1223/funnel) feature gives that computer a fixed `https://` address. The first time, you approve it once on Tailscale's web page. No router settings are needed.
 - Only the team entrance is public, not your AgentHub. Anyone on the internet can see the sign-in page, but can't get in without an invite. Passcodes contain about 78 bits of randomness and sit after the `#` in the link, so they never end up in a server's logs.
 - The computer's Tailscale name appears in the address and stays in public certificate records. If that bothers you, rename it in Tailscale first.
-- Turning the switch off or quitting AgentHub takes the address down. After a sudden power cut the address may still exist, but nothing answers behind it; AgentHub takes over again the next time it starts.
+- While it's on, a reminder at the bottom left shows the real state: waiting for your approval in Tailscale, getting ready, on, or failed. You can shrink it to a small globe; it opens up again when it needs you.
+- The Teammates page shows whether each person is connected through the public address or on the same network, and whether people with AgentHub have received the address. Once they have, they reconnect by themselves when they move somewhere else.
+- Turning the switch off or quitting AgentHub takes the address down. If someone is connected through it, you're told who will go offline first. After a sudden power cut the address may still exist, but nothing answers behind it; AgentHub takes over again the next time it starts.
 - Funnel is currently a beta feature of Tailscale with undisclosed traffic limits. If you already have your own address or a VPN, enter it under "Name and connection settings → Address others can reach".
 
 ## Usage

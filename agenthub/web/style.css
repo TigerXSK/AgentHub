@@ -47,7 +47,7 @@ a { color: inherit; text-underline-offset: 3px; }
 .num, .money, table td.n, table th.n { font-variant-numeric: tabular-nums; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .grow { flex: 1; min-width: 0; }
-.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; } /* 模型按鈕：放不下時先縮短名字，模型一定看得到；手機上只寫模型 */ .slim { flex: none; max-width: 180px; } @media (max-width: 560px) { .slim { max-width: 38vw; } .whole { display: none; } span:has(> button > .slim) { flex: none; } }
 .boot { padding: 48px; color: var(--muted); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
@@ -425,6 +425,9 @@ tbody tr:last-child td { border-bottom: 0; }
 .dirs p { padding: 12px; }
 dialog .row > input:not([type=checkbox], [type=radio]) { flex: 1; }
 .people { display: grid; gap: 0; } .people > div:has(.offers) { align-items: flex-start !important; } .people > div { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line2); min-width: 0; } .people > div:first-child { border-top: 0; } .people b { font-weight: 600; } .people small { display: block; }
+.globe { justify-self: start; align-self: flex-start; margin: 0 6px; color: var(--warn); }
+.seat { display: flex; align-items: center; gap: 10px; } .seat label { flex: 1; min-width: 0; } .seat select { width: auto; flex: none; }
+.tgroup { border-top: 1px solid var(--line2); padding-top: 8px; } .tgroup > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; min-height: 30px; } .tgroup > summary::before { content: ""; flex: none; width: 7px; height: 7px; margin: 0 4px 0 2px; border: solid var(--muted); border-width: 0 1.6px 1.6px 0; transform: rotate(-45deg); transition: transform .15s; } .tgroup[open] > summary::before { transform: rotate(45deg); } .tgroup > summary::-webkit-details-marker { display: none; } .tgroup > summary small { flex: none; } .tgroup > .row { margin: 4px 0 8px; }
 .shareline { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line2); flex-wrap: wrap; } .shareline .grow { min-width: 180px; } .shareline .money { width: 116px; } .shareline small { display: block; }
 .can { display: inline-flex; flex-wrap: wrap; gap: 2px 10px; font-size: 13px; color: var(--ink2); } .can > span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; } .can .ico { color: var(--good); }
 .can .all { color: var(--warn); white-space: normal; } .can .all .ico { color: inherit; } .shareline .can { margin-top: 3px; }

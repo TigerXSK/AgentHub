@@ -134,7 +134,7 @@ class App:
         return {"version": __version__, "repo": REPO, "agents": agents, "place": self.hub.place(), "missions": self.hub.missions(),
                 "providers": self.hub.lendable()[1], "settings": s, "limits": self.hub.limits(), "has_archived": bool(self.db.val("SELECT 1 FROM missions WHERE archived=1")), "quota": self.hub.quotas(),
                 "accounts": self.hub.account_list(), "vendors": vendors.NOW["as_of"], "host_status": self.usage.remote_status, "windows": WINDOWS,
-                "me": {"id": "", "name": pl.my_name(), "host": True}, "people": pl.listing(), "waiting": pl.waiting(), "team_on": bool(pl.server), "public_on": bool(pl.server and pl.conf()["public"]),
+                "me": {"id": "", "name": pl.my_name(), "host": True}, "people": pl.listing(), "waiting": pl.waiting(), "team_on": bool(pl.server), "public": dict(pl.public.view(), wanted=bool(pl.server and pl.conf()["public"])),
                 "teams": self.hub.teams.listing(), "stale": built() != self.built, "restarts": True, "update": self.news.get(),
                 "ask_icon": not self.db.get_setting("icon_asked", False) and desktop() and not shortcut.on()}
 
@@ -168,7 +168,7 @@ class App:
         if key == ("PATCH", "", 0):
             pl.configure(body)
         elif key == ("POST", "invite", 1):
-            return pl.invite(body.get("uses") or 1, body.get("days") or 7, body.get("readonly"), body.get("approve"), [str(x) for x in body.get("missions") or []])
+            return pl.invite(body.get("uses") or 1, body.get("days") or 7, body.get("readonly"), body.get("approve"), [str(x) for x in body.get("missions") or []], body.get("opener"))
         elif key == ("POST", "accept", 2):
             pl.accept(rest[1])
         elif key == ("POST", "again", 2):
@@ -183,7 +183,10 @@ class App:
         elif key == ("PATCH", "share", 1):
             self.hub.share(str(body.get("agent")), body.get("on"), {k: body[k] for k in ("cap", "tokens", "lines") if k in body}, body.get("allow"))
         elif method == "PATCH" and len(rest) == 1:
-            pl.set_readonly(rest[0], body["readonly"])
+            if "opener" in body:
+                pl.set_opener(rest[0], body["opener"])
+            if "readonly" in body:
+                pl.set_readonly(rest[0], body["readonly"], str(body.get("mission") or ""))
         elif key == ("GET", "usage", 1):
             return pl.report(int(q.get("days", 7)))
         elif method == "DELETE" and len(rest) == 1:
@@ -1084,6 +1087,7 @@ class GuestHandler(Handler):
             who = pl.auth(self._bearer())
             if who and path != "/link/leave":
                 pl.hold(who)
+                pl.came(who["id"], self.headers.get("Host", ""))
             return self._link(who, path[6:], q) if who else self._error(401, tr("通行證無效"))
         if path == "/api/ping":
             return self._json({"app": "agenthub", "guest": True})
@@ -1109,6 +1113,7 @@ class GuestHandler(Handler):
             return self._error(401, tr("請先登入"))
         pl.hold(who)
         pid = who["id"]
+        pl.came(pid, self.headers.get("Host", ""))
         if path == "/api/events" and self.command == "GET":
             def allow(e):
                 if e is None:
@@ -1120,7 +1125,7 @@ class GuestHandler(Handler):
             finally:
                 pl.look(pid, -1)
         if path == "/api/upload" and self.command == "PUT":
-            if who["readonly"]:
+            if not pl.acts(who):
                 raise Denied(pl.readonly_note())
             return self._upload(q)
         m = re.fullmatch(r"/api/(files|turns)/(\d+)(/file)?", path)

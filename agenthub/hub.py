@@ -625,8 +625,7 @@ class Hub:
                        max_auto_turns=max(1, min(1000, int(d.get("max_auto_turns") or 40))))
         for i in ids:
             self._add_member(mid, i, (d.get("caps") or {}).get(i))
-        for pid in guests:
-            self.db.run("INSERT OR IGNORE INTO mission_people VALUES(?,?)", mid, pid)
+        self._seat(mid, guests, d.get("readers"))
         for aid, x in dict(d.get("models") or {}, **({leader: d["leader_model"]} if d.get("leader_model") else {})).items():       # 只在這個任務換的模型
             if aid in ids and x.get("model"):
                 self.db.update("members", {"mission_id": mid, "agent_id": aid}, model=str(x["model"])[:100], effort=str(x.get("effort") or "")[:12])
@@ -645,6 +644,16 @@ class Hub:
         return [r["id"] for r in self.db.all("""SELECT p.id FROM people p JOIN missions m ON m.id=? WHERE p.removed=0
             AND (p.id=m.creator OR p.id IN (SELECT person FROM mission_people WHERE mission_id=m.id)) ORDER BY p.id<>m.creator, p.joined""", mid)]
 
+    def _seat(self, mid, pids, readers=None):
+        """加進參加名單。readers：在這個任務裡只能看的人；沒說的話，照邀請他的時候決定的。"""
+        for pid in pids:
+            look = pid in readers if readers is not None else self.people.person(pid)["readonly"]
+            self.db.run("INSERT OR IGNORE INTO mission_people(mission_id, person, readonly) VALUES(?,?,?)", mid, pid, int(bool(look)))
+
+    def readers(self, mid):
+        """在這個任務裡是唯讀的組員。"""
+        return [r["person"] for r in self.db.all("SELECT person FROM mission_people WHERE mission_id=? AND readonly=1", mid)]
+
     def let_in(self, mid, pids):
         """讓這些人參加。原本只有自己看得到的任務，從這時候起他們看得到內容。"""
         have = self.participants(mid)
@@ -652,8 +661,7 @@ class Hub:
         if not new:
             return
         self._no_live([x["agent_id"] for x in self.members(mid)])
-        for pid in new:
-            self.db.run("INSERT OR IGNORE INTO mission_people VALUES(?,?)", mid, pid)
+        self._seat(mid, new)
         self.db.update("missions", {"id": mid}, team=1, updated=now())
         self._system(mid, tr("%s 可以看到這個任務，也能一起討論了。") % listed(self.people.name(p) for p in new))
         self._changed(mid)
@@ -914,6 +922,9 @@ class Hub:
             self._no_live(crew)
         if "people" in d or "team" in d:
             self._set_guests(mid, self._guests(d, []))
+        if "readers" in d:
+            for pid in self.participants(mid):
+                self.people.set_readonly(pid, pid in (d["readers"] or []), mid)
         if "max_auto_turns" in d:
             kw["max_auto_turns"] = max(1, min(1000, int(d["max_auto_turns"])))
         if "rules" in d and d["rules"].strip() != (m["rules"] or "").strip():
@@ -1603,7 +1614,8 @@ class Hub:
             r, touched = Result(False, error=str(e), kind="error"), []
         except Exception as e:
             log.error("turn %s: %s", c.turn_id, traceback.format_exc())
-            r, touched = Result(False, error=isinstance(e, OSError) and filelib.trouble(e) or tr("指揮台內部錯誤：%s") % e, kind="error"), []
+            gone = isinstance(e, OSError) and hasattr(ad, "find") and not shutil.which(c.agent["config"].get("path") or ad.find() or "")          # 程式還沒裝，或被移除了
+            r, touched = Result(False, error=gone and tr("這台電腦上找不到 %s，可能還沒安裝或已經移除。裝好後再按「重試」。") % ad.label or isinstance(e, OSError) and filelib.trouble(e) or tr("指揮台內部錯誤：%s") % e, kind="error"), []
         with self.lock:
             self.tokens.pop(c.token, None)
         try:
@@ -2246,6 +2258,7 @@ class Hub:
         for m in rows:
             m.pop("rules")
             m["by"], m["people"] = self.people.name(m["creator"]), self.participants(m["id"]) if m["team"] else []
+            m["readers"] = self.readers(m["id"]) if m["team"] else []
             m["running"] = sum(1 for k in list(self.running) if k[0] == m["id"])
             m["errors"] = self.db.val("SELECT count(*) FROM members WHERE mission_id=? AND state IN ('error','blocked')", m["id"])
             m["crew"] = []
@@ -2285,7 +2298,7 @@ class Hub:
         ids = [t["id"] for t in turns if t["status"] == "running"]
         acts = {i: self.db.all("SELECT * FROM (SELECT * FROM activity WHERE turn_id=? ORDER BY id DESC LIMIT 6) ORDER BY id", i) for i in ids}
         s, limited = self.spent(mid), self.task_quota(self.members(mid))
-        return {"quota": limited, "mission": dict(m, spent=self.bill(mid), budget_usd=self.budget(m), extra_used=self.extra(mid)[1], tokens=[s[1], s[2], s[3]], people=self.participants(mid) if m["team"] else []), "members": members,
+        return {"quota": limited, "mission": dict(m, spent=self.bill(mid), budget_usd=self.budget(m), extra_used=self.extra(mid)[1], tokens=[s[1], s[2], s[3]], people=self.participants(mid) if m["team"] else [], readers=self.readers(mid) if m["team"] else []), "members": members,
                 "messages": [_unpack(x, "files", "meta") for x in self._local(msgs, "body")],
                 "total_messages": self.db.val("SELECT count(*) FROM messages WHERE " + only, *mark), "steps": steps,
                 "tasks": self._local(self.db.all("SELECT * FROM tasks WHERE mission_id=? ORDER BY id", mid), "note"),

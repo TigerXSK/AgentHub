@@ -1,14 +1,14 @@
 // 進入點：登入、共用狀態、路由、側欄、搜尋、即時事件。
-import { h, fill, api, localApi, spaceApi, url, SPACE, act, icon, toast, bytes, toggle, withHelp, avatar, brand, kinds, shades, button, menu, dialog, confirmBox, closeMenus, segments, onBack, touch } from "./ui.js";
+import { h, fill, api, localApi, spaceApi, url, SPACE, act, icon, toast, bytes, toggle, withHelp, avatar, brand, kinds, shades, button, menu, dialog, confirmBox, closeMenus, segments, onBack, touch, copyText } from "./ui.js";
 import { missionView } from "./mission.js";
 import { newView } from "./create.js";
 import { usageView } from "./usage.js";
 import { teamView, welcomeView } from "./team.js";
-import { peopleView, joinDialog } from "./people.js";
+import { peopleView, joinDialog, closePublic } from "./people.js";
 import { settingsView } from "./settings.js";
 import { mustRestart, restart, shutdown, update } from "./power.js";
 import { quotaBox, readNow, stale } from "./quota.js";
-import { endTour, tour } from "./home.js";
+import { endTour, teamHome, tour } from "./home.js";
 import { addDialog } from "./roster.js";
 import { AUTO, CHOICE, LANG, LANGS, tr } from "./words.js";
 
@@ -87,8 +87,12 @@ function route() {
   else if (page === "team" && S.me.host) view = teamView();
   else if (page === "people") view = peopleView();
   else if (page === "settings" && S.me.host) view = settingsView();
-  else view = newView();
+  else if (!page && !S.me.host && S.missions.length) {        // 受邀進來的人，先看到他被邀請的任務
+    if (S.missions.length > 1) view = teamHome();
+    else { history.replaceState(null, "", "#/m/" + S.missions[0].id); view = missionView(S.missions[0].id); }
+  } else view = newView();
   fill(main, view.el);
+  if (guest && !localStorage.kept) keepSoon();
   main.scrollTop = 0;
   main.focus({ preventScroll: true });
   title(view.title);
@@ -173,14 +177,18 @@ function sideGrip() {
   set(Number(localStorage.sideW) || 0);
   document.body.append(grip);
 }
-export const canManage = (m) => S.me.host || !S.me.readonly && (m.creator || "") === S.me.id;
+/** 我能不能開新任務：自己的 AgentHub 一定可以；在別人的團隊裡要對方允許。對方是舊版時，只分唯讀和不是。 */
+export const mayOpen = () => S.me.host || (S.me.opener ?? !S.me.readonly);
+/** 我在這個任務裡是不是只能看。身分是每個任務分開的；對方是舊版時，整個團隊共用一種。 */
+export const watching = (m) => !S.me.host && !!(m?.readonly ?? S.me.readonly);
+export const canManage = (m) => S.me.host || !watching(m) && (m.creator || "") === S.me.id;
 
 export function drawSide() {
   const here = location.hash || "#/", folded = document.body.classList.contains("folded");
   const at = (href) => (here === href || href === "#/new" && (here === "#/" || here === "") ? "page" : null);
   // 我開的，和別人開、我參加的。space 是任務在哪一邊，空字串是自己電腦上的
   const spot = (m, space, ro) => ({ m, space, ro, mine: (m.creator || "") === (SPACE || S.me.host ? space : S.me.id), here: space === SPACE });
-  const rows = (list) => [...list.map((m) => spot(m, SPACE, S.me.readonly)), ...others.flatMap((t) => t.missions.map((m) => spot(m, t.id, t.readonly)))].sort((a, b) => b.m.updated - a.m.updated);
+  const rows = (list) => [...list.map((m) => spot(m, SPACE, watching(m))), ...others.flatMap((t) => t.missions.map((m) => spot(m, t.id, !!t.id && (m.readonly ?? t.readonly))))].sort((a, b) => b.m.updated - a.m.updated);
   const item = (x) => [row(x), opened().includes(x.m.id) && crew(x)];
   const row = ({ m, space, ro, mine, here }) => h("div", { class: "item" }, m.crew && h("button", { type: "button", class: "fold", "aria-expanded": String(opened().includes(m.id)), "aria-label": tr("{0} 的 agent", m.title), title: opened().includes(m.id) ? tr("收起") : tr("看這個任務裡的 agent"), onclick: () => {
     localStorage.openTasks = JSON.stringify(opened().includes(m.id) ? opened().filter((i) => i !== m.id) : [m.id, ...opened()].slice(0, 40)); drawSide();
@@ -200,17 +208,17 @@ export function drawSide() {
     h("div", { class: "brand" }, h("img", { src: "/icon.svg", alt: "" }), h("span", { class: "grow" }, "AgentHub"),
       h("button", { class: "bare", type: "button", "aria-label": tr("搜尋"), title: tr("搜尋（Ctrl+K）"), onclick: search }, icon("search")),
       h("button", { class: "bare", type: "button", "aria-label": tr("收起側欄"), title: tr("收起側欄（Ctrl+B）"), onclick: fold }, icon("side"))),
-    h("nav", { "aria-label": tr("主要") }, !S.me.readonly && h("a", { href: "#/new", class: "new", "aria-current": at("#/new"), title: tr("新任務（Ctrl+Shift+O）") }, h("i", {}, icon("plus", 16)), tr("新任務")),
+    h("nav", { "aria-label": tr("主要") }, mayOpen() && h("a", { href: "#/new", class: "new", "aria-current": at("#/new"), title: tr("新任務（Ctrl+Shift+O）") }, h("i", {}, icon("plus", 16)), tr("新任務")),
       NAV().map(([href, label, ic, title]) => h("a", { href, title, "aria-current": at(href) }, icon(ic), label, href === "#/people" && S.waiting?.length > 0 && h("span", { class: "badge", title: tr("有 {0} 個人等你同意加入", S.waiting.length) }, S.waiting.length)))),
     h("div", { class: "missions" },
       all.length ? [mine.length > 0 && h("h2", {}, joined.length || shared() ? tr("我開的") : tr("最近")), mine.map(item), joined.length > 0 && h("h2", {}, tr("我參加的")), joined.map(item)] : [h("h2", {}, tr("最近")), h("small", {}, S.me.host ? tr("開始後的任務會列在這裡") : tr("加你進去的任務會列在這裡"))],
-      archived ? [withHelp(h("h2", {}, tr("已封存")), [tr("封存只是把任務收起來。對話和檔案都還在，按標題就能看。"), tr("按右邊的「⋯」可以取消封存，或永久刪除。")]), archived.length ? archived.map((m) => item(spot(m, SPACE, S.me.readonly))) : h("small", {}, tr("沒有封存的任務")),
+      archived ? [withHelp(h("h2", {}, tr("已封存")), [tr("封存只是把任務收起來。對話和檔案都還在，按標題就能看。"), tr("按右邊的「⋯」可以取消封存，或永久刪除。")]), archived.length ? archived.map((m) => item(spot(m, SPACE, watching(m)))) : h("small", {}, tr("沒有封存的任務")),
         h("button", { type: "button", class: "link", onclick: () => { archived = null; drawSide(); } }, tr("收起已封存"))]
         : (S.missions.length > 0 || S.has_archived) && h("button", { type: "button", class: "link", onclick: async () => { archived = await api("GET", "missions?archived=1").catch(() => []); drawSide(); } }, tr("顯示已封存"))),
     S.stale && S.me.host && h("div", { class: "note stale" }, icon("refresh", 16), h("span", { class: "grow" }, tr("AgentHub 已更新")), button(tr("重新啟動"), () => restart(), { class: "tiny" })),
     S.update && !S.stale && S.me.host && h("div", { class: "note stale" }, icon("down2", 16), h("span", { class: "grow" }, tr("有新版 {0}", S.update)), h("span", { class: "both" }, button(tr("更新"), (e) => update(e.currentTarget), { class: "tiny primary" }),
       h("button", { type: "button", class: "bare", "aria-label": tr("這一版先不要提醒"), title: tr("這一版先不要提醒"), onclick: () => act(null, () => localApi("POST", "update", { hide: S.update })) }, icon("x", 14)))),
-    S.public_on && S.me.host && h("div", { class: "note warn stale", title: tr("網路上任何人都看得到登入畫面。組員都進來了，或暫時不用時，請關掉。") }, icon("globe", 16), h("span", { class: "grow" }, tr("公開網址開著")), button(tr("關掉"), (e) => act(e.currentTarget, async () => { await localApi("PATCH", "people", { public: false }); await refresh(); view?.on?.({ t: "people" }); }, tr("已關掉。在別的地方的組員會離線，重新打開就會連回來。")), { class: "tiny" })),
+    publicNote(),
     quotaBox(),
     h("button", { type: "button", class: "me", "aria-haspopup": "menu", onclick: (e) => account(e.currentTarget) },
       h("span", { class: "face", "aria-hidden": "true" }, [...(S.me.name || tr("我"))][0].toUpperCase()),
@@ -218,6 +226,18 @@ export function drawSide() {
   side.querySelector(".missions").scrollTop = scroll;
   dot();
   side.inert = folded && !side.classList.contains("open");
+}
+/** 公開網址的提醒：寫實際的狀態，不是只看開關。平常可以收成一個小地球；要使用者處理時一定展開。 */
+function publicNote() {
+  const p = S.public;
+  if (!S.me.host || !p?.wanted) return null;
+  const todo = ["approve", "error"].includes(p.state), text = p.state === "approve" ? tr("還差一步：到 Tailscale 按同意") : p.state === "error" ? tr("公開網址沒有開成功") : p.state === "on" && p.ready ? tr("公開網址開著") : tr("正在準備公開網址");
+  const why = p.error || tr("網路上任何人都看得到登入畫面，有邀請才進得來。沒有人要從外網連進來時再關掉。");
+  const small = (on) => { localStorage.publicSmall = on ? "1" : ""; drawSide(); side.querySelector(on ? ".globe" : ".pub .bare")?.focus(); };
+  if (localStorage.publicSmall && !todo) return h("button", { type: "button", class: "bare globe", "aria-label": tr("{0}，按一下展開", text), title: text, onclick: () => small(false) }, icon("globe", 17));
+  const off = (e) => act(e.currentTarget, async () => { if (!await closePublic()) return; await refresh(); view?.on?.({ t: "people" }); toast(tr("公開網址關掉了")); });
+  return h("div", { class: "note warn stale pub", title: why }, icon("globe", 16), h("span", { class: "grow" }, text), h("span", { class: "both" }, p.state === "approve" && h("a", { class: "btn tiny primary", href: p.approve, target: "_blank", rel: "noopener" }, tr("去按同意")), p.state === "error" && button(tr("看原因"), () => go("#/people"), { class: "tiny" }), button(tr("關掉"), off, { class: "tiny" }),
+    !todo && h("button", { type: "button", class: "bare", "aria-label": tr("收小"), title: tr("收小"), onclick: () => small(true) }, icon("down", 14))));
 }
 /** 側欄收起來時（手機上平常就是），有新版的提示會看不到：在展開側欄的按鈕上點一個圓點。 */
 function dot() {
@@ -265,6 +285,7 @@ function account(btn) {
     local && { label: tr("我的 AgentHub"), note: tr("這台電腦上的任務與 agent"), icon: "chat", checked: !SPACE, onclick: () => { if (SPACE) location.href = "/"; } },
     ...(local ? S.teams : []).map((t) => ({ label: tr("{0} 的團隊", t.team), note: t.out ? tr("已經不在這個團隊") : t.online ? tr("我是「{0}」", t.me) : tr("連線中斷，正在重試"), icon: "people", checked: SPACE === t.id, disabled: t.out, onclick: () => { if (SPACE !== t.id) location.href = "/t/" + t.id + "/"; } })),
     local && { label: tr("加入別人的任務…"), icon: "plus", onclick: () => joinDialog() }, local && null,
+    guest && { label: tr("之後怎麼回到這裡"), icon: "link", onclick: () => keep() },
     view?.tour && { label: tr("這一頁怎麼用"), icon: "info", onclick: () => setTimeout(() => tour(view.tour())) }, view?.tour && null,
     { label: tr("跟著系統"), icon: "gear", checked: !cur, onclick: () => setTheme("") }, { label: tr("淺色"), icon: "sun", checked: cur === "light", onclick: () => setTheme("light") }, { label: tr("深色"), icon: "moon", checked: cur === "dark", onclick: () => setTheme("dark") },
     null,
@@ -334,7 +355,7 @@ function search() {
     const draw = () => {
       const q = input.value.trim().toLowerCase(), hit = (t) => t.toLowerCase().includes(q);
       const rows = [...S.missions, ...old].filter((m) => hit(m.title)).slice(0, 30).map((m) => ["chat", m.title, m.archived ? tr("已封存") : "", "#/m/" + m.id]);
-      rows.push(...[!S.me.readonly && ["plus", tr("新任務"), "", "#/new"], ...NAV().map(([a, b, c]) => [c, b, "", a]), S.me.host && ["gear", tr("設定"), "", "#/settings"]].filter(Boolean).filter((x) => hit(x[1])));
+      rows.push(...[mayOpen() && ["plus", tr("新任務"), "", "#/new"], ...NAV().map(([a, b, c]) => [c, b, "", a]), S.me.host && ["gear", tr("設定"), "", "#/settings"]].filter(Boolean).filter((x) => hit(x[1])));
       fill(list, rows.map(([ic, t, note, to], i) => h("button", { type: "button", role: "option", "aria-selected": String(i === pos), onclick: () => { close(); go(to); } }, icon(ic), h("span", { class: "grow clip" }, t), note && h("small", {}, note))),
         !rows.length && h("p", { class: "muted" }, tr("找不到「{0}」", input.value)));
       list.children[pos]?.scrollIntoView?.({ block: "nearest" });
@@ -493,7 +514,37 @@ function waiting(why) {
   }, 3000);
 }
 /** 組員直接用瀏覽器進來。點邀請連結的人只要填名字；沒有連結就輸入通行碼，第一次再填名字。 */
-async function passcode() {
+const IOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+/** 是不是通訊軟體裡的瀏覽器：在那裡登入，換到 Safari 或 Chrome 不算數。 */
+const inApp = () => /\bLine\/|FBAN|FBAV|Instagram|MicroMessenger|KakaoTalk|; wv\)/i.test(navigator.userAgent) || (/iPhone|iPad/.test(navigator.userAgent) && !/Safari\//.test(navigator.userAgent) && !navigator.standalone);
+/** 連結只能用一次，所以在通訊軟體裡先問，再用掉。 */
+function outside() {
+  const app = IOS ? "Safari" : "Chrome", link = location.origin + "/#join=" + ticket;
+  fill(main, h("div", { class: "center" }, h("div", { class: "card stack login" }, h("img", { src: "/icon.svg", alt: "", width: 44, height: 44 }), h("h1", {}, tr("建議用 {0} 打開", app)),
+    h("p", {}, tr("這裡是通訊軟體裡的瀏覽器。在這裡登入，之後從 {0} 打開還要再登入一次。", app)), h("div", { class: "codebox mono" }, link),
+    button(tr("複製連結"), () => copyText(link), { class: "primary big", icon: "copy" }), h("small", {}, tr("複製後貼到 {0} 的網址列。連結還沒有用掉。", app)), button(tr("就在這裡繼續"), () => passcode(true)), languageRow())));
+}
+
+/** 只用瀏覽器加入的人，第一次進來時說一次之後怎麼回來。等第一次的導覽看完，不要疊在一起。 */
+let keeping = 0;
+function keepSoon() {
+  clearInterval(keeping);
+  keeping = setInterval(() => {
+    if (localStorage.kept) return clearInterval(keeping);
+    if (document.querySelector("dialog[open], .coach, .menu:not(.cmds)") || (view?.tour && !localStorage.toured)) return;
+    clearInterval(keeping); keep();
+  }, 900);
+}
+function keep() {
+  localStorage.kept = 1;
+  const how = IOS ? tr("按分享圖示，選「加入書籤」。") : /Android/.test(navigator.userAgent) ? tr("按瀏覽器的「⋮」，再按星號。") : /Mac/.test(navigator.platform) ? tr("按 ⌘D。") : tr("按 Ctrl+D。"), at = location.hostname;
+  return dialog(tr("之後怎麼回到這裡？"), (close) => [h("p", {}, tr("把這一頁加到書籤，之後從那裡打開，不用再登入。"), " ", h("b", {}, how)),
+    h("small", {}, (at.endsWith(".ts.net") ? tr("這個網址不會變。") : /^[\d.]+$/.test(at) ? tr("這個網址只有在同一個網路才打得開。") : ""), tr("30 天沒有打開會自動登出，到時候請「{0}」給你登入連結。", S.team_name)),
+    h("footer", {}, button(tr("複製網址"), () => copyText(location.origin + "/"), { icon: "copy" }), button(tr("知道了"), () => close(), { class: "primary" }))], { class: "small" });
+}
+
+async function passcode(here) {
+  if (ticket && !here && inApp()) return outside();
   let team = "", bad = "";
   if (ticket) {
     try {

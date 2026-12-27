@@ -2272,8 +2272,8 @@
 "用的是大家提供的 agent 和額度": "Uses the agents and quota that people share",
 "都不勾也可以，之後在「組員」頁隨時能改。": "You can leave these off and change it any time on the Teammates page.",
 "團隊裡還沒有 agent，要等有人提供，任務才能開始。": "The team has no agents yet. Tasks can start once someone offers one.",
-"這份邀請是唯讀：可以看進度，不能下指令。": "This invite is view only: they can follow progress but can't give instructions.",
-"可以看進度、下指令，做事的是你和其他組員提供的 agent，用的是提供者的額度。": "They can follow progress and give instructions. The work is done by agents that you and other teammates offer, using the owner's quota.",
+"這份邀請是唯讀：可以看進度，不能下指令。": "This invite is view only: they can follow progress but can't give instructions. ",
+"可以看進度、下指令，做事的是你和其他組員提供的 agent，用的是提供者的額度。": "They can follow progress and give instructions. The work is done by agents that you and other teammates offer, using the owner's quota. ",
 "每個任務有自己的組員。這裡也看得到他們提供的 agent。": "Each task has its own teammates. You can also see the agents they offer here.",
 "把邀請傳給對方，他就能進來看進度、下指令，也能讓他自己的 agent 一起做事。": "Send someone an invite and they can follow progress, give instructions, and let their own agents work with you.",
 "組員現在還不能請 agent 做事，因為團隊裡沒有人提供 agent。": "Teammates can't ask agents to do anything yet, because no one on the team is offering one.",
@@ -2368,5 +2368,7 @@
 "頭尾兩天都算": "Both days included",
 "自選日期": "Pick dates",
 "{0} 每小時的": "{0} by hour: ",
-"日期不對，請重新選一次。": "That date isn't valid. Pick it again."
+"日期不對，請重新選一次。": "That date isn't valid. Pick it again.",
+"只複製通行碼": "Copy passcode only",
+"通行碼是連結最後的 16 碼。已經打開登入畫面的話，輸入它就好。": "The passcode is the last 16 characters of the link. If the sign-in page is already open, just enter it there."
 }

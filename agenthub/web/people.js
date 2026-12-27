@@ -48,9 +48,11 @@ const agentBox = (text) => [h("div", { class: "codebox", style: { "white-space":
 /** 登入連結：進來還是同一個人。p 省略時是給自己的其他裝置。 */
 async function loginLink(p) {
   const r = await act(null, () => api("POST", p ? "people/again/" + p.id : "people/again"));
-  if (r) await dialog(p ? tr("給 {0} 的登入連結", p.name) : tr("在別的裝置登入"), (close) => [h("p", {}, tr("{0}點開就是「{1}」，不用再填名字。用一次就失效，{2} 前有效。", (p ? tr("傳給他，") : tr("在另一個裝置")), r.name, day(r.expires))), h("div", { class: "codebox mono" }, r.link), h("small", {}, tr("之前給的、還沒用過的連結已經停用。")),
+  if (r) await dialog(p ? tr("給 {0} 的登入連結", p.name) : tr("在別的裝置登入"), (close) => [h("p", {}, tr("{0}點開就是「{1}」，不用再填名字。用一次就失效，{2} 前有效。", (p ? tr("傳給他，") : tr("在另一個裝置")), r.name, day(r.expires))), h("div", { class: "codebox mono" }, r.link),
+    h("div", { class: "row" }, button(tr("複製連結"), () => copyText(r.link), { class: "primary", icon: "copy" }), button(tr("只複製通行碼"), () => copyText(r.passcode))),
+    h("small", {}, tr("通行碼是連結最後的 16 碼。已經打開登入畫面的話，輸入它就好。"), " ", tr("之前給的、還沒用過的連結已經停用。")),
     toggle(tr("其他瀏覽器一起登出"), false, (on) => act(null, () => api("PATCH", p ? "people/again/" + p.id : "people/again", { solo: on })), tr("用了這個連結才會登出。不打開的話，已經登入的裝置都還能繼續用。")),
-    h("footer", {}, button(tr("複製連結"), () => copyText(r.link), { icon: "copy" }), button(tr("完成"), () => close(), { class: "primary" }))], { class: "small" });
+    h("footer", {}, button(tr("完成"), () => close()))], { class: "small" });
 }
 
 /** 對方現在是哪一種情況：決定要傳什麼給他。 */
@@ -121,7 +123,7 @@ function inviteDialog(v, done, mission = null) {
         agent: () => [h("p", {}, tr("把這段話傳給{0}，請他貼給自己的 Claude Code 或 Codex。agent 會自己抓程式，再讓他選要在瀏覽器裡點，還是在對話裡回答。沒有瀏覽器的伺服器也可以，完成後會給他一個網頁連結。", who)), agentBox(forAgent(S.me.name, r.code))],
         hub: () => [h("p", {}, tr("把邀請碼傳給{0}，請他在自己的 AgentHub 按左下角的名字，選「加入別人的任務」，再貼上。", who)), h("div", { class: "codebox mono" }, r.code), h("div", { class: "row" }, button(tr("複製邀請碼"), () => copyText(r.code), { class: "primary", icon: "copy" }))],
         web: () => [h("p", {}, tr("把這個連結傳給{0}，點開、填名字就進來了，不用安裝，也不用註冊。{1}之後想帶自己的 agent，在「組員」頁就能加。", who, (r.readonly ? tr("這份邀請是唯讀：可以看進度，不能下指令。") : tr("可以看進度、下指令，做事的是你和其他組員提供的 agent，用的是提供者的額度。")))),
-          h("div", { class: "codebox mono" }, r.link), h("div", { class: "row" }, button(tr("複製邀請訊息"), () => copyText(msg), { class: "primary", icon: "copy" }), button(tr("只複製連結"), () => copyText(r.link))),
+          h("div", { class: "codebox mono" }, r.link), h("div", { class: "row" }, button(tr("複製邀請訊息"), () => copyText(msg), { class: "primary", icon: "copy" }), button(tr("只複製連結"), () => copyText(r.link)), button(tr("只複製通行碼"), () => copyText(r.passcode))),
           h("details", {}, h("summary", { class: "muted" }, tr("連結打不開的時候")), h("div", { class: "stack tight", style: { "margin-top": "10px" } }, h("small", {}, tr("請他自己打開這個網址，再輸入通行碼。和上面的連結是同一份邀請。")),
             r.urls.length ? r.urls.map((u) => h("div", { class: "cmd" }, h("code", {}, u), h("button", { type: "button", class: "bare", "aria-label": tr("複製網址"), title: tr("複製"), onclick: () => copyText(u) }, icon("copy", 16)))) : h("p", { class: "note warn" }, icon("alert"), tr("找不到其他人連得到的位址，請檢查這台電腦的網路。")), h("div", { class: "big-code mono" }, r.passcode)))],
       };

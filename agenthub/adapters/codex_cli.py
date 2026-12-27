@@ -116,7 +116,15 @@ class Codex(Adapter):
         who, lim = who.get("account") or {}, lim.get("rateLimits") or {}
         win = [{"min": w.get("windowDurationMins"), "used": w["usedPercent"], "resets": w.get("resetsAt")}
                for w in (lim.get("primary"), lim.get("secondary")) if w and w.get("usedPercent") is not None]
-        return {"windows": win, "who": who.get("email") or "", "plan": lim.get("planType") or who.get("planType")} if win or who else None
+        out = {"windows": win, "who": who.get("email") or "", "plan": lim.get("planType") or who.get("planType")}
+        c = lim.get("credits")
+        if isinstance(c, dict):
+            try:
+                left = float(c.get("balance") or 0)
+            except (TypeError, ValueError):
+                left = None
+            out["extra"] = {"on": bool(c.get("hasCredits") or c.get("unlimited")), "used": None, "limit": None, "balance": left}
+        return out if win or who else None
 
     def models(self, config=None):
         return vendors.models(self.id)

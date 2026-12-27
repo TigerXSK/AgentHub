@@ -70,6 +70,7 @@ class Ctx:
         self.read = self.stalled = False
         self.waiting = False         # 這回合問了使用者或隊友，任務還沒做完
         self.base = (0, 0, 0, 0)
+        self.mark = 0                # 已經看過的花費；之後增加的，要看是不是算在加購額度上
         self.split = bool(mission["split"]) and not agent["owner"]          # 他有自己的 git 分支
         self.cwd = mission["project_dir"] or member["dir"]        # 用分支時，開工前會換成他自己的那一份
         self.job = self.focus = ""   # job="compact"：這一回合只壓縮對話，focus 是要保留的重點
@@ -244,7 +245,7 @@ class Hub:
             out.append(dict(a, models=models, asked=asked, plan=self.plan(a["provider"], a["id"])))
         return out
 
-    def read_quota(self, only=None, keys=None):
+    def read_quota(self, only=None, keys=None, wait=False):
         """問每個登入的帳號用掉多少訂閱額度。不花額度，也不用等 agent 跑過。"""
         def one(pid, acc):
             ad, d = self.adapters[pid], self.detected[pid]
@@ -254,11 +255,11 @@ class Hub:
                 log.warning("quota %s: %s", pid, e)
                 r = None
             old = self.quota.get((pid, acc), {})
-            self.quota[(pid, acc)] = {"plan": (r or {}).get("plan") or old.get("plan", ""), "ts": now(), "ok": bool(r and r["windows"]), "who": (r or {}).get("who") or old.get("who", ""),
+            self.quota[(pid, acc)] = {"plan": (r or {}).get("plan") or old.get("plan", ""), "ts": now(), "ok": bool(r and r["windows"]), "who": (r or {}).get("who") or old.get("who", ""), "extra": (r or {}).get("extra", old.get("extra")),
                                       "miss": 0 if r and r["windows"] else min(9, old.get("miss", 0) + 1)}
             if r and r["windows"]:
                 self.usage.set_limits(ad.usage_source, r["windows"], now(), r.get("plan"), acc)
-        if not self.asking.acquire(blocking=False):
+        if not self.asking.acquire(blocking=wait):
             return
         try:
             ts = [threading.Thread(target=one, args=(q["source"], q["account"]), daemon=True) for q in self.quotas()
@@ -306,8 +307,13 @@ class Hub:
             for acc, x in [("", d)] + [(a["id"], a) for a in self.accounts.list() if a["provider"] == pid]:
                 q = self.quota.get((pid, acc), {})
                 mail = next((w for w in str(x.get("detail") or "").split("・") if "@" in w), "")
-                out.append({"source": pid, "account": acc, "login": x.get("login"), "plan": self.plan(pid, acc), "who": mail or q.get("who", ""), "ts": q.get("ts", 0), "ok": q.get("ok", False)})
+                out.append({"source": pid, "account": acc, "login": x.get("login"), "plan": self.plan(pid, acc), "who": mail or q.get("who", ""), "ts": q.get("ts", 0), "ok": q.get("ok", False), "extra": q.get("extra")})
         return out
+
+    def extra_on(self, pid, acc):
+        """這個帳號有沒有開加購額度；讀不到是 None。"""
+        x = self.quota.get((pid, acc), {}).get("extra")
+        return x["on"] if x else None
 
     def providers(self):
         out = []
@@ -330,6 +336,8 @@ class Hub:
         rows = [_agent(a) for a in self.db.all("SELECT * FROM agents WHERE archived=0 OR ? ORDER BY ord, created", int(archived))]
         for a in rows:
             a["away"] = self.adapters["live"].away(a["id"]) if a["provider"] == "live" else ""
+            if a["owner"] and a["remote"] and not a["remote"].get("told"):          # 舊版沒有說怎麼付費，自己判斷
+                a["remote"]["meter"] = self.pays(dict(a, account=a["config"].get("account", "")))
         return rows
 
     def share(self, aid, on, limit=None, allow=None):
@@ -365,7 +373,24 @@ class Hub:
         """任務裡的這個 agent 花的是什麼：percent 訂閱額度、money 按量付費、tokens 讀不到額度、free 不用錢。只有按量付費的才談金額。"""
         if m["provider"] in FREE:
             return "free"
-        return (m["remote"] or {}).get("meter") or "money" if m["owner"] else self.meter({"provider": m["provider"], "config": {"account": m["account"]}})
+        if not m["owner"]:
+            return self.meter({"provider": m["provider"], "config": {"account": m["account"]}})
+        told = (m["remote"] or {}).get("meter")
+        if told in ("percent", "tokens") or told == "money" and "told" in m["remote"]:
+            return told
+        # 他的 AgentHub 是舊版，不會說怎麼付費：讀得到訂閱上限就是訂閱制，不要當成用 API key
+        src = self.adapters[m["provider"]].usage_source
+        if src and any((r["source"], r["account"]) == (src, m["account"]) for r in self.usage.limits()):
+            return "percent"
+        return "money" if m["provider"].startswith("api-") else "tokens"
+
+    def billed(self, m):
+        """「最多花多少錢」管不管這個 agent：只管按量付費的，和示範用的。"""
+        return self.pays(m) == "money" or m["provider"] == "demo"
+
+    def budget(self, mission):
+        """任務的金額上限。只有訂閱制的 agent 時沒有用處，回 None。"""
+        return mission["budget_usd"] if any(self.billed(m) for m in self.members(mission["id"])) else None
 
     def _used(self, m, cap=None):
         """這個 agent 在任務裡用了多少，寫給 leader 看。"""
@@ -927,6 +952,8 @@ class Hub:
 
     def update_member(self, mid, aid, d):
         kw = {}
+        if "extra" in d:
+            self.allow_extra(mid, aid, d["extra"])
         if "cap_usd" in d:
             kw["cap_usd"] = _money(d["cap_usd"])
             kw["warned"] = 0
@@ -1229,14 +1256,12 @@ class Hub:
         return min(caps) if caps else None
 
     def bill(self, mid):
-        """任務的金額。同時有訂閱和按量付費的 agent 時，只算按量付費的。"""
-        kinds = {m["agent_id"]: self.pays(m) for m in self.members(mid)}
-        paid = [a for a, k in kinds.items() if k == "money"]
-        return sum(self.spent(mid, a)[0] for a in paid) if paid and {"percent", "tokens"} & set(kinds.values()) else self.spent(mid)[0]
+        """任務的金額。有按量付費的 agent 時只算他們的；全部都是訂閱制時，是照牌價換算的參考。"""
+        paid = [m["agent_id"] for m in self.members(mid) if self.billed(m)]
+        return sum(self.spent(mid, a)[0] for a in paid) if paid else self.spent(mid)[0]
 
     def _over_budget(self, mission, mem):
-        mixed = mission["budget_usd"] is not None and self.pays(mem) in ("percent", "tokens") and any(self.pays(m) == "money" for m in self.members(mission["id"]))
-        if mission["budget_usd"] is not None and not mixed and self.bill(mission["id"]) >= mission["budget_usd"]:
+        if mission["budget_usd"] is not None and self.billed(mem) and self.bill(mission["id"]) >= mission["budget_usd"]:
             return tr("整個任務的預算 %s 已用完。") % _usd(mission["budget_usd"])
         cap = self._cap(mem)
         if cap is not None and self.spent(mission["id"], mem["agent_id"])[0] >= cap:
@@ -1267,26 +1292,84 @@ class Hub:
 
     def _limit_why(self, mem):
         """訂閱額度超過保護線時的說明；還能用就回傳空字串。"""
-        rows = quota.over(self._rows(mem), self._limit_line(mem), self._lines(mem))
-        if not rows or still(self.limit_ok, (mem["mission_id"], mem["agent_id"])):
+        rows = self._held(mem, self._rows(mem))
+        if not rows:
             return ""
         r = max(rows, key=lambda r: r["used"])
         who = self.adapters[mem["provider"]].label + (tr("（%s）") % self.account_name(mem["account"]) if mem["account"] else "")
+        if r["used"] >= 100 and not mem["owner"]:
+            if mem["extra"]:
+                return tr("%s 的加購額度花到這個任務的上限了。") % who                  # 不寫金額：組員也看得到這一句
+            return tr("%s 的「%s」額度用完了。") % (who, quota.win_name(r["win"]))
         if not r["lent"] and r["line"] == self.db.val("SELECT stop_pct FROM missions WHERE id=?", mem["mission_id"]):
             return tr("%s 的「%s」額度已用 %.0f%%，到了這個任務設的停止線 %g%%。") % (who, quota.win_name(r["win"]), r["used"], r["line"])
         return (tr("%s 的「%s」額度已用 %.0f%%，超過%s給別人用的上限 %g%%。") if r["lent"] else tr("%s 的「%s」額度已用 %.0f%%，超過%s設定的保護線 %g%%。")) % (
             who, quota.win_name(r["win"]), r["used"], self.people.name(mem["owner"]) if mem["owner"] else tr("你"), r["line"])
 
+    def _held(self, mem, rows, late=False):
+        """擋住他的上限（見 quota.held）。組員的 agent 按過繼續之後，由他自己的電腦把關。"""
+        ok = still(self.limit_ok, (mem["mission_id"], mem["agent_id"]))
+        if mem["owner"] and (ok or mem["extra"]):
+            return []
+        return quota.held(rows, self._limit_line(mem), self._lines(mem), late, ok, self.extra(mem["mission_id"]) if mem["extra"] else None, self.extra_on(mem["provider"], mem["account"]))
+
+    def extra(self, mid):
+        """這個任務的加購額度：(最多多少, 已用多少)。只算自己電腦上的 agent；組員的由他自己的電腦管。"""
+        return self.mission(mid)["extra_cap"] or 0, self.db.val("SELECT coalesce(sum(m.extra_usd),0) FROM members m JOIN agents a ON a.id=m.agent_id WHERE m.mission_id=? AND a.owner=''", mid)
+
+    def allow_extra(self, mid, aid, usd):
+        """使用者同意在這個任務用加購額度，最多花 usd；None 是不再用。同一個帳號的 agent 一起算。"""
+        mem = self.member(mid, aid)
+        if not mem or mem["owner"]:
+            raise HubError(tr("找不到這個 agent"))
+        usd, src = _money(usd), self.adapters[mem["provider"]].usage_source
+        if usd is None:
+            self.db.update("missions", {"id": mid}, extra_cap=None)
+            self.db.run("UPDATE members SET extra=0 WHERE mission_id=? AND agent_id IN (SELECT id FROM agents WHERE owner='')", mid)
+            return self._changed(mid)
+        if not src:
+            raise HubError(tr("這個 agent 不是用訂閱額度，沒有加購額度可以用"))
+        if usd <= self.extra(mid)[1]:
+            raise HubError(tr("這個任務已經用了 %s 的加購額度，上限要比它高") % _usd(self.extra(mid)[1]))
+        self.db.update("missions", {"id": mid}, extra_cap=usd)
+        for m in self.members(mid):
+            if not m["owner"] and (m["provider"], m["account"]) == (mem["provider"], mem["account"]):
+                self.db.update("members", {"mission_id": mid, "agent_id": m["agent_id"]}, extra=1)
+                if m["reason"] == "limit" and m["state"] in ("blocked", "error"):
+                    self._set_state(mid, m["agent_id"], "idle", "")
+                    self._requeue(mid, [m["agent_id"]], [m["agent_id"]] if m["state"] == "error" else [])
+        self._system(mid, tr("方案的額度用完之後，%s 可以在這個任務用加購額度，花到設定的上限就停。") % self.adapters[mem["provider"]].label)
+        self._changed(mid)
+
+    def _no_extra(self, pid, acc, agreed):
+        """方案用滿了還有新的花費，而手上的資料說沒開加購：可能剛剛才開，馬上再問一次。同意過的一律先記。"""
+        if self.extra_on(pid, acc) is not False:
+            return False
+        self.quota[(pid, acc)]["soon"] = True
+        return not agreed
+
+    def _meter_extra(self, c, spent):
+        """方案的額度用滿之後才增加的花費，記成加購額度。每筆用量進來時看一次，所以是接近、不是分毫不差。"""
+        more, c.mark = spent - c.mark, spent
+        src = self.adapters[c.agent["provider"]].usage_source
+        if c.agent["owner"] or not src or more <= 0:
+            return
+        rows = self.usage.rows(src, c.account, c.member["use_model"])
+        if quota.full(rows) and not self._no_extra(c.agent["provider"], c.account, self.member(*c.key)["extra"]):
+            self.db.run("UPDATE members SET extra_usd=coalesce(extra_usd,0)+? WHERE mission_id=? AND agent_id=?", more, *c.key)
+            self._guard(c, rows)
+
+    def _guard(self, c, rows):
+        if not c.cancel.is_set() and self._held(self.member(*c.key), rows, late=True):
+            c.stop_reason = c.stop_reason or "limit"
+            c.cancel.set()
+
     def _guard_limits(self):
         """正在做的回合可以收尾，但過了停止線和 100% 的中間點就先停，免得把主人的額度用光。重置後會從停下的地方接著做。"""
         for c in list(self.running.values()):
-            if c.agent["owner"] or c.cancel.is_set() or still(self.limit_ok, c.key):
-                continue
             src = self.adapters[c.agent["provider"]].usage_source
-            rows = self.usage.rows(src, c.account, c.member["use_model"]) if src else []
-            if quota.over(rows, self._limit_line(c.member), self._lines(c.member), late=True):
-                c.stop_reason = c.stop_reason or "limit"
-                c.cancel.set()
+            if src and not c.agent["owner"]:
+                self._guard(c, self.usage.rows(src, c.account, c.member["use_model"]))
         self.teams.guard_limits()
 
     def _unlimit(self, mid, mem, text=""):
@@ -1358,7 +1441,7 @@ class Hub:
         back = tr("%s 重置後會自動繼續。") % clock(at) if at else ""
         self._system(mid, text + {"budget": tr("可以提高額度，或改派其他人。"), "share": tr("明天會自動恢復，也可以請他調高，或改派其他人。"),
                                                         "loose": tr("可以改派其他人，或把任務改成只有你看得到。")}.get(
-            reason, (back or tr("可以等額度重置。")) + tr("要現在就用，請按「仍要繼續」。")), "warn")
+            reason, (back or tr("可以等額度重置。")) + (tr("要現在就用，請按「仍要繼續」。") if mem["owner"] or not quota.full(self._rows(mem)) else tr("要現在就用，可以把加購額度的上限調高。") if mem["extra"] else tr("要現在就用，可以用加購額度繼續。"))), "warn")
         if aid != mission["leader_id"]:
             self._tell_leader(mission, mem, text + back)
 
@@ -1440,6 +1523,7 @@ class Hub:
         c = Ctx(mission, mem, agent, msgs)
         c.job, c.focus, c.was = job, focus, (mem["state"], mem["reason"] or "")
         c.base = self.spent(*c.key)
+        c.mark = c.base[0]
         with self.lock:             # 先登記再把訊息標成已送達，中間才不會有一刻看起來像沒事做
             if c.key in self.running:        # 派工和手動壓縮可能剛好同時發生
                 raise HubError(tr("%s 正在工作，請稍後再試。") % agent["name"])
@@ -1725,6 +1809,7 @@ class Hub:
         self.db.update("members", {"mission_id": mid, "agent_id": aid}, spent_usd=s[0], tokens=int(s[1] + s[2] + s[3]),
                        last_activity=now())
         mem, mission = self.member(mid, aid), self.mission(mid)
+        self._meter_extra(c, s[0])
         cap = self._cap(mem)
         if cap and s[0] >= cap * 0.8 and not mem["warned"]:
             self.db.update("members", {"mission_id": mid, "agent_id": aid}, warned=1)
@@ -1813,8 +1898,9 @@ class Hub:
         cap = self._cap(c.member)
         if cap:
             parts.append(tr("你已用 %s，配額 %s") % (_usd(s), _usd(cap)))
-        if c.mission["budget_usd"] is not None and c.is_leader:
-            parts.append(tr("整個任務已用 %s，預算 %s") % (_usd(self.bill(c.mission["id"])), _usd(c.mission["budget_usd"])))
+        most = self.budget(c.mission) if c.is_leader else None
+        if most is not None:
+            parts.append(tr("整個任務已用 %s，預算 %s") % (_usd(self.bill(c.mission["id"])), _usd(most)))
         out = tr("## 額度\n") + tr("；").join(parts) + tr("。") if parts else ""
         mates = self.members(c.mission["id"])
         if c.is_leader and (len({m["owner"] for m in mates}) > 1 or any(self._rows(m) for m in mates)):
@@ -1840,6 +1926,10 @@ class Hub:
         """快到上限的隊友：先提醒 leader，不要等停下來才知道。"""
         out = []
         for m in mates:
+            if m["extra"]:
+                if m["state"] != "blocked" and any(r["used"] >= 90 for r in self._rows(m)):
+                    out.append(tr("%s 的訂閱額度用完後會花加購額度，那是真的要付的錢。大的工作先交給別人。") % m["name"])
+                continue
             near = [x for x in quota.over(self._rows(m), self._limit_line(m) - 10, {k: v - 10 for k, v in (self._lines(m) or {}).items()})]
             if near and m["state"] != "blocked":
                 r = max(near, key=lambda r: r["used"])
@@ -1857,6 +1947,8 @@ class Hub:
         win = self._windows(m)
         if win:
             out.append(tr("訂閱額度") + win)
+        if m["extra"] and quota.full(self._rows(m)):
+            out.append(tr("現在花的是加購額度，要付錢"))
         cap = self._cap(m)
         out.append(tr("這個任務已用 %s%s") % (self._used(m, cap), " / " + _usd(cap) if cap is not None else ""))
         day, today = self.people.day_cap(m)
@@ -1975,8 +2067,8 @@ class Hub:
                 tr("｜訂閱額度") + win if win else "",
                 tr("｜今天還能用 %s") % _usd(max(0, day - today)) if c.mission["team"] and day is not None else ""))
         lines += self._shared_accounts(self.members(mid)) + self._tight(c.mission, self.members(mid))
-        if c.mission["budget_usd"] is not None:
-            lines.append(tr("任務預算：已用 %s / %s") % (_usd(self.bill(mid)), _usd(c.mission["budget_usd"])))
+        if self.budget(c.mission) is not None:
+            lines.append(tr("任務預算：已用 %s / %s") % (_usd(self.bill(mid)), _usd(self.budget(c.mission))))
         ts = self.db.all("SELECT * FROM tasks WHERE mission_id=? ORDER BY id DESC LIMIT 30", mid)
         names = {m["agent_id"]: m["name"] for m in self.members(mid)}
         lines.append(tr("任務：") if ts else tr("還沒有任務。"))
@@ -2100,8 +2192,8 @@ class Hub:
             raise HubError(tr("%s 用的是訂閱方案，不是按金額付費，設金額沒有意義。要省額度，請改派別人、換較省的模型，或把工作拆小。") % m["name"])
         if m["cap_usd"] is not None and usd > m["cap_usd"]:
             raise HubError(tr("使用者給 %s 的上限是 %s，要更高請用 ask_user 請使用者調整") % (m["name"], _usd(m["cap_usd"])))
-        if c.mission["budget_usd"] is not None:
-            room = c.mission["budget_usd"] - self.bill(mid) + m["spent_usd"]
+        if self.budget(c.mission) is not None:
+            room = self.budget(c.mission) - self.bill(mid) + m["spent_usd"]
             if usd > room + 1e-9:
                 raise HubError(tr("任務預算只剩 %s，%s 的配額最多可設 %s") % (_usd(max(0, room - m["spent_usd"])), m["name"], _usd(max(0, room))))
         self.db.update("members", {"mission_id": mid, "agent_id": m["agent_id"]}, alloc_usd=usd, warned=0)
@@ -2171,7 +2263,9 @@ class Hub:
         members = self.members(mid)
         for x in members:
             c = self.running.get((mid, x["agent_id"]))
-            x["cap"], x["pays"] = self._cap(x), self.pays(x)
+            x["cap"], x["pays"], x["billed"] = self._cap(x), self.pays(x), self.billed(x)
+            x["old"] = (x["remote"] or {}).get("told") is False      # 他的 AgentHub 太舊，沒有說怎麼付費
+            x["spent_up"] = bool(quota.full(self._rows(x)))
             x["away"] = "" if c else self.people.unavailable(x)
             x["day_cap"], x["day_used"] = self.people.day_cap(x) if m["team"] else (None, 0)
             x["os"] = (x.pop("remote") or {}).get("os", "")
@@ -2191,7 +2285,7 @@ class Hub:
         ids = [t["id"] for t in turns if t["status"] == "running"]
         acts = {i: self.db.all("SELECT * FROM (SELECT * FROM activity WHERE turn_id=? ORDER BY id DESC LIMIT 6) ORDER BY id", i) for i in ids}
         s, limited = self.spent(mid), self.task_quota(self.members(mid))
-        return {"quota": limited, "mission": dict(m, spent=self.bill(mid), tokens=[s[1], s[2], s[3]], people=self.participants(mid) if m["team"] else []), "members": members,
+        return {"quota": limited, "mission": dict(m, spent=self.bill(mid), budget_usd=self.budget(m), extra_used=self.extra(mid)[1], tokens=[s[1], s[2], s[3]], people=self.participants(mid) if m["team"] else []), "members": members,
                 "messages": [_unpack(x, "files", "meta") for x in self._local(msgs, "body")],
                 "total_messages": self.db.val("SELECT count(*) FROM messages WHERE " + only, *mark), "steps": steps,
                 "tasks": self._local(self.db.all("SELECT * FROM tasks WHERE mission_id=? ORDER BY id", mid), "note"),

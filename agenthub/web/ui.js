@@ -401,11 +401,28 @@ export function moneyInput(value, onchange, placeholder = tr("不限")) {
       onchange: (e) => onchange?.(e.target.value === "" ? null : Number(e.target.value)) }));
 }
 
-/** 訂閱額度用到幾 % 就停。null 是跟著設定頁的停止線走。 */
-export function stopPick(value, line, onchange) {
-  const steps = [...new Set([50, 70, 80, 90, value].filter((v) => v && v < line))].sort((a, b) => a - b);
-  return segments([...steps.map((v) => ({ value: v, label: v + "%" })), { value: null, label: line + "%" }], value && value < line ? value : null, onchange, tr("用到多少就停"));
+/** 訂閱額度用到幾 % 就停：滑桿和輸入方格連動。null 是跟著設定頁的停止線走，也就是拉到最右邊。used 是目前用到多少，會標在滑桿上。 */
+export function stopPick(value, line, onchange, used = null) {
+  const low = Math.min(10, line), now = used === null ? null : Math.round(used), at = (v) => (line > low ? Math.max(0, Math.min(1, (v - low) / (line - low))) : 1);
+  const clean = (v) => Math.max(1, Math.min(line, Math.round(Number(v)) || line));
+  const bar = h("input", { type: "range", min: low, max: line, step: 1, "aria-label": tr("用到多少就停"), oninput: (e) => put(e.target.value, bar) });
+  const box = h("input", { type: "number", inputmode: "numeric", min: 1, max: line, step: 1, "aria-label": tr("用到幾 % 就停"), oninput: (e) => { if (e.target.value && Number(e.target.value) <= line) put(e.target.value, box); }, onchange: (e) => put(e.target.value) });
+  const say = h("small", { role: "status" });
+  const draw = (v, from) => {
+    if (from !== bar) bar.value = v;
+    if (from !== box) box.value = v;
+    bar.style.setProperty("--to", at(v) * 100 + "%");
+    const stop = now !== null && v <= now;
+    say.className = stop ? "hot" : "";
+    fill(say, now === null ? null : stop ? tr("現在已經用了 {0}%，設在這裡會馬上停下來。", now) : tr("現在用了 {0}%。", now));
+  };
+  const put = (raw, from) => { const v = clean(raw); draw(v, from); onchange(v >= line ? null : v); };
+  draw(clean(value && value < line ? value : line));
+  return h("div", { class: "slide" }, h("div", { class: "row" }, h("span", { class: "track" }, bar, now !== null && now >= low && now <= line && h("i", { "aria-hidden": "true", title: tr("現在用了 {0}%。", now), style: { "--at": at(now) } })), h("span", { class: "unit" }, box, h("span", { "aria-hidden": "true" }, "%"))), say);
 }
+/** 停止線的說明，和最高只能設到哪裡。 */
+export const GAP = /^(zh|ja)/.test(LANG) ? "" : " ";         // 兩句話中間：中文不用空格
+export const stopHint = (line, host) => [tr("5 小時、每週等任何一個上限到了就先停，重置後會自動接著做。"), GAP, host ? [tr("最高 {0}%，要再高請改", line), GAP, h("a", { href: "#/settings" }, tr("設定頁的停止線")), tr("。")] : tr("最高 {0}%。", line)];
 
 export function empty(title, text, ...actions) {
   return h("div", { class: "empty" }, h("h3", {}, title), text && h("p", {}, text), actions.length ? h("div", { class: "row" }, actions) : null);

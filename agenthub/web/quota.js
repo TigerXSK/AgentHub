@@ -45,7 +45,7 @@ const bar = (g, l) => meter(l.used / 100, { warn: S.settings.limit_warn / 100, c
 
 const QUOTA = [tr("你付月費的方案，各家都有使用上限。這裡是目前用掉的比例，在 AgentHub 之外用掉的也算在內。"), tr("「每 5 小時」和「每週」是兩個分開的上限，時間到就各自歸零。任何一個用完，就要等它重置；停下來的 agent 會在重置後自動接著做。"), tr("開著這個畫面時每分鐘讀一次，有 agent 在工作時每 30 秒一次，也可以按右邊的箭頭馬上讀。讀取不花 token；對方不給讀時會自動放慢。"), tr("快用完時，AgentHub 會先停下 agent，留一些給你自己用。比例可以在「設定」調整。")];
 /** 馬上重讀。離開一陣子再回到這個畫面時，也會自己讀一次。 */
-export const readNow = () => localApi("POST", "usage/quota", {});
+export const readNow = (source) => localApi("POST", "usage/quota", source ? { now: true, source } : {});
 const newest = () => Math.max(0, ...mine().map((q) => q.ts || 0));
 export const stale = () => S.me.host && S.restarts && Date.now() / 1000 - newest() > 60;
 const WARN = () => home()?.settings || S.settings;
@@ -89,6 +89,11 @@ export function taskQuota(quota, nameOf) {
   });
 }
 
+/** 這幾個 agent 的帳號，目前最高用到幾 %；只管某個模型的上限不算。讀不到是 null。 */
+export function usedNow(agents) {
+  const n = agents.flatMap((a) => (S.limits || []).filter((l) => l.source === a.provider && l.account === (a.account ?? a.config?.account ?? "") && !over(l) && !l.win.includes(":")).map((l) => l.used));
+  return n.length ? Math.max(...n) : null;
+}
 export const quotaTitle = (el) => withHelp(el, QUOTA);
 /** 用量頁和組員頁的大卡片，一個帳號一張。 */
 export function quotaCards(groups) {

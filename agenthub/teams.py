@@ -179,6 +179,9 @@ class Team:
         return self.hub.db.val("SELECT coalesce(sum(cost),0) FROM usage WHERE mission_id=? AND agent_id=? AND ts>=?",
                                "t:" + self.id, aid, day_start())
 
+    def spent(self, aid):
+        return self.hub.db.val("SELECT coalesce(sum(cost),0) FROM usage WHERE mission_id=? AND agent_id=?", "t:" + self.id, aid)
+
     def tokens_today(self, aid):
         return self.hub.db.val("SELECT coalesce(sum(inp+cr+w5+w1+out),0) FROM usage WHERE mission_id=? AND agent_id=? AND ts>=?",
                                "t:" + self.id, aid, day_start())
@@ -313,6 +316,9 @@ class Team:
         return d
 
 
+SAME = object()          # 沒有提到，照原本的
+
+
 class Work:
     """替團隊做的一回合。也當作 MCP 的工作身分：agent 呼叫工具時會轉給對方的指揮台執行。"""
 
@@ -328,7 +334,7 @@ class Work:
         self.sent = {}               # 用量紀錄 -> 已回報的輸出 token 數
         self.lims = {}
         self.cwd = self.dir = ""
-        self.agent = None
+        self.agent, self.model, self.mark = None, "", None
 
     def halt(self, dead=False):
         self.dead = self.dead or dead
@@ -508,7 +514,24 @@ class Work:
                 self.lims[r["win"]] = r["used"]
                 self.push("limits", {k: r[k] for k in ("source", "win", "used", "resets", "ts")})
 
+    def _extra(self):
+        """在這個任務用自己的加購額度：(最多多少, 已用多少)；沒有同意過是 None。"""
+        x = self.team.row.get("extra", {}).get(self.job["mission"]["id"]) or {}
+        return (x["usd"], x["used"]) if self.agent["id"] in x.get("agents", ()) else None
+
+    def _meter(self):
+        """方案的額度用滿之後才增加的花費，記成加購額度（和 hub._meter_extra 一樣）。"""
+        a = self.agent
+        s = self.team.spent(a["id"])
+        more, self.mark = s - (s if self.mark is None else self.mark), s
+        x = self.team.row.get("extra", {}).get(self.job["mission"]["id"])
+        if more > 0 and x and quota.full(self._rows()) and not self.hub._no_extra(a["provider"], a["config"].get("account", ""), True):
+            x["used"] += more
+            self.hub.teams.save()
+            self.guard_limit()
+
     def _check_cap(self):
+        self._meter()
         s, aid = self.team.row["shares"].get(self.agent["id"]) or {}, self.agent["id"]
         cap, most = s.get("cap"), s.get("tokens")
         if (cap is not None and self.team.used_today(aid) >= cap or most is not None and self.team.tokens_today(aid) >= most) and not self.cancel.is_set():
@@ -519,15 +542,25 @@ class Work:
         ok, key = self.team.limit_ok, (self.job["mission"]["id"], self.agent["id"])
         return key in ok and (ok[key] is None or now() < ok[key])
 
-    def _over(self, late=False):
-        """我的訂閱額度裡，到了線的那幾個上限。"""
+    def _rows(self):
         src, a = self.hub.adapters[self.agent["provider"]].usage_source, self.agent
-        rows = self.hub.usage.rows(src, a["config"].get("account", ""), getattr(self, "model", "") or str(self.job.get("model") or a["model"])) if src else []
-        return quota.over(rows, self.hub.setting("limit_stop"), quota.lines(self.team.row["shares"].get(a["id"])), late)
+        return self.hub.usage.rows(src, a["config"].get("account", ""), self.model or str(self.job.get("model") or a["model"])) if src else []
+
+    def _over(self, late=False):
+        """我的訂閱額度裡，擋住他的那幾個上限（見 quota.held）。"""
+        a = self.agent
+        return quota.held(self._rows(), self.hub.setting("limit_stop"), quota.lines(self.team.row["shares"].get(a["id"])), late, self._limit_ok(), self._extra(),
+                          self.hub.extra_on(a["provider"], a["config"].get("account", "")))
+
+    def _out(self):
+        """方案或加購額度真的用完時的說法；只是到停止線就回空字串。不寫金額，那是他自己的事。"""
+        if self._extra():
+            return tr("%s 給這個任務的加購額度花到上限了。")
+        return tr("%s 的訂閱額度用完了。") if quota.full(self._rows()) else ""
 
     def guard_limit(self):
         """和自己任務裡的規則一樣：過了停止線可以收尾，再多就先停下來。"""
-        if self._over(True) and not self.cancel.is_set() and not self._limit_ok():
+        if not self.cancel.is_set() and self._over(True):
             self.over = "limit"
             self.cancel.set()
 
@@ -544,7 +577,7 @@ class Work:
             log.error("team turn %s: %s", self.turn, traceback.format_exc())
             r = Result(False, error=isinstance(e, OSError) and filelib.trouble(e) or tr("AgentHub 內部錯誤：%s") % e, kind="error")
         if self.over:
-            r = Result(False, error=(tr("%s 今天給團隊的額度用完了。") if self.over == "share" else tr("%s 的訂閱額度快用完了，先停下來保留給他自己用。")) % self.team.row["me"], kind=self.over)
+            r = Result(False, error=(tr("%s 今天給團隊的額度用完了。") if self.over == "share" else self._out() or tr("%s 的訂閱額度快用完了，先停下來保留給他自己用。")) % self.team.row["me"], kind=self.over)
         elif self.cancel.is_set() and not r.ok:
             r.kind = "cancelled"
         self.hub.tokens.pop(self.token, None)
@@ -589,8 +622,9 @@ class Work:
         if self.over:
             return Result(False), "", []
         over = self._over()
-        if over and not self._limit_ok():
-            return Result(False, error=tr("%s 的 %s 訂閱額度（%s）已用 %.0f%%，超過他設定的保護線。") % (me, ad.label, quota.win_name(over[0]["win"]), over[0]["used"]), kind="limit"), "", []
+        if over:
+            text = self._out()
+            return Result(False, error=text % me if text else tr("%s 的 %s 訂閱額度（%s）已用 %.0f%%，超過他設定的保護線。") % (me, ad.label, quota.win_name(over[0]["win"]), over[0]["used"]), kind="limit"), "", []
         permission = allowed(a["permission"], (team.row["shares"].get(a["id"]) or {"allow": "read"}).get("allow"))
         why = h.loose(a, permission)         # 對方照理不會派來；派來了也不做，不能默默放行
         if why:
@@ -788,7 +822,7 @@ class Teams:
         r = t.row
         return {"id": t.id, "team": r["team"], "me": r["me"], "readonly": bool(r.get("readonly")), "online": t.online, "error": t.error, "out": t.out, "waiting": t.waiting, "folders": r["folders"], "manual": r["manual"], "passcode": r.get("pass", ""),
                 "shares": {a: dict(s, lines=quota.lines(s), by=self.hub.meter(self.hub.agent(a)) if self.hub.agent(a) else "money", used=t.used_today(a), used_tokens=t.tokens_today(a), permission=allowed((self.hub.agent(a) or {}).get("permission") or "read", s.get("allow"))) for a, s in r["shares"].items()}, "working": len(t.works),
-                "ids": {v: k for k, v in t.ids.items()}}
+                "ids": {v: k for k, v in t.ids.items()}, "extra": {k: {"usd": x["usd"], "used": x["used"]} for k, x in r.get("extra", {}).items()}}
 
     def listing(self):
         return [self.describe(t) for t in list(self.teams.values())]
@@ -799,10 +833,29 @@ class Teams:
                 if w.agent:
                     w.guard_limit()
 
-    def allow_limit(self, tid, mission, hub_agent):
-        """本人在畫面上按了「仍要繼續」。"""
+    def allow_limit(self, tid, mission, hub_agent, extra=SAME):
+        """本人在畫面上按了「仍要繼續」。extra：同意在這個任務用自己的加購額度，最多花多少；None 是不再用。"""
         t = self.get(tid)
         rid = next((k for k, v in t.ids.items() if v == hub_agent), None)
         if rid:
             a, u = self.hub.agent(rid), self.hub.usage
             t.limit_ok[(mission, rid)] = u.limit_until(self.hub.adapters[a["provider"]].usage_source, a["config"].get("account", ""), self.hub.setting("limit_stop"), a["model"], quota.lines(t.row["shares"].get(rid)))
+            rows, acc = t.row.setdefault("extra", {}), a["config"].get("account", "")
+            old = rows.get(mission)
+            if extra is None:
+                rows.pop(mission, None)
+            elif extra is not SAME:
+                from .hub import HubError, _money, _usd
+                usd, used = _money(extra) or 0.0, (old or {}).get("used", 0.0)
+                if usd <= used:
+                    raise HubError(tr("這個任務已經用了 %s 的加購額度，上限要比它高") % _usd(used))
+                same = [r for r in t.row["shares"] if (self.hub.agent(r) or {}).get("provider") == a["provider"] and self.hub.agent(r)["config"].get("account", "") == acc]
+                rows[mission] = {"usd": usd, "used": used, "agents": same or [rid]}
+            self.save()
+            return old
+
+    def undo_extra(self, tid, mission, old):
+        """對方沒有收下，就回到原本的樣子。"""
+        rows = self.get(tid).row.setdefault("extra", {})
+        rows.update({mission: old}) if old else rows.pop(mission, None)
+        self.save()

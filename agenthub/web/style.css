@@ -460,6 +460,18 @@ dialog .row > input:not([type=checkbox], [type=radio]) { flex: 1; }
 .preview.md { white-space: normal; } .preview img, img.preview { max-width: 100%; display: block; }
 .alloc { display: grid; grid-template-columns: minmax(0, 1fr) 90px 128px; gap: 10px 14px; align-items: center; }
 .alloc > .h { font-size: 13px; color: var(--muted); font-weight: 600; }
+.alloc.two { grid-template-columns: minmax(0, 1fr) max-content; } .alloc .used { text-align: right; white-space: nowrap; }
+.pay { display: grid; gap: 14px; } .pay > h3 { font-size: 15px; } .pay + .pay { margin-top: 6px; padding-top: 18px; border-top: 1px solid var(--line2); }
+.slide { display: grid; gap: 4px; } .slide > .row { flex-wrap: nowrap; gap: 14px; } .slide .unit { width: 92px; flex: none; } .slide .hot { color: var(--warn); font-weight: 600; }
+.track { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; min-height: 38px; }
+.track input { width: 100%; margin: 0; height: 28px; background: none; appearance: none; cursor: pointer; }
+.track input:focus-visible { outline: none; } .track input:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 2px; } .track input:focus-visible::-moz-range-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+.track input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--accent) var(--to), color-mix(in srgb, var(--ink) 16%, transparent) var(--to)); }
+.track input::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--accent) var(--to), color-mix(in srgb, var(--ink) 16%, transparent) var(--to)); }
+.track input::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; margin-top: -7px; border-radius: 50%; border: 2px solid var(--panel); background: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.track input::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--panel); background: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.track > i { position: absolute; left: calc(10px + (100% - 20px) * var(--at)); top: 50%; width: 3px; height: 18px; margin: -9px 0 0 -1.5px; border-radius: 2px; background: var(--ink2); pointer-events: none; }
+.budget .extra { color: var(--warn); font-weight: 600; }
 
 /* 第一次使用：團隊首頁、例子、導覽 */
 .going { display: grid; gap: 2px; margin: 0 -10px; } .going a { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: var(--r2); color: inherit; text-decoration: none; min-width: 0; } .going a:hover { background: var(--hover); } .going .ico { color: var(--muted); flex: none; } .going small { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); } .going .good { color: var(--good); } .going .warn { color: var(--warn); } .going .bad { color: var(--bad); }
@@ -489,7 +501,7 @@ dialog .row > input:not([type=checkbox], [type=radio]) { flex: 1; }
   .log { padding: 4px 14px 8px; } .dock { padding: 0 10px 10px; } .start { padding: 60px 14px 40px; } .start h1 { font-size: 24px; }
   .inner .to { max-width: 60%; } .inner .peek { display: none; } .inner .to { flex: 1; }
   .pick, .alloc { grid-template-columns: minmax(0, 1fr); }
-  .alloc { grid-template-columns: minmax(0, 1fr) 110px; } .alloc .used { display: none; }
+  .alloc { grid-template-columns: minmax(0, 1fr) 110px; } .alloc:not(.two) .used { display: none; }
   .btn { min-height: 40px; } .btn.tiny { min-height: 34px; } .send { min-height: 38px; width: 38px; } .bare { min-height: 36px; min-width: 36px; justify-content: center; } .chip .bare { min-height: 0; min-width: 0; } input, textarea, select { font-size: 16px !important; }
 }
 @media (max-width: 560px) { .prices { grid-template-columns: repeat(3, minmax(0, 1fr)); } .prices > :first-child, .prices > .btn { grid-column: 1 / -1; } .budget .muted, .m-head .word, .budget.more .tok { display: none; } .budget > span + span { border-left: 0; padding-left: 0; } .hint { display: none; } }

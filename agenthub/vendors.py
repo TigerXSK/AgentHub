@@ -1,4 +1,4 @@
-"""各家 AI 會變動的資料：價格、模型、方案名稱、額度種類、需要的版本、什麼時候建議壓縮。
+"""各家 AI 會變動的資料：價格、模型、方案名稱、額度種類、額度用完時的說法、需要的版本、什麼時候建議壓縮。
 
 內建的一份是 vendors.json，寫明日期和出處；要更新只換那個檔，不用改程式。設定頁按「更新資料」時，
 從公開的 repository 只抓這一個檔，放在 AgentHub 的資料夾裡，日期比內建的新才用。
@@ -69,6 +69,7 @@ def clean(d):
                 "long": [{"models": _names(r["models"]), "over": _num(r["over"], 1e9), "in": _num(r["in"]), "out": _num(r["out"])} for r in d.get("long") or []],
                 "fast": [{"models": _names(r["models"]), "times": _num(r["times"])} for r in d.get("fast") or []],
                 "vendors": {_text(k): _vendor(v) for k, v in d["vendors"].items()},
+                "limit_words": [_text(x).lower() for x in d.get("limit_words") or [] if len(x) > 7],         # 太短的會認錯
                 "compact": {"tokens": max(20000, _num(d["compact"]["tokens"], 1e9)), "part": min(0.95, max(0.3, _num(d["compact"]["part"])))}}
     except (KeyError, TypeError, AttributeError, IndexError) as e:
         raise DataError(tr("資料格式不對：%s") % e)

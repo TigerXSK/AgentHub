@@ -98,5 +98,6 @@
    "plans": {"free": "Free", "go": "Go", "plus": "Plus", "pro": "Pro", "prolite": "Pro Lite", "team": "Team", "business": "Business", "enterprise": "Enterprise", "edu": "Edu"}
   }
  },
+ "limit_words": ["hit your session limit", "hit your weekly limit", "hit your limit", "hit your fast limit", "hit your monthly spend limit", "reached your fable limit", "reached your opus limit", "reached your sonnet limit", "used your included fable usage"],
  "compact": {"tokens": 200000, "part": 0.7}
 }

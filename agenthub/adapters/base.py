@@ -8,6 +8,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
+from .. import vendors
 from ..i18n import tr
 
 WINDOWS = os.name == "nt"
@@ -83,7 +84,9 @@ class Adapter:
         return None
 
     def quota(self, exe, home=""):
-        """問現在的訂閱額度，不能花掉額度。回傳 {"windows": [{min, used, resets}], "who": 帳號, "plan": 方案}；問不到回 None。"""
+        """問現在的訂閱額度，不能花掉額度。回傳 {"windows": [{min, used, resets}], "who": 帳號, "plan": 方案, "extra": 加購額度}；問不到回 None。
+
+        extra 是 {"on": 開了沒, "used": 這個月用了多少美元, "limit": 每月上限, "balance": 剩多少點數}，沒有的項目是 None；這個版本不會說就沒有 extra。"""
         return None
 
     def loose(self, agent):
@@ -315,7 +318,7 @@ def short(v, n=160):
 
 AUTH_WORDS = ("authenticate", "authentication", "login", "log in", "sign in", "unauthorized", "401", "api key",
               "logged out", "logged in", "登入")
-LIMIT_WORDS = ("rate limit", "usage limit", "quota", "limit reached", "too many requests", "429", "credit")
+LIMIT_WORDS = ("rate limit", "usage limit", "quota", "limit reached", "too many requests", "429", "credit")          # 各家自己的說法在 vendors.json 的 limit_words
 
 
 BUSY = re.compile(r"overloaded|unable to connect|could not connect|failed to connect|connection (error|refused|reset|closed)|enotfound|econnrefused|econnreset|etimedout|"
@@ -327,7 +330,7 @@ LONG = re.compile(r"(prompt|input|conversation|context) (is|was) too (long|large
 def classify(msg):
     """失敗的原因：limit 額度、auth 登入、long 對話太長、busy 暫時連不上（等一下會自己好）、error 其他。"""
     low = (msg or "").lower().replace("_", " ")
-    if any(w in low for w in LIMIT_WORDS):
+    if any(w in low for w in LIMIT_WORDS) or any(w in low for w in vendors.NOW["limit_words"]):
         return "limit"
     if any(w in low for w in AUTH_WORDS):
         return "auth"

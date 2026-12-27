@@ -496,7 +496,7 @@ class People:
             remote = dict(base, rid=rid, on=True, why=clean(x.get("why"), 200), models=models,
                           efforts=[clean(e, 12) for e in (x.get("efforts") or [])[:12]], account_name=clean(x.get("account_name"), 20),
                           used=max(0.0, float(x.get("used") or 0)), used_tokens=max(0, int(x.get("used_tokens") or 0)),
-                          meter=x.get("meter") if x.get("meter") in ("percent", "money", "tokens") else "money", same=clean(x.get("same"), 16),
+                          meter=x.get("meter") if x.get("meter") in ("percent", "money", "tokens") else "", told=x.get("meter") in ("percent", "money", "tokens"), same=clean(x.get("same"), 16),
                           **dict({"lines": {}}, **quota.rule({"cap": x.get("cap"), "tokens": x.get("tokens"), "lines": {clean(k, 20): v for k, v in (x.get("lines") or {}).items()}})))
             kw = dict(name=self._agent_name(person["name"], clean(x.get("name"), 30), cur and cur["id"]), model=clean(x.get("model"), 80),
                       effort=clean(x.get("effort"), 12), role=clean(x.get("role"), 500),
@@ -940,6 +940,10 @@ class People:
         if key == ("PATCH", "members", 3):
             self._mission(parts[1], pid)
             self.check_member(pid, parts[1], parts[2], body)
+            if "extra" in body and h.member(parts[1], parts[2])["owner"] == pid:        # 他自己的 agent 用不用加購：最多花多少由他的電腦管，這裡只記有沒有
+                if body["extra"] is not True and body["extra"] is not None:
+                    raise Denied(tr("加購額度要在你自己電腦的 AgentHub 裡決定"))
+                h.db.update("members", {"mission_id": parts[1], "agent_id": parts[2]}, extra=int(bool(body["extra"])))
             h.update_member(parts[1], parts[2], {k: v for k, v in body.items() if k in ("cap_usd", "model", "effort", "reset_session", "compact", "focus", "action")})
             return {"ok": True}
         if key == ("POST", "messages", 3) and sub == "resend":
@@ -968,11 +972,12 @@ class People:
     def _strip(self, v):
         """主持人電腦上的路徑與內部編號不給別人看。"""
         v["mission"].update(shared_dir=bool(v["mission"]["project_dir"] and not v["mission"]["split"]), dir="", project_dir="")
+        v["mission"].update(extra_cap=None, extra_used=0)
         for g in v["quota"]:
             g["account"] = g["account"] if g["owner"] else ""
         for m in v["members"]:
             m["account"] = m["account"] if m["owner"] else ""
-            for k in ("dir", "session_id", "brief"):
+            for k in ("dir", "session_id", "brief", "extra_usd"):
                 m.pop(k, None)
         for m in v["messages"]:
             for f in m["files"]:

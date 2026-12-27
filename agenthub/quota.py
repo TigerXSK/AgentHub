@@ -48,6 +48,25 @@ def over(rows, stop, own=None, late=False):
     return out
 
 
+def full(rows):
+    """方案裡已經用滿的上限。再用下去就是加購額度的錢；沒有加購的話會被拒絕。"""
+    return [r for r in rows if r["used"] >= 100]
+
+
+def held(rows, stop, own=None, late=False, ok=False, extra=None, on=None):
+    """擋住這個 agent 的上限；空的就是可以繼續。
+
+    ok：主人按過「仍要繼續」，可以把方案剩下的用完，但不會因此開始花加購的錢。
+    extra：主人同意在這個任務用加購額度時是 (最多多少, 已用多少)，花到就停。on：帳號有沒有開加購，不知道是 None。
+    """
+    top = full(rows)
+    if extra and extra[1] < extra[0]:
+        return []
+    if ok and (not top or on is False):
+        return []
+    return over(rows, stop, own, late) or [dict(r, line=stop, lent=False) for r in top]
+
+
 def until(rows):
     """這幾個上限全部重置的時間；不知道回 None。"""
     return max([r["resets"] for r in rows if r["resets"]], default=None)

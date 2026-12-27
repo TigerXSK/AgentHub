@@ -1,5 +1,5 @@
 // 新任務：一個輸入框，下面選誰帶隊、誰參加、用什麼模型、在哪裡工作、最多花多少。
-import { h, fill, refill, api, act, icon, avatar, modelName, effortName, button, dialog, field, menu, modelPop, money, moneyInput, popover, replace, stopPick, toggle, empty, toast, pickFolder, help } from "./ui.js";
+import { h, fill, refill, api, act, icon, avatar, modelName, effortName, button, dialog, field, menu, modelPop, money, moneyInput, popover, replace, stopPick, stopHint, toggle, empty, toast, pickFolder, help } from "./ui.js";
 import { S, SPACE_HOME, active, catalog, go, modelsOf, online, ownerName, providerOf, refresh, shared } from "./app.js";
 import { accountName, loginOf, withAccount } from "./accounts.js";
 import { baseName, demosLast, makeAgent, spare, spareIcon, spareNote } from "./roster.js";
@@ -8,7 +8,7 @@ import { composer, touch } from "./composer.js";
 import { examples, fresh, missionList, teamHome } from "./home.js";
 import { mates, whoDialog, whoText } from "./members.js";
 import { askIcon } from "./power.js";
-import { pays } from "./quota.js";
+import { pays, usedNow } from "./quota.js";
 import { tr } from "./words.js";
 
 /** 還不能工作的原因；可以就回傳空字串。 */
@@ -87,8 +87,9 @@ export function newView() {
       const chips = h("div", { class: "chips", role: "group", "aria-label": tr("最多花多少錢") }), opts = [1, 5, 20, null], n = paid();
       fill(chips, opts.map((v) => h("button", { type: "button", "aria-pressed": String(st.budget === v), onclick: () => { st.budget = v; draw(); drawPills(); } }, v === null ? tr("不限") : "$" + v)), moneyInput(opts.includes(st.budget) ? null : st.budget, (v) => { st.budget = v; draw(); drawPills(); }, tr("自訂")));
       chips.querySelector("input").setAttribute("aria-label", tr("自訂金額（美元）"));
-      fill(el, plan() && [h("h3", {}, tr("訂閱額度用到多少就停？")), stopPick(st.stop, S.settings.limit_stop, (v) => { st.stop = v; drawPills(); }), h("small", {}, tr("5 小時、每週等任何一個上限到了就先停，重置後會自動接著做。"))],
-        n > 0 && [h("h3", {}, plan() ? tr("用 API key 的 agent 最多花多少錢？") : tr("最多花多少錢？")), chips,
+      const subs = crewList().filter((a) => ["percent", "tokens"].includes(pays(a))), who = (list) => h("small", { class: "clip" }, list.map((a) => a.name).join(tr("、")));
+      fill(el, plan() && [h("h3", {}, tr("訂閱制的 agent 用到多少就停？")), n > 0 && who(subs), stopPick(st.stop, S.settings.limit_stop, (v) => { st.stop = v; drawPills(); }, usedNow(subs)), h("small", {}, stopHint(S.settings.limit_stop, S.me.host))],
+        n > 0 && [h("h3", {}, tr("用 API key 的 agent 最多花多少錢？")), plan() && who(crewList().filter((a) => pays(a) === "money")), chips,
           st.budget !== null && n > 1 && h("div", { class: "radio" }, [[false, tr("大家共用")], [true, tr("每人最多 {0}", money(Math.floor(st.budget / n * 100) / 100))]].map(([v, a]) => h("label", {}, h("input", { type: "radio", name: "split", checked: st.even === v, onchange: () => { st.even = v; drawPills(); } }), h("span", {}, a)))),
           h("small", {}, tr("依官方 API 牌價換算。用完就停下來等你，之後隨時可以調整。"))]);
       replace();

@@ -75,17 +75,23 @@ class ClaudeCode(Adapter):
         """/usage 只問額度，不會呼叫模型，也不留下對話紀錄。"""
         if not self.ask_quota:
             return None
-        code, out = capture([exe, "-p", "/usage", "--output-format", "json", "--no-session-persistence", "--safe-mode", "--strict-mcp-config"],
+        code, out = capture([exe, "-p", "/usage", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--safe-mode", "--strict-mcp-config"],
                             timeout=40, env=self.env(home))
-        try:
-            d = json.loads(out[out.index("{"):])
-        except ValueError:
+        d = more = None
+        for line in out.splitlines():
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(o, dict):
+                more, d = o.get("usage_report") or more, o if "result" in o else d
+        if not d:
             return None
         if d.get("num_turns") or d.get("total_cost_usd"):
             self.ask_quota = False       # 這個版本把它當成一般提示送給模型了，會花額度，不再問
             return None
         win = usage_windows(str(d.get("result") or ""))
-        return {"windows": win} if win else None
+        return dict({"windows": win}, **extra_credit(more)) if win else None
 
     def models(self, config=None):
         return vendors.models(self.id)
@@ -346,6 +352,15 @@ def limit_windows(r):
         if m and isinstance(w, dict) and w.get("utilization") is not None and m[2] in (None, *vendors.of("claude")["limits"]):
             out.append({"name": ("300" if m[1] == "five_hour" else "10080") + (":" + m[2].title() if m[2] else ""), "used": w["utilization"] * 100, "resets": w.get("resetsAt")})
     return out
+
+
+def extra_credit(report):
+    """加購額度（usage credits）開了沒、這個月用了多少。金額的單位是分；不是美元的只說有沒有開。"""
+    x = ((report or {}).get("rate_limits") or {}).get("extra_usage")
+    if not isinstance(x, dict):
+        return {}
+    usd = lambda k: x[k] / 100 if x.get("currency") in (None, "USD") and isinstance(x.get(k), (int, float)) else None  # noqa: E731
+    return {"extra": {"on": bool(x.get("is_enabled")), "used": usd("used_credits"), "limit": usd("monthly_limit"), "balance": None}}
 
 
 def usage_windows(text, today=None):

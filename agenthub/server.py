@@ -546,7 +546,9 @@ class App:
             return {"quota": h.quotas(), "limits": [r for r in self.usage.limits() if not r["account"].startswith("r:")], "accounts": [{k: a[k] for k in ("id", "name", "provider")} for a in h.accounts.list()],
                     "settings": {k: h.setting(k) for k in ("limit_warn", "limit_stop")}}
         if key == ("POST", "usage", 2) and parts[1] == "quota":
-            if now() - h.quota_ts > 15:
+            if body.get("now") and now() - h.quota_ts > 2:          # 剛買好加購額度，等的就是這一次
+                h.read_quota(str(body.get("source") or "") or None, wait=True)
+            elif now() - h.quota_ts > 15:
                 h.read_quota()
             return {"ok": True}
         if key == ("POST", "usage", 2) and parts[1] == "scan":
@@ -808,6 +810,15 @@ class Handler(BaseHTTPRequestHandler):
             raise HubError(tr("內容太大"))
         self._unread = 0
         body = None if upload or not n else self._all(n)
+        # 自己的 agent 要不要超過停止線、用不用加購額度：先記在這台電腦上再告訴對方。金額不給對方，只說有沒有
+        m, d, old = self.command == "PATCH" and re.fullmatch(r"/api/members/(\w+)/(\w+)", path), {}, None
+        if m:
+            d = json.loads(body.decode("utf-8")) if body else {}
+            d = d if isinstance(d, dict) else {}
+            if "extra" in d or d.get("action") == "resume":
+                old = self.app.hub.teams.allow_limit(tid, *m.groups(), **({"extra": d["extra"]} if "extra" in d else {}))
+            if "extra" in d:
+                body = json.dumps(dict(d, extra=True if d["extra"] else None)).encode()
         try:
             c = t.connect(timeout=90)
         except BROKEN:
@@ -820,9 +831,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 c.request(self.command, path, body=body, headers=head)
             r = c.getresponse()
-            m = re.fullmatch(r"/api/members/(\w+)/(\w+)", path)
-            if r.status == 200 and m and self.command == "PATCH" and json.loads(body.decode("utf-8")).get("action") == "resume":
-                self.app.hub.teams.allow_limit(tid, *m.groups())
+            if d.get("extra") and r.status != 200:
+                self.app.hub.teams.undo_extra(tid, m.group(1), old)
             if r.status == 401:          # 是團隊不認得我，不是這裡沒登入；換個代碼，畫面才不會跳到登入頁
                 r.read()
                 return self._error(403, tr("你已經不在這個團隊裡了。"))

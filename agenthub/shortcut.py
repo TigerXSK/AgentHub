@@ -1,6 +1,6 @@
 """AgentHub 的圖示：Windows 放在開始功能表和桌面，Mac 放在「應用程式」，Linux 放在應用程式選單。
 
-使用者同意才放；只動使用者自己的資料夾，不需要系統管理員。點圖示和再點一次啟動檔一樣：已經在執行就只打開畫面，不會多開一個。
+使用者同意才放；不需要系統管理員密碼。點圖示和再點一次啟動檔一樣：已經在執行就只打開畫面，不會多開一個。
 """
 import contextlib
 import os
@@ -15,6 +15,7 @@ from .autostart import MAC, SCRIPT, _python
 from .i18n import later, tr
 from .paths import WINDOWS, desktop
 
+APPS = "/Applications"          # Mac 的 Finder 側邊欄看得到的那一個
 ICONS = Path(__file__).resolve().parent / "icons"
 WHERE = later("開始功能表和桌面") if WINDOWS else later("「應用程式」") if MAC else later("應用程式選單")
 
@@ -24,9 +25,19 @@ def places():
     at = os.environ.get("AGENTHUB_ICONS")
     if WINDOWS:
         return [Path(at or _known(k)) / name for k, name in (("{A77F5D77-2E2B-44C3-A6A2-ABA601054A51}", "AgentHub.lnk"), ("{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}", "AgentHub desktop.lnk" if at else "AgentHub.lnk"))]
-    if MAC:
-        return [Path(at or Path.home() / "Applications") / "AgentHub.app"]
+    if MAC:              # 不是管理員、寫不進去的，才放使用者自己的「應用程式」
+        return [Path(at or (APPS if os.access(APPS, os.W_OK) else _home_apps())) / "AgentHub.app"]
     return [Path(at or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "applications") / "agenthub.desktop"]
+
+
+def _home_apps():
+    return Path.home() / "Applications"
+
+
+def _left():
+    """1.23.1 以前放在自己的「應用程式」資料夾，Finder 側邊欄看不到。"""
+    old = _home_apps() / "AgentHub.app"
+    return [old] if MAC and not os.environ.get("AGENTHUB_ICONS") and old not in places() else []
 
 
 def ours(p):
@@ -40,7 +51,7 @@ def ours(p):
 
 def on():
     try:
-        return any(ours(p) for p in places())
+        return any(ours(p) for p in places() + _left())
     except OSError:
         return False
 
@@ -53,12 +64,17 @@ def turn(want):
             _make(p)
         elif ours(p):
             shutil.rmtree(str(p)) if p.is_dir() else p.unlink()
+    for p in _left():
+        if ours(p):
+            shutil.rmtree(str(p))
     return on()
 
 
 def refresh():
     """Python 換了版本或位置，舊圖示會打不開：每次啟動時照現在的重寫一次。使用者自己刪掉的不會再放回去。"""
     with contextlib.suppress(OSError):
+        if any(ours(p) for p in _left()):
+            turn(True)                   # 搬到看得到的地方
         for p in places():
             if ours(p):
                 _make(p)

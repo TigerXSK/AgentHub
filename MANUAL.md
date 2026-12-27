@@ -18,7 +18,7 @@ Build a team from AI agents made by different companies. You choose the leader; 
 | macOS | Double-click `start.command`, or run `./start.sh` in a terminal |
 | Linux | Run `./start.sh` |
 
-The first time, AgentHub asks whether to add an icon: in the Start menu and on the desktop on Windows, in Applications on a Mac, in the app menu on Linux. After that you open it from the icon instead of looking for the start file. If AgentHub is already running, the icon only opens the page; it never starts a second copy. You can add or remove the icon in Settings, and removing AgentHub removes it too.
+The first time, AgentHub asks whether to add an icon: in the Start menu and on the desktop on Windows, in Applications on a Mac (the one in the Finder sidebar; without administrator rights, the Applications folder in your home folder, which Spotlight finds), in the app menu on Linux. After that you open it from the icon instead of looking for the start file. If AgentHub is already running, the icon only opens the page; it never starts a second copy. You can add or remove the icon in Settings, and removing AgentHub removes it too.
 
 Your browser opens and signs in by itself, and the starter window closes (on a Mac you may have to close it yourself). From then on AgentHub runs in the background:
 
@@ -192,14 +192,27 @@ python -m agenthub usage --days 7
 
 | Control | Where | When it runs out |
 |---|---|---|
-| Percentage of the plan at which a task stops | When you start it, or click the usage at the top right of the task | Agents on that account stop and continue by themselves after the reset |
-| Most a task may spend (agents with an API key) | Same place | Everything stops and waits for you; with subscription agents in the same task, only agents with an API key are counted and stopped |
-| Most each agent may spend | The usage at the top right of the task | Only that agent stops, and the leader is told |
+| Percentage of the plan at which a task stops | When you start it, or click the usage at the top right of the task; drag the slider or type a number. The mark on the slider is what is used now | Agents on that account stop and continue by themselves after the reset |
+| Most a task may spend | Same place; only shown when the task has agents with an API key | Agents with an API key stop and wait for you; agents on a plan carry on |
+| Most each agent with an API key may spend | The usage at the top right of the task | Only that agent stops, and the leader is told |
+| Most extra usage may cost | Asked only when the plan runs out and work stops | It waits for the reset, or for you to raise the amount |
 | Share the leader gives an agent | Set by the leader, never above your limit | Only that agent stops |
 | Plan stop line | Settings, 95% by default | No new turns start and turns in progress can finish, but they also stop halfway between the line and 100% (97.5% by default). Work continues by itself after the limit resets. If you're in a hurry, "Continue anyway" applies until that reset |
 | Automatic turns | "Rules and options" in the task, 40 turns without a message from you by default | The task pauses so you can check the direction |
 
 You get a reminder at 80%. Work that stopped because of a limit isn't lost and continues once you raise the limit.
+
+### Carrying on after the plan runs out
+
+Claude and ChatGPT both sell extra usage on their websites; once the plan runs out, it is charged instead. AgentHub doesn't use it by default. When an agent stops, you can wait for the reset, change the model, or press "Continue with extra usage":
+
+1. AgentHub first reads whether the account has extra usage (this uses no tokens). If not, a button opens the official usage page, where you buy it yourself. AgentHub never buys it for you.
+2. Enter how much this task may spend. It covers this task only, and all agents on the same account count together. Other tasks ask again.
+3. Work stops at that amount. The top right of the task shows how much was spent. Under "When to stop" you can raise the amount, or clear it to stop using extra usage.
+
+Amounts follow API list prices and may differ a little from the bill, and the last response may go slightly over. After a reset the plan is used first; if it runs out again, extra usage continues up to the amount you entered.
+
+For a teammate's agent, only that teammate can agree. The amount stays on that teammate's computer; the person who started the task and the others can't see it.
 
 Usage is updated every few seconds, so an agent may already be slightly over the limit when it stops.
 
@@ -292,7 +305,7 @@ Several accounts: with real Claude Code and Codex it was confirmed that sign-ins
 | System | Tested | Not tested |
 |---|---|---|
 | Windows 11 | All automatic tests, real Claude Code and Codex, every page | |
-| macOS 27 (M1) | All automatic tests (Python 3.9 and 3.12), demo tasks, terminal, how every page looks, sharing a real Claude Code with someone's task | Real Codex, the icon in Applications, Safari, double-clicking in Finder |
+| macOS 27 (M1) | All automatic tests (Python 3.9 and 3.12), demo tasks, terminal, how every page looks, sharing a real Claude Code with someone's task | Real Codex, what appears after clicking the icon in Applications, Safari, double-clicking in Finder |
 | Linux (RHEL 8, Python 3.12) | All automatic tests, demo tasks, terminal | Real agents |
 
 Use a browser from mid-2024 or later (Chrome or Edge 123, Safari 17.5, Firefox 120). Older ones show no colors.

@@ -59,6 +59,7 @@ export function tour(steps, done) {
   const esc = (e) => { if (e.key === "Escape" && !document.querySelector("dialog[open], .menu")) { e.stopPropagation(); close(); } };
   function place() {
     const t = find(all[i]);
+    ring.hidden = box.hidden = !t;          // 指著的東西暫時被蓋住（手機打開右側面板）
     if (!t) return;
     const r = t.getBoundingClientRect(), pad = 4, x = Math.max(4, r.left - pad), y = Math.max(4, r.top - pad), w = Math.min(innerWidth - 4, r.right + pad) - x, b = Math.min(innerHeight - 4, r.bottom + pad);
     Object.assign(ring.style, { left: x + "px", top: y + "px", width: w + "px", height: b - y + "px" });

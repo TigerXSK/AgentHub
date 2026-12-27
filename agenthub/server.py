@@ -863,6 +863,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _static(self, path):
         name = {"/": "index.html"}.get(path, path.lstrip("/"))
+        if name == "icon.png" and self.command == "GET":        # 手機加到主畫面時用的圖示，不吃 svg
+            raw = (WEB.parent / "icons" / "agenthub.png").read_bytes()
+            self._head(200, "image/png", len(raw), [("Cache-Control", "max-age=86400")])
+            self.wfile.write(raw)
+            return None
         words = re.fullmatch(r"lang/([A-Za-z0-9-]+)\.json", name)
         if self.command != "GET" or not (words and words.group(1) in dict(i18n.languages()) if words else re.fullmatch(r"[a-z0-9]+\.(js|css|svg|html)", name) and (WEB / name).is_file()):
             raise LookupError

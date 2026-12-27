@@ -81,6 +81,11 @@ def new_id():
     return uuid.uuid4().hex[:12]
 
 
+def short(line, most=80):
+    """任務名稱最多 80 個字，和改名稱的上限一樣。"""
+    return line if len(line) <= most else line[:most - 1] + "…"
+
+
 class DB:
     def __init__(self, path):
         self.lock = threading.RLock()
@@ -96,6 +101,11 @@ class DB:
                 self.con.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, col, kind))
         if "missions" in old and "mission_people" not in old:       # 舊版的「團隊都看得到」：當時在團隊裡的人都看得到
             self.con.execute("INSERT INTO mission_people SELECT m.id, p.id FROM missions m, people p WHERE m.team=1 AND p.removed=0")
+        for r in self.con.execute("SELECT id, title FROM missions WHERE title LIKE '%…'").fetchall():      # 1.25.0 以前自動取的名稱只留 28 個字，側欄拉寬也看不到後面
+            body = self.con.execute("SELECT body FROM messages WHERE mission_id=? AND sender='user' ORDER BY id LIMIT 1", (r["id"],)).fetchone()
+            first, cut = (body["body"] or "").strip().split("\n")[0] if body else "", r["title"][:-1]
+            if len(cut.encode("utf-16-le")) == 56 and first.startswith(cut):
+                self.con.execute("UPDATE missions SET title=? WHERE id=?", (short(first), r["id"]))
 
     def all(self, sql, *args):
         with self.lock:

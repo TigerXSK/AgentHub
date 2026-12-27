@@ -1,9 +1,9 @@
 // 輸入框：新任務與對話共用。文字、附件（選取、拖放、貼上）、草稿。
-import { h, fill, icon, bytes, toast, upload } from "./ui.js";
+import { h, fill, icon, bytes, toast, touch, upload } from "./ui.js";
 import { commandMenu } from "./compact.js";
 import { tr } from "./words.js";
 
-export const touch = matchMedia("(pointer: coarse)").matches;
+export { touch };
 
 /** opt：{key 草稿名稱, placeholder, label, submit(), input(), drop 可拖放的範圍, bar 下方按鈕, commands() 可用的「/」指令, run(指令, 內容) 成功就回傳 true} */
 export function composer(opt) {
@@ -47,5 +47,5 @@ export function composer(opt) {
       if (files.some((u) => !u.id)) { toast(tr("檔案還在上傳，請稍等一下"), "bad"); return false; }
       return true;
     },
-    clear() { area.value = ""; files = []; delete sessionStorage[opt.key]; draw(); grow(); } };
+    clear() { area.value = ""; files = []; delete sessionStorage[opt.key]; draw(); grow(); if (touch) area.blur(); /* 收起鍵盤，才看得到回覆 */ } };
 }

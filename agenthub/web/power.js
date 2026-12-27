@@ -1,5 +1,5 @@
 /** 重新啟動、關閉、自動啟動。程式在背景執行，沒有視窗可以關，所以都在這裡操作。 */
-import { h, fill, localApi, act, button, confirmBox, dialog, icon, toast, toggle } from "./ui.js";
+import { h, fill, localApi, act, button, confirmBox, dialog, icon, toast, toggle, touch } from "./ui.js";
 import { S } from "./app.js";
 import { tr } from "./words.js";
 
@@ -52,7 +52,7 @@ export const mustRestart = () => !!S.stale && (restart(tr("AgentHub 已更新，
 /** 還沒有圖示時問一次：要不要放一個，下次從那裡打開。回答過就不再出現。 */
 export function askIcon() {
   const box = h("div", { class: "note askicon", hidden: true });
-  if (!S.me.host || !S.ask_icon) return box;
+  if (!S.me.host || !S.ask_icon || touch) return box;
   localApi("GET", "icon").then((r) => {
     const answer = async (e, on) => {
       const now = await act(e.currentTarget, () => localApi("POST", "icon", { on }), on ? tr("放好了，下次從{0}打開。", r.where) : "");

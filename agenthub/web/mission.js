@@ -1,7 +1,7 @@
 // 任務畫面：中間是對話，下方輸入框選對象和模型，右側面板看 agent、任務、檔案、瀏覽器、終端機。
 import { canDo } from "./range.js";
 import { h, fill, refill, add, api, localApi, SPACE, act, url, icon, avatar, agentColor, brand, stopPick, stopHint, GAP, markdown, money, num, bytes, clock, when, ago, day, dur, effortName, modelName, button, dialog,
-  confirmBox, menu, field, moneyInput, modelPop, meter, toggle, empty, toast, command, help, withHelp } from "./ui.js";
+  confirmBox, menu, field, moneyInput, modelPop, meter, toggle, empty, toast, command, help, onBack, withHelp } from "./ui.js";
 import { S, SPACE_HOME, active, agentOf, canManage, archiveMission, deleteMission, go, modelsOf, ownerName, personOf, providerOf, refresh, renameMission, shared, title as setTitle, winName } from "./app.js";
 import { accountDialog, accountName, accountOf, loginCommand, withAccount } from "./accounts.js";
 import { addDialog } from "./roster.js";
@@ -43,7 +43,7 @@ export function missionView(id, who = "") {
     mayAct() && !d.mission.archived && [() => box?.el, tr("隨時可以插話"), tr("想改方向或補資料，直接在這裡打字。需要你決定的事，也會出現在這個位置。")],
     [() => head.querySelector(".budget"), tr("用了多少"), tr("這個任務用掉的 token，和訂閱額度現在用到幾 %。按一下可以設定用到多少就停。")],
     [() => head.querySelector(".views"), tr("進度和檔案"), tr("按這裡打開或收起右邊：每個 agent 在做什麼、分工，還有做好的檔案。")]];
-  const view = { el: root, title: "", tour: () => (d ? steps() : []), on, key, close: () => { closed = true; fit.disconnect(); keep.disconnect(); clearInterval(tick); for (const p of Object.values(panes)) p.close?.(); } };
+  const view = { el: root, title: "", tour: () => (d ? steps() : []), on, key, close: () => { closed = true; unback?.(); fit.disconnect(); keep.disconnect(); clearInterval(tick); for (const p of Object.values(panes)) p.close?.(); } };
   const mem = (x) => d.members.find((m) => m.agent_id === x) || { name: x === "user" ? tr("你") : x === "system" ? tr("指揮台") : agentOf(x)?.name || tr("已離開的 agent"), color: agentOf(x)?.color };
   const nearEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 90;
   const boss = () => canManage(d.mission);           // 能改預算、leader、規則的人
@@ -591,7 +591,7 @@ export function missionView(id, who = "") {
     if (!box.check()) return;
     const ok = await act(btn, () => api("POST", "missions/" + id + "/messages", { text: box.area.value, to: to ? [to] : null, uploads: box.uploads }));
     if (ok) { box.clear(); log.scrollTop = log.scrollHeight; await load(); log.scrollTop = log.scrollHeight; }
-    box.area.focus();
+    if (!ok || !touch) box.area.focus();
   }
   /** 換模型：馬上儲存，下一回合生效。停在錯誤或保護線的 agent 會接著恢復工作。 */
   function pickModel(btn, x, up) {
@@ -628,20 +628,24 @@ export function missionView(id, who = "") {
   fill(panel, grip, h("div", { class: "p-head" }, tabBar, h("button", { type: "button", class: "bare", "aria-label": tr("收起右側面板"), title: tr("收起右側面板"), onclick: () => toggleOpen(false) }, icon("x"))), stage);
   /** 清單類用窄的，看內容的分頁用寬的；兩種寬度各自記住。 */
   const solo = () => root.classList.contains("solo");
-  const fit = new ResizeObserver(() => { root.classList.toggle("solo", root.clientWidth < 720); });
+  let unback = null;                  // 手機上面板會蓋住對話，按「返回」先收起面板
+  const fit = new ResizeObserver(() => { root.classList.toggle("solo", root.clientWidth < 720); size(); });
   fit.observe(root);
   const wkey = () => (["members", "tasks"].includes(tab) ? "panelW" : "panelWide");
-  const size = () => { root.style.setProperty("--panel-w", (localStorage[wkey()] || (wkey() === "panelW" ? 340 : Math.max(440, Math.round(root.clientWidth * 0.46)))) + "px"); };
+  const size = () => { root.style.setProperty("--panel-w", (localStorage[wkey()] || (wkey() === "panelW" ? Math.round(Math.max(340, Math.min(440, innerWidth * 0.17))) : Math.max(440, Math.round(root.clientWidth * 0.46)))) + "px"); };
   function show(v) { tab = v; localStorage.panelTab = v; toggleOpen(true); }
   function toggleOpen(v) {
     open = v; if (!solo()) localStorage.panel = v ? "1" : "0";
     if (d) { drawHead(); drawPanel(); if (!open && !touch) box?.area.focus({ preventScroll: true }); }
+    dispatchEvent(new Event("resize"));       // 導覽的提示框跟著移動
   }
   /** 從對話點檔案：在右側面板看，不蓋住對話。 */
   function showFile(f) { show("files"); panes.files.show(f); }
 
   function drawPanel() {
     root.classList.toggle("open", open);
+    const cover = open && solo();
+    if (cover && !unback) unback = onBack(() => { unback = null; toggleOpen(false); }); else if (!cover && unback) { unback(); unback = null; }
     if (!open) return;
     if (tab === "branches" && !d.mission.split) tab = "files";
     size();
@@ -668,6 +672,7 @@ export function missionView(id, who = "") {
     return [
       h("div", { class: "member" }, h("div", { class: "use" }, withHelp(h("span", {}, tr("這個任務用了 {0} tokens", num(all))), [tr("這個任務裡每個 agent 各用了多少 token，和他們用到的訂閱額度。同一個帳號只列一次。"), tr("訂閱額度是整個帳號的數字，在 AgentHub 之外用掉的也算在內。"), ...CONTEXT, tr("按 agent 右邊的「⋯」可以換模型、暫停、壓縮對話，或改由他當 leader。")]), h("button", { type: "button", class: "link", onclick: allocate }, tr("用到多少就停"))),
         all > 0 && d.members.length > 1 && h("div", { class: "share", role: "img", "aria-label": d.members.map((x) => x.name + " " + num(x.tokens)).join(tr("，")) }, d.members.filter((x) => x.tokens > 0).map((x) => h("i", { title: x.name + " " + num(x.tokens) + " tokens", style: { "--c": agentColor(x), flex: x.tokens } }))),
+        all > 0 && d.members.length > 1 && h("div", { class: "shares" }, d.members.filter((x) => x.tokens > 0).map((x) => h("span", {}, h("i", { style: { "--c": agentColor(x) } }), h("span", { class: "clip" }, x.name), h("b", { class: "num" }, num(x.tokens))))),
         d.quota?.length > 0 && h("div", { class: "plans" }, taskQuota(d.quota, (i) => mem(i).name))),
       d.members.map((x) => {
         const p = providerOf(x.provider), lead = x.agent_id === m.leader_id;

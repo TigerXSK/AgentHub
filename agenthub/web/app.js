@@ -1,5 +1,5 @@
 // 進入點：登入、共用狀態、路由、側欄、搜尋、即時事件。
-import { h, fill, api, localApi, spaceApi, url, SPACE, act, icon, toast, bytes, toggle, withHelp, avatar, brand, kinds, shades, button, menu, dialog, confirmBox, closeMenus, segments } from "./ui.js";
+import { h, fill, api, localApi, spaceApi, url, SPACE, act, icon, toast, bytes, toggle, withHelp, avatar, brand, kinds, shades, button, menu, dialog, confirmBox, closeMenus, segments, onBack, touch } from "./ui.js";
 import { missionView } from "./mission.js";
 import { newView } from "./create.js";
 import { usageView } from "./usage.js";
@@ -147,16 +147,17 @@ export async function deleteMission(m) {
   await reloadMissions();
   toast(done.left ? tr("任務已刪除。有些檔案刪不掉，留在：{0}", done.left) : tr("已永久刪除"), done.left ? "bad" : "");
 }
-/** 側欄右邊的邊緣：拖曳調整寬度，按兩下恢復。寬度記在這個瀏覽器裡。 */
+/** 側欄右邊的邊緣：拖曳調整寬度，按兩下恢復。寬度記在這個瀏覽器裡。最寬到視窗的一半，由 style.css 的 --side-now 決定，視窗變小時也會跟著讓。 */
 function sideGrip() {
   const set = (w) => {
-    w = w && Math.round(Math.max(200, Math.min(w, 480, innerWidth * 0.45)));
     if (w) document.body.style.setProperty("--side-w", w + "px"); else document.body.style.removeProperty("--side-w");
-    grip.setAttribute("aria-valuenow", w || 268);
-    return w;
+    const now = side.offsetWidth;
+    grip.setAttribute("aria-valuenow", now); grip.setAttribute("aria-valuemax", Math.max(now, Math.round(innerWidth / 2)));
+    dispatchEvent(new Event("resize"));      // 第一次使用的提示框要跟著指到對的地方
+    return w && now;
   };
   const save = (w) => { if (w) localStorage.sideW = w; else localStorage.removeItem("sideW"); };
-  const grip = h("div", { class: "side-grip", role: "separator", tabindex: 0, "aria-orientation": "vertical", "aria-valuemin": 200, "aria-valuemax": 480, "aria-label": tr("調整側欄寬度"), title: tr("拖曳調整寬度，按兩下恢復"),
+  const grip = h("div", { class: "side-grip", role: "separator", tabindex: 0, "aria-orientation": "vertical", "aria-valuemin": 200, "aria-label": tr("調整側欄寬度"), title: tr("拖曳調整寬度，按兩下恢復"),
     ondblclick: () => save(set(0)),
     onkeydown: (e) => { const d = { ArrowLeft: -16, ArrowRight: 16 }[e.key]; if (d) { e.preventDefault(); save(set(side.offsetWidth + d)); } },
     onpointerdown: (e) => {
@@ -280,17 +281,42 @@ function fold() {
   localStorage.folded = on ? "1" : "";
   drawSide();
 }
+let unback = null;
 function openSide() {
   side.classList.add("open"); side.inert = false;
+  unback = onBack(closeSide);
   document.body.append(h("div", { class: "scrim", onclick: closeSide }));
-  side.querySelector("a")?.focus();
+  if (touch) { side.tabIndex = -1; side.focus({ preventScroll: true }); } else side.querySelector("a")?.focus();
 }
 function closeSide() {
+  unback?.(); unback = null;
   side.classList.remove("open");
   document.querySelector(".scrim")?.remove();
   side.inert = narrow.matches || document.body.classList.contains("folded");
 }
 narrow.addEventListener("change", closeSide);
+
+// ---- 手機 ----
+/** 往右滑打開側欄，往左滑收起來。本來就能左右捲的地方（表格、程式碼、分頁）和螢幕最邊緣（系統的返回）不算。 */
+const slides = (e) => { for (; e && e !== document.body; e = e.parentElement) if (e.matches("input, textarea, select, .vt") || e.scrollWidth > e.clientWidth + 2 && ["auto", "scroll"].includes(getComputedStyle(e).overflowX)) return true; return false; };
+let from = null;
+document.addEventListener("touchstart", (e) => {
+  const t = e.touches[0], ok = narrow.matches && e.touches.length === 1 && t.clientX > 24 && document.querySelector(".unfold") && !document.body.classList.contains("solo") && !document.querySelector("dialog[open]");
+  from = ok && (side.classList.contains("open") || !slides(e.target)) ? [t.clientX, t.clientY] : null;
+}, { passive: true });
+document.addEventListener("touchend", (e) => {
+  if (!from) return;
+  const t = e.changedTouches[0], x = t.clientX - from[0], y = Math.abs(t.clientY - from[1]), on = side.classList.contains("open");
+  from = null;
+  if (Math.abs(x) < 70 || y > Math.abs(x) * 0.6 || !getSelection().isCollapsed) return;
+  if (x > 0 && !on) openSide(); else if (x < 0 && on) closeSide();
+}, { passive: true });
+/** 跳出鍵盤時，Android 會照 index.html 的設定縮小畫面；iPhone 不支援那個設定，改用看得到的高度，輸入框才不會被蓋住。 */
+if (touch && window.visualViewport) visualViewport.addEventListener("resize", () => {
+  const v = visualViewport, on = v.scale < 1.01 && innerHeight - v.height > 120;
+  document.body.style.height = on ? v.height + "px" : "";
+  if (on) scrollTo(0, 0);
+});
 
 // ---- 搜尋與快速鍵 ----
 let finding = false;

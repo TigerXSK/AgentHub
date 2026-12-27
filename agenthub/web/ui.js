@@ -221,6 +221,7 @@ export function dialog(title, content, opt = {}) {
     el.addEventListener("click", (e) => { if (e.target === el && downOutside && !opt.sticky) close(); });
     document.body.append(el);
     el.showModal();
+    if (touch && !el.querySelector("[autofocus]")) return;       // 手機：不要一打開就跳出鍵盤，或捲到最下面的按鈕
     const first = el.querySelector("[autofocus]") || el.querySelector("input,textarea,select") || el.querySelector("footer .primary:not(.danger)") || el;
     first.focus();
     if (first.matches("input") && !first.readOnly) first.select();       // 預填的文字先選起來，直接打字就會換掉
@@ -260,6 +261,7 @@ export function popover(anchor, content, opt = {}) {
   const close = (focus) => {
     if (closePop !== close) return;
     closePop = null;
+    unback();
     el.remove();
     now().setAttribute("aria-expanded", "false");
     document.removeEventListener("pointerdown", outside, true);
@@ -269,6 +271,7 @@ export function popover(anchor, content, opt = {}) {
     opt.onclose?.();
     if (focus) now().focus();
   };
+  const unback = onBack(() => close());
   const tip = anchor.title;             // 開著的時候按鈕可能被重畫，用同樣的說明找回來
   const now = () => (anchor.isConnected || !tip ? anchor : (anchor = [...document.querySelectorAll("[aria-haspopup]")].find((x) => x.title === tip) || anchor));
   const outside = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target) && !e.target.closest?.("dialog:not(:has(.menu))")) close(); };
@@ -293,6 +296,15 @@ export function popover(anchor, content, opt = {}) {
 /** 小視窗的內容變高變矮之後，重新對齊按鈕。 */
 export const replace = () => closePop?.place();
 export const closeMenus = () => closePop?.();
+
+export const touch = matchMedia("(pointer: coarse)").matches;
+/** 手機的「返回」先收起蓋在畫面上的東西，不離開這一頁。瀏覽器不支援時（iPhone）沒有作用。回傳取消的函式。 */
+export function onBack(fn) {
+  if (!touch || !window.CloseWatcher) return () => {};
+  const w = new CloseWatcher();
+  w.onclose = fn;
+  return () => w.destroy();
+}
 
 /** 名詞旁邊的小「?」。滑過、用鍵盤移到或點一下就顯示說明；點過會留著，按 Esc 或點別的地方才關，所以觸控螢幕也能用。 */
 let tip = null;
@@ -523,7 +535,7 @@ export function markdown(text) {
     } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { root.append(h("hr")); i++;
     } else if (l.includes("|") && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(lines[i + 1] || "") && lines[i + 1].includes("|")) {
       const align = cells(lines[i + 1]).map((c) => (/^:-+:$/.test(c) ? "center" : /-:$/.test(c) ? "right" : null));
-      const cell = (tag) => (c, k) => h(tag, { style: align[k] ? { "text-align": align[k] } : null }, inline(c));
+      const cell = (tag) => (c, k) => h(tag, { class: c.length <= 10 ? "nobr" : null, style: align[k] ? { "text-align": align[k] } : null }, inline(c));
       const head = cells(l), body = h("tbody");
       for (i += 2; i < lines.length && lines[i].includes("|") && lines[i].trim(); i++) body.append(h("tr", {}, cells(lines[i]).map(cell("td"))));
       root.append(h("div", { class: "tablewrap", tabindex: 0 }, h("table", {}, h("thead", {}, h("tr", {}, head.map(cell("th")))), body)));

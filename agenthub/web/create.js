@@ -178,9 +178,9 @@ export function newView() {
     if (send.disabled || !box.check()) return;
     const l = lead();
     if (!l) return toast(tr("請至少選一個 agent"), "bad");
-    const over = Object.fromEntries(Object.entries(st.over).filter(([i]) => st.members.has(i))), first = box.area.value.trim().split("\n")[0];
+    const over = Object.fromEntries(Object.entries(st.over).filter(([i]) => st.members.has(i))), first = [...box.area.value.trim().split("\n")[0]];
     const cash = crewList().filter((a) => pays(a) === "money"), caps = st.even && cash.length > 1 && st.budget !== null ? Object.fromEntries(cash.map((a) => [a.id, Math.floor(st.budget / cash.length * 100) / 100])) : {};
-    const m = await act(send, () => api("POST", "missions", { text: box.area.value, title: st.title.trim() || (first.length > 28 ? first.slice(0, 28) + "…" : first) || box.uploads[0].name, members: [...st.members], leader_id: st.leader, models: over, caps,
+    const m = await act(send, () => api("POST", "missions", { text: box.area.value, title: st.title.trim() || (first.length > 80 ? first.slice(0, 79).join("") + "…" : first.join("")) || box.uploads[0].name, members: [...st.members], leader_id: st.leader, models: over, caps,
       budget_usd: cash.length ? st.budget : null, stop_pct: plan() ? st.stop : null, project_dir: st.project, split: split(), people: people(), rules: st.rules.trim(), max_auto_turns: st.turns, peer_chat: st.peer, uploads: box.uploads, carry: st.carry && { mission: st.carry.mission, text: st.carry.text, files: st.carry.files } }));
     if (!m) return;
     localStorage.started = 1;

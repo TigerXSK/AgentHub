@@ -77,7 +77,7 @@ export function settingsView() {
     sec(tr("任務資料夾"), tr("每個任務會在這裡建立一個資料夾，放 agent 的檔案。"), h("div", { class: "row" }, h("span", { class: "grow" }, folder), button(tr("變更…"), async () => { const p = await pickFolder(S.settings.workspace); if (p && await save({ workspace: p })) folder.textContent = p; }))),
     sec(tr("啟動與關閉"), tr("AgentHub 在背景執行，關掉瀏覽器分頁不會停止，agent 會繼續工作。"), iconToggle(), autostart(),
       toggle(tr("關掉所有畫面時，問我要繼續執行還是完整關閉"), !!S.settings.ask_on_close, (v) => save({ ask_on_close: v ? 1 : 0 }), tr("會在這台電腦的桌面上跳出小視窗。關著的話，一律繼續在背景執行。")),
-      S.restarts && toggle(tr("有新版時提醒我"), !!S.settings.update_check, (v) => save({ update_check: v ? 1 : 0 }), tr("每天向 GitHub 問一次最新的版本。不會自己更新，要你按了才會換。")), h("div", { class: "row" }, button(S.update ? tr("更新到 {0}", S.update) : tr("檢查更新"), (e) => update(e.currentTarget), { icon: "down2", class: S.update ? "primary" : "" }), button(tr("重新啟動"), () => restart(), { icon: "refresh" }), button(tr("關閉 AgentHub"), () => shutdown()),
+      S.restarts && toggle(tr("有新版時提醒我"), !!S.settings.update_check, (v) => save({ update_check: v ? 1 : 0 }), tr("啟動時和之後每天，向 GitHub 問一次最新的版本。不會自己更新，要你按了才會換。")), h("div", { class: "row" }, button(S.update ? tr("更新到 {0}", S.update) : tr("檢查更新"), (e) => update(e.currentTarget), { icon: "down2", class: S.update ? "primary" : "" }), button(tr("重新啟動"), () => restart(), { icon: "refresh" }), button(tr("關閉 AgentHub"), () => shutdown()),
       h("small", {}, tr("版本 {0}{1}", S.version, (S.team_on ? tr("，已開放組員加入") : tr("，只在這台電腦上執行")))))));
   return { el: page, title: tr("設定"), on: (e) => { if (e.t === "boot" && !hostBox.contains(document.activeElement)) drawHosts(); } };
 }

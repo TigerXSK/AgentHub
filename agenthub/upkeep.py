@@ -92,11 +92,13 @@ def apply():
 
 
 class News:
-    """每次啟動和之後每天問一次有沒有新版，有的話畫面上會提示。只問，不更新；問不到就一小時後再問，不打擾人。"""
+    """每次啟動、使用者打開畫面時（最多一分鐘一次）和之後每天，問一次有沒有新版，有的話畫面上會提示。
+    只問，不更新；問不到就一小時後再問，不打擾人。"""
 
     def __init__(self, db, on, tell, look=lambda: check(quiet=True)):
         self.db, self.on, self.tell, self.look = db, on, tell, look
         self.next, self.busy = time.time() + 20, False          # 剛啟動先忙別的
+        self.asked = 0
 
     def _seen(self):
         return self.db.get_setting("update_seen") or {}
@@ -117,12 +119,18 @@ class News:
         self.db.set_setting("update_seen", dict(self._seen(), hidden=str(version)[:20]))
         self.tell()
 
+    def opened(self):
+        """使用者打開或重新整理了畫面：他可能就是想看有沒有新版，不用等到明天。"""
+        t = time.time()
+        if self.next - t > 20 and not 0 <= t - self.asked < 60:
+            self.next = t
+
     def tick(self):
         """每秒叫一次。到了該問的時候才會真的去問，而且在另一條執行緒。"""
         t = time.time()
         if self.busy or 0 < self.next - t <= DAY or not self.on():
             return
-        self.busy = True
+        self.busy, self.asked = True, t
         threading.Thread(target=self._ask, daemon=True).start()
 
     def _ask(self):

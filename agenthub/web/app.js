@@ -62,9 +62,14 @@ export async function refresh() {
 
 /** 側欄也列出其他地方的任務：在自己的 AgentHub 時是別人團隊裡的，在別人的團隊時還有自己電腦上的。 */
 let others = [];
+const newer = () => localApi("GET", "update").then((r) => { const was = [S.update, S.stale].join(); Object.assign(S, r); if ([S.update, S.stale].join() !== was) drawSide(); }).catch(() => {});
+if (SPACE) [3000, 8000].forEach((ms) => setTimeout(newer, ms));      // 剛打開畫面時才去問 GitHub，過幾秒再看有沒有
 async function reloadOthers() {
   if (!S.me.host && !SPACE) return;                 // 直接用瀏覽器加入的人，只有這個團隊
-  if (SPACE) localApi("GET", "usage/quota").then((r) => { S.home = r; drawQuota(); }).catch(() => {});      // 左下角一直是自己的額度
+  if (SPACE) {      // 左下角一直是自己的額度和自己這台的新版
+    localApi("GET", "usage/quota").then((r) => { S.home = r; drawQuota(); }).catch(() => {});
+    newer();
+  }
   const from = [...(SPACE ? [{ id: "" }] : []), ...S.teams.filter((t) => !t.out && t.online && t.id !== SPACE)];
   const got = await Promise.all(from.map((t) => spaceApi(t.id, "GET", "missions").then((missions) => ({ ...t, missions })).catch(() => others.find((x) => x.id === t.id))));
   const next = got.filter(Boolean);
@@ -215,9 +220,9 @@ export function drawSide() {
       archived ? [withHelp(h("h2", {}, tr("已封存")), [tr("封存只是把任務收起來。對話和檔案都還在，按標題就能看。"), tr("按右邊的「⋯」可以取消封存，或永久刪除。")]), archived.length ? archived.map((m) => item(spot(m, SPACE, watching(m)))) : h("small", {}, tr("沒有封存的任務")),
         h("button", { type: "button", class: "link", onclick: () => { archived = null; drawSide(); } }, tr("收起已封存"))]
         : (S.missions.length > 0 || S.has_archived) && h("button", { type: "button", class: "link", onclick: async () => { archived = await api("GET", "missions?archived=1").catch(() => []); drawSide(); } }, tr("顯示已封存"))),
-    S.stale && S.me.host && h("div", { class: "note stale" }, icon("refresh", 16), h("span", { class: "grow" }, tr("AgentHub 已更新")), button(tr("重新啟動"), () => restart(), { class: "tiny" })),
-    S.update && !S.stale && S.me.host && h("div", { class: "note stale" }, icon("down2", 16), h("span", { class: "grow" }, tr("有新版 {0}", S.update)), h("span", { class: "both" }, button(tr("更新"), (e) => update(e.currentTarget), { class: "tiny primary" }),
-      h("button", { type: "button", class: "bare", "aria-label": tr("這一版先不要提醒"), title: tr("這一版先不要提醒"), onclick: () => act(null, () => localApi("POST", "update", { hide: S.update })) }, icon("x", 14)))),
+    S.stale && own() && h("div", { class: "note stale" }, icon("refresh", 16), h("span", { class: "grow" }, tr("AgentHub 已更新")), button(tr("重新啟動"), () => restart(), { class: "tiny" })),
+    S.update && !S.stale && own() && h("div", { class: "note stale" }, icon("down2", 16), h("span", { class: "grow" }, tr("有新版 {0}", S.update)), h("span", { class: "both" }, button(tr("更新"), (e) => update(e.currentTarget), { class: "tiny primary" }),
+      h("button", { type: "button", class: "bare", "aria-label": tr("這一版先不要提醒"), title: tr("這一版先不要提醒"), onclick: () => act(null, async () => { await localApi("POST", "update", { hide: S.update }); S.update = ""; drawSide(); }) }, icon("x", 14)))),
     publicNote(),
     quotaBox(),
     h("button", { type: "button", class: "me", "aria-haspopup": "menu", onclick: (e) => account(e.currentTarget) },
@@ -239,9 +244,11 @@ function publicNote() {
   return h("div", { class: "note warn stale pub", title: why }, icon("globe", 16), h("span", { class: "grow" }, text), h("span", { class: "both" }, p.state === "approve" && h("a", { class: "btn tiny primary", href: p.approve, target: "_blank", rel: "noopener" }, tr("去按同意")), ["error", "lost"].includes(p.state) && button(tr("看原因"), () => go("#/people"), { class: "tiny" }), button(tr("關掉"), off, { class: "tiny" }),
     !todo && h("button", { type: "button", class: "bare", "aria-label": tr("收小"), title: tr("收小"), onclick: () => small(true) }, icon("down", 14))));
 }
+/** 這個畫面是自己這台電腦的 AgentHub 開的（包括正在看別人的團隊），不是用瀏覽器加入的。 */
+const own = () => !!(S.me.host || SPACE);
 /** 側欄收起來時（手機上平常就是），有新版的提示會看不到：在展開側欄的按鈕上點一個圓點。 */
 function dot() {
-  const b = document.querySelector(".unfold"), on = !!S.update && !S.stale && S.me.host;
+  const b = document.querySelector(".unfold"), on = !!S.update && !S.stale && own();
   if (!b) return;
   b.classList.toggle("has-news", on);
   b.title = on ? tr("有新版 {0}", S.update) : tr("展開側欄（Ctrl+B）");

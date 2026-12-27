@@ -124,6 +124,9 @@ class App:
             i18n.saved(self.db)
             self.hub.name_demos()
 
+    def fresh(self):
+        return {"stale": built() != self.built, "restarts": True, "update": self.news.get()}
+
     def bootstrap(self, q):
         pl = self.hub.people
         s = {k: self.hub.setting(k) for k in DEFAULTS}
@@ -135,7 +138,7 @@ class App:
                 "providers": self.hub.lendable()[1], "settings": s, "limits": self.hub.limits(), "has_archived": bool(self.db.val("SELECT 1 FROM missions WHERE archived=1")), "quota": self.hub.quotas(),
                 "accounts": self.hub.account_list(), "vendors": vendors.NOW["as_of"], "host_status": self.usage.remote_status, "windows": WINDOWS,
                 "me": {"id": "", "name": pl.my_name(), "host": True}, "people": pl.listing(), "waiting": pl.waiting(), "team_on": bool(pl.server), "public": dict(pl.public.view(), wanted=bool(pl.server and pl.conf()["public"])),
-                "teams": self.hub.teams.listing(), "stale": built() != self.built, "restarts": True, "update": self.news.get(),
+                "teams": self.hub.teams.listing(), **self.fresh(),
                 "ask_icon": not self.db.get_setting("icon_asked", False) and desktop() and not shortcut.on()}
 
     def live(self, method, rest, body):
@@ -603,6 +606,8 @@ class App:
             return self.browse(q)
         if key == ("POST", "page", 1):          # 分頁打開時報到，關掉時說一聲
             page = str(body.get("id"))[:40]
+            if not body.get("gone") and page not in self.pages.open:
+                self.news.opened()
             self.pages.gone(page) if body.get("gone") else self.pages.here(page, bool(body.get("looking")))
             return {"ok": True}
         if key == ("GET", "shutdown", 1):
@@ -613,6 +618,8 @@ class App:
         if key == ("POST", "restart", 1):
             threading.Timer(0.3, self.on_restart).start()
             return {"run": self.run}
+        if key == ("GET", "update", 1):      # 正在看別人的團隊時，也要知道自己這台有沒有新版
+            return self.fresh()
         if key == ("POST", "update", 1):
             if body.get("hide"):             # 這一版先不要提醒；再有更新的版本還是會提示
                 self.news.hide(body["hide"])

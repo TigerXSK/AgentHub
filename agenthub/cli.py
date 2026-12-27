@@ -22,6 +22,7 @@ COMMANDS = ("join", "status", "share", "login-link", "leave", "up", "stop", "aut
 MODEL = {"claude": "claude-opus-5-6"}
 PERMISSION = {"read": later("只能看檔案"), "edit": later("可以改這個任務的檔案"), "auto": later("還可以執行程式（等於看得到這台電腦上的檔案，只給信任的人）")}
 LEVELS = list(PERMISSION) + ["full"]
+TALKS = {"read": later("只能看檔案"), "edit": later("可以改檔案"), "auto": later("還可以執行程式")}
 
 
 def can_text(level):
@@ -247,10 +248,19 @@ def share(hub, t, pid, cap, model="", permission=None):
     return hub.call("PATCH", "/api/teams/" + t["id"], {"share": dict(cap, agent=x["id"], on=True, **({"allow": permission} if permission else {}))})
 
 
+def talks_text(t):
+    """這台電腦上的對話，使用者能不能從他另一台電腦叫。"""
+    if t.get("talks"):
+        return tr("「%s」的電腦可以叫這裡的對話來工作，最多做到：%s。") % (t["team"], TALKS[t["talks"]])
+    return tr("「%s」的電腦不能叫這裡的對話。") % t["team"] + ("" if t.get("own") else tr("要先到那邊的「組員」頁，把這台電腦排到使用者的名下。"))
+
+
 def show(hub, t):
     b = hub.boot()
     names = {x["id"]: x for x in b["agents"]}
     print(tr("「%s」的團隊：%s，你是「%s」") % (t["team"], tr("已連線") if t["online"] else tr("等對方同意") if t.get("waiting") else tr("連線中斷，正在重試") + (tr("（%s）") % t["error"] if t["error"] and not t.get("waiting") else ""), t["me"]))
+    if t.get("own"):
+        print("  " + talks_text(t) + ("" if t["talks"] else tr("使用者想從那邊叫的話，執行 talks on。")))
     if not t["shares"]:
         print(tr("  沒有提供 agent。"))
     for i, s in t["shares"].items():
@@ -300,6 +310,10 @@ def main(argv):
     p.add_argument("--permission", choices=list(PERMISSION))
     p.add_argument("--off", action="store_true", help=tr("不再提供"))
     p.add_argument("--team")
+    p = sub.add_parser("talks", help=tr("使用者自己的另一台電腦，能不能叫這台電腦上的對話來工作"))
+    p.add_argument("switch", nargs="?", choices=["on", "off"], help=tr("不填就只看現在的設定"))
+    p.add_argument("--permission", choices=list(TALKS), help=tr("從那邊叫的時候，最多做到哪裡"))
+    p.add_argument("--team")
     for n, text in (("status", tr("看團隊、提供了誰、今天用多少")), ("login-link", tr("產生在瀏覽器打開團隊的連結")), ("leave", tr("退出團隊"))):
         sub.add_parser(n, help=text).add_argument("--team")
     sub.add_parser("up", help=tr("在背景啟動"))
@@ -339,8 +353,9 @@ def me():
     return '& "%s"' % (upkeep.ROOT / "start.bat") if WINDOWS else 'sh "%s"' % (upkeep.ROOT / "start.sh")
 
 
-def live_text():
-    return tr("請把這個對話加入我的 AgentHub，讓它能和我其他的 agent 一起工作。執行下面的指令，再照它印出來的說明做：\n%s here") % me()
+def live_text(cmd=""):
+    """cmd：對話在另一台電腦上時，那台用來呼叫 AgentHub 的指令。"""
+    return tr("請把這個對話加入我的 AgentHub，讓它能和我其他的 agent 一起工作。執行下面的指令，再照它印出來的說明做：\n%s here") % (cmd or me())
 
 
 def live(hub, a):
@@ -512,6 +527,13 @@ def run(a):
         t = hub.team(a.team or "")
         hub.call("DELETE", "/api/teams/" + t["id"])
         print(tr("已退出「%s」的團隊。自己電腦上的檔案都還在。") % t["team"])
+    elif a.cmd == "talks":
+        t = hub.team(a.team or "")
+        if a.switch == "on" and not a.permission:
+            raise Fail(tr("先問使用者兩件事，他同意了才執行 talks on，並加上 --permission（%s）：\n1. 要讓「%s」的電腦叫這裡的對話嗎？那邊會看得到這台電腦所有對話的標題。\n2. 從那邊叫的時候，最多做到哪裡？") % (listed("%s %s" % x for x in TALKS.items()), t["team"]))
+        if a.switch:
+            t = hub.call("PATCH", "/api/teams/" + t["id"], {"talks": a.permission if a.switch == "on" else ""})
+        print(talks_text(t))
     elif a.cmd == "share":
         t = hub.team(a.team or "")
         mine = {x["id"]: x for x in hub.boot()["agents"]}

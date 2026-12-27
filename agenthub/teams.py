@@ -21,12 +21,12 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from . import __version__, carry, files as filelib, link, quota, tools
+from . import __version__, carry, files as filelib, link, quota, talks, tools
 from .adapters.base import Result, Turn
 from .db import now
 from .docs import DocError, disk_read, disk_write
 from .paths import WINDOWS, default_workspace, safe_filename, slug, write_private
-from .people import GIVE_UP, POLL, allowed, clean, day_start, fill_paths, new_range
+from .people import GIVE_UP, PERMISSIONS, POLL, allowed, clean, day_start, fill_paths, new_range
 from .i18n import lang, tr
 
 log = logging.getLogger("agenthub")
@@ -186,12 +186,25 @@ class Team:
         return self.hub.db.val("SELECT coalesce(sum(inp+cr+w5+w1+out),0) FROM usage WHERE mission_id=? AND agent_id=? AND ts>=?",
                                "t:" + self.id, aid, day_start())
 
+    def ours(self):
+        """開這個團隊的是使用者自己的另一台電腦，而且他在這台上同意過從那邊叫這裡的對話：最多做到哪裡。沒有就是空字串。"""
+        return self.row.get("talks", "") if self.row.get("own") else ""
+
+    def loose(self, a, permission):
+        """這個 agent 為什麼不能替這個團隊做事；可以就回傳空字串。"""
+        ours = self.ours()
+        if own_talk(a):
+            return "" if ours else tr("這台電腦還沒有同意讓「%s」的電腦叫這裡的對話。") % self.row["team"]
+        return self.hub.loose(a, permission)
+
     def _why(self, a):
         """現在不能工作的原因。"""
         acc, d = a["config"].get("account"), self.hub.detected.get(a["provider"]) or {}
         login = self.hub.accounts.state.get(acc, {}).get("login") if acc else d.get("login")
         name = self.row["me"]
-        why = self.hub.loose(a, allowed(a["permission"], self.row["shares"][a["id"]].get("allow")))
+        if own_talk(a) and a["away"] and not any(w.on and w.agent["id"] == a["id"] for w in list(self.works.values())):
+            return a["away"]
+        why = self.loose(a, allowed(a["permission"], self.row["shares"][a["id"]].get("allow")))
         if why:
             return tr("%s 的這個 agent 不能提供給別人：%s") % (name, why)
         if d.get("installed") is False:
@@ -202,7 +215,7 @@ class Team:
         h, out, accs = self.hub, [], set()
         for a in h.agents():
             s = self.row["shares"].get(a["id"])
-            if a["owner"] or s is None:
+            if a["owner"] or s is None or own_talk(a) and not self.ours():
                 continue
             ad, acc = h.adapters[a["provider"]], a["config"].get("account", "")
             accs.add((ad.usage_source, acc))
@@ -211,9 +224,11 @@ class Team:
                         "meter": h.meter(a), "used_tokens": self.tokens_today(a["id"]),
                         "same": next((quota.code(self.row["fp"], q["source"], q["who"]) for q in h.quotas() if (q["source"], q["account"]) == (ad.usage_source, acc)), ""),
                         "used": round(self.used_today(a["id"]), 6), "why": self._why(a), "efforts": list(ad.efforts),
+                        **({"most": self.ours(), **{k: a["config"][k] for k in ("talk", "folder", "kind") if a["config"].get(k)}} if own_talk(a) else {}),
                         "models": [{"id": m["id"], "name": m.get("name") or m["id"]} for m in h.models(a["provider"], acc)[0]]})
         limits = [{k: r[k] for k in ("source", "account", "win", "used", "resets", "ts")} for r in h.usage.limits() if (r["source"], r["account"]) in accs]
-        return {"os": "windows" if WINDOWS else "mac" if sys.platform == "darwin" else "linux" if sys.platform.startswith("linux") else "other", "version": __version__, "parallel": h.setting("max_parallel"),
+        from .cli import me
+        return {**({"ours": {"talks": self.ours(), "cmd": me()}} if self.row.get("own") else {}), "os": "windows" if WINDOWS else "mac" if sys.platform == "darwin" else "linux" if sys.platform.startswith("linux") else "other", "version": __version__, "parallel": h.setting("max_parallel"),
                 "limit_stop": h.setting("limit_stop"), "agents": out, "limits": limits}
 
     def offer(self, client=None, force=False):
@@ -231,11 +246,14 @@ class Team:
         addrs, web = [list(a) for a in r.get("addrs") or []][:40], lambda a: str(a[0]).startswith("https://")
         if addrs and not any(map(web, addrs)):          # 公開網址暫時收回：記著，下次打開時人在外面也連得回來
             addrs += [a for a in self.row["addrs"] if web(a)][:1]
-        fresh = {"team": clean(r.get("team"), 20) or self.row["team"], "addrs": addrs or self.row["addrs"], "readonly": bool(r.get("readonly"))}
+        fresh = {"team": clean(r.get("team"), 20) or self.row["team"], "addrs": addrs or self.row["addrs"], "readonly": bool(r.get("readonly")), "own": bool(r.get("own"))}
+        moved = bool(self.row.get("own")) != fresh["own"]
         if any(self.row.get(k) != v for k, v in fresh.items()):
             self.row.update(fresh)
             self.owner.save()
             self.hub.notify("teams")
+        if moved:                    # 剛變成（或不再是）使用者自己的電腦：能提供的不一樣了，馬上再說一次
+            self._offer(client, True)
 
     def push(self):
         """設定剛改過，馬上告訴對方，不等下一輪。"""
@@ -248,7 +266,33 @@ class Team:
             finally:
                 c.close()
         if not self.out:
-            threading.Thread(target=go, daemon=True).start()
+            threading.Thread(target=go, name="team-push", daemon=True).start()
+
+    # ---- 使用者從他另一台電腦上，叫這裡的對話 ----
+    def _talk(self, f, c):
+        h, most, mine = self.hub, self.ours(), self.row["shares"]
+        if not most:
+            raise filelib.FileError(self.loose({"provider": "live"}, ""))
+        if f["do"] == "talks":
+            return {"rows": talks.listing(h, str(f.get("source") or ""))}
+        a = h.agent(str(f["agent"])) if f.get("agent") else next((x for x in h.agents() if not x["owner"] and (x["config"].get("talk") or {}).get("sid") == f.get("sid")), None)
+        if f.get("agent") and not (a and a["id"] in mine and not a["archived"] and own_talk(a)):
+            raise filelib.FileError(tr("找不到這個 agent"))
+        if f["do"] == "drop":
+            h.archive_agent(a["id"])
+            mine.pop(a["id"])
+        else:
+            kw = {k: f[k] for k in ("name", "model", "effort", "role") if k in f}
+            if not a:
+                kw["name"] = free_name(h, kw["name"])
+                a = h.save_agent(dict(kw, provider=f["provider"], permission=allowed(f["permission"], most), config={"talk": {"sid": f["sid"]}}))
+            elif f.get("agent"):
+                h.save_agent(dict(kw, **({} if a["provider"] == "live" else {"permission": allowed(f["permission"], most)})), a["id"])
+            mine[a["id"]] = open_share(most)
+        self.owner.save()
+        self.offer(c, True)
+        self.hub.notify("teams")
+        return {"rid": a["id"]}
 
     # ---- 對方想看某一回合改過的檔案 ----
     def _desk(self, f):
@@ -277,7 +321,9 @@ class Team:
         try:
             if f.get("do"):
                 try:
-                    got = self._desk(f)
+                    got = self._talk(f, c) if f["do"] in ("talks", "talk", "drop") else self._desk(f)
+                except self.hub.Error as e:
+                    raise filelib.FileError(str(e))
                 except LookupError:
                     raise filelib.FileError(tr("找不到這個檔案"))
                 except DocError as e:
@@ -322,13 +368,30 @@ class Team:
 SAME = object()          # 沒有提到，照原本的
 
 
+def own_talk(a):
+    """接著使用者原本的對話，或就是他開著的對話。只借給他自己的其他電腦。"""
+    return a["provider"] == "live" or bool(a["config"].get("talk"))
+
+
+def open_share(most):
+    """借給自己的另一台電腦：不另外設用量上限，和在這台電腦上用一樣。"""
+    return {"cap": None, "tokens": None, "lines": {}, "allow": most}
+
+
+def free_name(hub, name):
+    have, out, i = {x["name"].lower() for x in hub.agents()}, name[:30], 2
+    while out.lower() in have:
+        out, i = "%s %d" % (name[:26], i), i + 1
+    return out
+
+
 class Work:
     """替團隊做的一回合。也當作 MCP 的工作身分：agent 呼叫工具時會轉給對方的指揮台執行。"""
 
     def __init__(self, team, job):
         self.team, self.hub, self.job, self.turn = team, team.hub, job, int(job["turn"])
         self.is_leader = bool(job.get("leader"))
-        self.cancel, self.dead, self.over = threading.Event(), False, False
+        self.cancel, self.dead, self.over, self.on = threading.Event(), False, False, False
         self.token = secrets.token_urlsafe(24)
         self.started = now()
         self.handed, self.waiting, self.given = [], False, ([], [])          # 這一回合傳過的檔案、有沒有在等回答、自動附上的檔案
@@ -481,7 +544,7 @@ class Work:
         src, acc, where = ad.usage_source or a["provider"], a["config"].get("account", ""), "t:" + self.team.id
         if kind == "session" and kw.get("id"):
             self.sid = kw["id"]
-            usage.bind_session(src, self.sid, where, a["id"])
+            usage.bind_session(src, self.sid, where, a["id"], past=not a["config"].get("talk"))
             self.push("session", {"id": self.sid})
         elif kind == "usage":
             key = kw.get("key") or "team:%s:%d:%s" % (self.team.id, self.turn, secrets.token_hex(4))
@@ -583,6 +646,10 @@ class Work:
             r = Result(False, error=(tr("%s 今天給團隊的額度用完了。") if self.over == "share" else self._out() or tr("%s 的訂閱額度快用完了，先停下來保留給他自己用。")) % self.team.row["me"], kind=self.over)
         elif self.cancel.is_set() and not r.ok:
             r.kind = "cancelled"
+        if self.on:                  # 之後使用者自己在那段對話裡聊的，不算在這個任務
+            self.hub.left[self.agent["id"]] = now()
+            self.hub.usage.unbind_session(self.agent["provider"], self.sid)
+            self.on = False
         self.hub.tokens.pop(self.token, None)
         self.ended = True
         self.more.set()
@@ -614,6 +681,17 @@ class Work:
                 left.append(p.name)
         self.given = out, left[:50]
 
+    def _turn(self, a):
+        """接著使用者的對話時，同一段一次只做一件事，前一件做完才輪到這一回合。回傳現在不能動的原因。"""
+        while not self.cancel.is_set():
+            with self.hub.lock:
+                if not self.hub.using(a["id"], self):
+                    why = talks.busy(self.hub, a)
+                    self.on = not why
+                    return why
+            self.cancel.wait(0.5)
+        return tr("已停止")
+
     def _do(self):
         h, team, j = self.hub, self.team, self.job
         a = self.agent = h.agent(str(j["agent"]))
@@ -629,13 +707,23 @@ class Work:
             text = self._out()
             return Result(False, error=text % me if text else tr("%s 的 %s 訂閱額度（%s）已用 %.0f%%，超過他設定的保護線。") % (me, ad.label, quota.win_name(over[0]["win"]), over[0]["used"]), kind="limit"), "", []
         permission = allowed(a["permission"], (team.row["shares"].get(a["id"]) or {"allow": "read"}).get("allow"))
-        why = h.loose(a, permission)         # 對方照理不會派來；派來了也不做，不能默默放行
+        why = team.loose(a, permission)         # 對方照理不會派來；派來了也不做，不能默默放行
         if why:
             return Result(False, error=tr("%s 的這個 agent 不能提供給別人：%s") % (me, why), kind="error"), "", []
         self.dir = team.folder(j["mission"], a)
-        self.cwd = team.row["folders"].get(j["mission"]["id"]) or self.dir
+        talk = a["config"].get("talk")
+        home = (talk or a["config"]).get("folder") if own_talk(a) else ""
+        if home and (not os.path.isdir(home) or j.get("others") and talks.wide(home)):          # 整個家目錄不能讓別人跟著碰得到
+            home = ""
+        self.cwd = team.row["folders"].get(j["mission"]["id"]) or home or self.dir
         if not os.path.isdir(self.cwd):
             return Result(False, error=tr("%s 設定的專案資料夾不見了，請他重新選擇。") % me, kind="error"), "", []
+        if talk:
+            self.sid = talk["sid"]               # 一定是他原本的那一段
+            why = self._turn(a)
+            if why:
+                team.offer(self.toolc, True)         # 先讓對方知道現在不行，才不會馬上又派來
+                return Result(False, error=why, kind="lost"), "", []
         job = str(j.get("job") or "")
         if job and (job != "compact" or not ad.compacts or not self.sid):
             return Result(False, error=tr("%s 的 AgentHub 不會做這件事。") % me, kind="error"), "", []
@@ -775,8 +863,34 @@ class Teams:
         self.hub.notify("teams")
         return {"ok": True, "told": told}
 
+    def lend(self, aid):
+        """使用者開著的對話來報到了：他自己的另一台電腦也叫得到。"""
+        for t in list(self.teams.values()):
+            if t.ours() and aid not in t.row["shares"]:
+                t.row["shares"][aid] = open_share(t.ours())
+                self.save()
+            t.push()
+
+    def _talks(self, t, most):
+        """本人在這台電腦上決定：他另一台電腦能不能叫這裡的對話、最多做到哪裡。"""
+        if most and most not in PERMISSIONS[:3]:
+            raise link.LinkError(tr("不認得的允許範圍"))
+        if most and not t.row.get("own"):
+            raise link.LinkError(tr("請先到「%s」的 AgentHub 打開「組員」頁，把這台電腦排到你的名下。") % t.row["team"])
+        t.row["talks"] = most
+        for a in self.hub.agents():
+            if a["owner"] or not own_talk(a):
+                continue
+            if most and (a["id"] in t.row["shares"] or a["provider"] == "live"):
+                t.row["shares"][a["id"]] = open_share(most)
+            for w in list(t.works.values()) if not most else []:
+                if w.agent and w.agent["id"] == a["id"]:
+                    w.halt()
+
     def change(self, tid, d):
         t = self.get(tid)
+        if "talks" in d:
+            self._talks(t, str(d["talks"] or ""))
         if "share" in d:
             s = d["share"]
             a = self.hub.agent(str(s["agent"]))
@@ -823,7 +937,7 @@ class Teams:
 
     def describe(self, t):
         r = t.row
-        return {"id": t.id, "team": r["team"], "me": r["me"], "readonly": bool(r.get("readonly")), "online": t.online, "error": t.error, "out": t.out, "waiting": t.waiting, "folders": r["folders"], "manual": r["manual"], "passcode": r.get("pass", ""),
+        return {"id": t.id, "team": r["team"], "me": r["me"], "own": bool(r.get("own")), "talks": t.ours(), "lent": [a["name"] for a in self.hub.agents() if t.ours() and a["id"] in r["shares"] and own_talk(a)], "readonly": bool(r.get("readonly")), "online": t.online, "error": t.error, "out": t.out, "waiting": t.waiting, "folders": r["folders"], "manual": r["manual"], "passcode": r.get("pass", ""),
                 "shares": {a: dict(s, lines=quota.lines(s), by=self.hub.meter(self.hub.agent(a)) if self.hub.agent(a) else "money", used=t.used_today(a), used_tokens=t.tokens_today(a), permission=allowed((self.hub.agent(a) or {}).get("permission") or "read", s.get("allow"))) for a, s in r["shares"].items()}, "working": len(t.works),
                 "ids": {v: k for k, v in t.ids.items()}, "extra": {k: {"usd": x["usd"], "used": x["used"]} for k, x in r.get("extra", {}).items()}}
 

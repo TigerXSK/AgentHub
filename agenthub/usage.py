@@ -73,13 +73,20 @@ class Usage:
                    WHERE excluded.ts>=limits.ts""",
                 source, account, str(w.get("name") or w.get("min") or "?"), float(w["used"]), w.get("resets"), ts, plan)
 
-    def bind_session(self, source, sid, mission_id, agent_id):
-        """把 CLI 的對話編號綁到指揮台 agent，之後掃到的用量就會歸到他名下。"""
+    def bind_session(self, source, sid, mission_id, agent_id, past=True):
+        """把 CLI 的對話編號綁到指揮台 agent，之後掃到的用量就會歸到他名下。past：這段對話之前的用量也算他的。"""
+        if not past:                 # 接著使用者自己的對話：先把之前的讀進來，才不會算到任務裡
+            self.scan_local()
         self.db.run("""INSERT INTO sessions(source,sid,mission_id,agent_id) VALUES(?,?,?,?)
             ON CONFLICT(source,sid) DO UPDATE SET mission_id=excluded.mission_id, agent_id=excluded.agent_id""",
                     source, sid, mission_id, agent_id)
-        self.db.run("UPDATE usage SET mission_id=?, agent_id=? WHERE source=? AND sid=? AND agent_id IS NULL",
-                    mission_id, agent_id, source, sid)
+        if past:
+            self.db.run("UPDATE usage SET mission_id=?, agent_id=? WHERE source=? AND sid=? AND agent_id IS NULL",
+                        mission_id, agent_id, source, sid)
+
+    def unbind_session(self, source, sid):
+        self.scan_local()
+        self.db.run("UPDATE sessions SET mission_id=NULL, agent_id=NULL WHERE source=? AND sid=?", source, sid)
 
     # ---- 掃描 ----
     def scan_local(self):

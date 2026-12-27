@@ -56,6 +56,7 @@ const PATHS = {
   gear: "M4 6.5h7M15 6.5h1M4 13.5h1M9 13.5h7M13 8.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM7 15.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
   down2: "M10 3.5v9M6 9l4 4 4-4M4 16.5h12", refresh: "M15.5 8A6 6 0 1 0 16 11.5M16 4v4h-4", menu: "M3.5 6h13M3.5 10h13M3.5 14h13",
   copy: "M7 7h9v9H7zM13 7V4H4v9h3", clock: "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 6.5V10l2.5 1.5", edit: "M4 16l.8-3.3L13 4.5l2.5 2.5-8.2 8.2z",
+  laptop: "M4.5 4.5h11v8h-11zM2.5 15.5h15", phone: "M6 3h8v14H6zM9 14.7h2",
   eye: "M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5zM10 12.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z",
   lock: "M4.5 9h11v7.5h-11zM7 9V6.5a3 3 0 0 1 6 0V9", side: "M3.5 4.5h13v11h-13zM8 4.5v11", search: "M9 14.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM13 13l3.5 3.5", globe: "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM3 10h14M10 3c2.4 2 3.4 4.3 3.4 7S12.4 15 10 17c-2.4-2-3.4-4.3-3.4-7S7.6 5 10 3z",
   term: "M3.5 4.5h13v11h-13zM6.5 8l2.5 2-2.5 2M10.5 12.5h3", list: "M4 6l1 1 1.8-2M4 13l1 1 1.8-2M9.5 6.5H16M9.5 13.5H16", open: "M8 4.5H4.5v11h11V12M11.5 4h4.5v4.5M16 4l-7 7",
@@ -78,6 +79,17 @@ export const api = (method, path, body) => call(url(path), method, body);
 export const localApi = (method, path, body) => call("/api/" + path, method, body);
 /** 指定哪一邊：空字串是自己的 AgentHub，其他是加入的團隊。 */
 export const spaceApi = (space, method, path, body) => call((space ? "/t/" + space : "") + "/api/" + path, method, body);
+/** 接著使用者原本對話的 agent 要讓組員碰得到之前，先問一次。rows 是伺服器列出來的 agent。 */
+function askTalks(rows) {
+  const can = { read: tr("看得到這個資料夾裡的檔案"), edit: tr("看得到，也能請他改這個資料夾裡的檔案") };
+  return dialog(tr("讓組員也能用「{0}」？", rows.map((r) => r.name).join(tr("、"))), (close) => [
+    h("p", {}, tr("他接著你原本的對話。這個任務裡能下指令的組員，包括之後加入的，會：")),
+    h("ul", { class: "facts" }, h("li", {}, tr("問得到整段對話的內容，包括你之後在裡面聊的")),
+      rows.map((r) => h("li", {}, rows.length > 1 && h("b", {}, r.name + tr("：")), r.folder ? [can[r.permission] || tr("看得到，也能請他改這個資料夾裡的檔案、執行程式"), h("small", { class: "mono", style: { display: "block", "overflow-wrap": "anywhere" } }, r.folder)] : tr("碰不到他原本資料夾裡的檔案，他只在任務的資料夾工作")))),
+    h("footer", {}, button(tr("取消"), () => close(false)), button(tr("同意"), () => close(true), { class: "primary" })),
+  ], { class: "small" }).then(Boolean);
+}
+
 async function call(to, method, body) {
   let r;
   try {
@@ -91,6 +103,10 @@ async function call(to, method, body) {
   if (!r.ok) {
     const e = new Error(d.error || tr("發生錯誤（{0}）", r.status));
     e.status = r.status;
+    if (d.ask && !body?.talk_ok) {
+      if (await askTalks(d.ask)) return call(to, method, { ...body, talk_ok: true });
+      Object.assign(e, { message: tr("沒有變更。"), quiet: true });
+    }
     throw e;
   }
   return d;
@@ -104,7 +120,7 @@ export async function act(btn, fn, done) {
     if (done) toast(done);
     return r;
   } catch (e) {
-    toast(e.message, "bad");
+    if (!e.quiet) toast(e.message, "bad");
     return undefined;
   } finally {
     if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); }
@@ -358,6 +374,11 @@ export function toggle(label, checked, onchange, hint) {
   return h("label", { class: "toggle" }, h("input", { type: "checkbox", checked, onchange: (e) => onchange?.(e.target.checked, e.target) }),
     h("i", { "aria-hidden": "true" }), h("span", {}, label, hint && h("small", {}, hint)));
 }
+
+/** 看用量的時間範圍（天）。最長一年；更早的用自選日期看。 */
+export const SPANS = [[1, tr("今天")], [7, tr("7 天")], [30, tr("30 天")], [90, tr("3 個月")], [180, tr("6 個月")], [270, tr("9 個月")], [365, tr("1 年")]].map(([value, label]) => ({ value, label }));
+/** 上次選的範圍；以前的「全部」換成一年。 */
+export const lastSpan = (v) => (v === "0" ? 365 : Number(v ?? 7));
 
 export function segments(options, value, onchange, label) {
   const el = h("div", { class: "segments", role: "group", "aria-label": label });

@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import REPO, carry, files as filelib, link, quota, tools
+from . import REPO, carry, files as filelib, link, quota, talks, tools
 from .adapters.base import Result, short
 from .db import new_id, now
 from .public import Public
@@ -29,6 +29,7 @@ OFFLINE = 40             # 這麼久沒有消息就算離線
 ALIVE = 100              # 瀏覽器的畫面這麼久沒有回報就算關了；放在背景的分頁一分鐘才能動一次
 GIVE_UP = 600            # 做到一半斷線，等這麼久還沒回來就當作沒做完
 TELL_AFTER = 45          # 離線超過這麼久才通知 leader，短暫斷線不打擾
+HOST = "host"            # 歸在主持人名下的裝置
 IDLE = 30 * 86400        # 瀏覽器這麼久沒用過，登入就失效
 EVENTS = {"session", "read", "live", "activity", "usage", "limits", "context", "compacted"}      # 組員能回報的進度種類
 CWD, HOME = "{{agenthub:cwd}}", "{{agenthub:dir}}"                       # 提示裡的資料夾，由組員的電腦換成實際位置
@@ -209,6 +210,32 @@ class People:
     def person(self, pid):
         return self.db.one("SELECT * FROM people WHERE id=?", pid)
 
+    def root(self, p):
+        """這一筆是誰的：自己的其他電腦或手機歸在同一個人名下，回傳那個人的代號（主持人是空字串）。"""
+        if p["same"] == HOST:
+            return ""
+        up = self.person(p["same"]) if p["same"] else None
+        return up["id"] if up and not up["removed"] else p["id"]
+
+    def belongs(self, pid, to):
+        """決定這台裝置歸在誰名下。to：HOST 是主持人，空的是他自己一個人。
+        歸在主持人名下的不算別人；那台上的對話，要在那台上同意過才叫得到。"""
+        p, up = self.person(pid), self.person(to) if to and to != HOST else None
+        if not p or p["removed"] or to and to != HOST and (not up or up["removed"] or up["id"] == pid):
+            raise link.LinkError(tr("找不到這個人"))
+        if up:
+            to = self.root(up) or HOST               # 只有一層：歸在別人名下的裝置，就用那個人
+        if to == pid:
+            to = ""
+        self.db.update("people", {"id": pid}, same=to)
+        if to:
+            self.db.run("UPDATE people SET same=? WHERE same=?", to, pid)
+        with self.cond:              # 是不是使用者自己的電腦變了，請它們重新報到一次
+            for s in self.states.values():
+                s.offered = False
+            self.cond.notify_all()
+        self.hub.notify("people")
+
     def name(self, pid):
         if not pid:
             return self.my_name()
@@ -245,16 +272,24 @@ class People:
             self.far[pid] = far
             self.hub.notify("people")
 
-    def invite(self, uses=1, days=7, readonly=False, approve=None, missions=(), opener=False):
+    def coming(self, mid):
+        """已經邀請、還沒進來的人，進來就看得到這個任務。"""
+        return any(mid in (r["missions"] or "").split() for r in self.db.all("SELECT missions FROM invites WHERE left>0 AND expires>? AND same<>? UNION ALL SELECT missions FROM people WHERE removed=0 AND waiting=1 AND same<>?", now(), HOST, HOST))
+
+    def invite(self, uses=1, days=7, readonly=False, approve=None, missions=(), opener=False, own="", talk_ok=False):
         """approve：用這份邀請進來的人，要主人同意才進得來。沒說的話，給好幾個人用的、或在網路上任何地方都能用的才要。
-        missions：進來之後可以參加哪些任務；其他任務他看不到。readonly：在那些任務裡只能看。opener：可以自己開新任務。"""
-        for mid in missions:
+        missions：進來之後可以參加哪些任務；其他任務他看不到。readonly：在那些任務裡只能看。opener：可以自己開新任務。
+        own：給主持人自己的另一台電腦或手機，寫的是那台的名字；進來後歸在他名下，不用再填名字。"""
+        own, uses = (self._free_name(own, "new"), 1) if own else ("", uses)
+        for mid in [] if own else missions:
             self.hub._no_live([x["agent_id"] for x in self.hub.members(self.hub.mission(mid)["id"])])
         if not self.server:
             raise link.LinkError(tr("請先開放組員加入"))
         if not 1 <= int(uses) <= 50:
             raise link.LinkError(tr("一份邀請可以給 1 到 50 個人用"))
-        return self._ticket(int(uses), max(1, min(30, int(days))), readonly=readonly, approve=int(uses) > 1 or self.anywhere() if approve is None else approve, missions=missions, opener=opener and not readonly)
+        for mid in [] if own else missions:
+            self.hub._open([x["agent_id"] for x in self.hub.members(mid)], talk_ok, mid)
+        return self._ticket(int(uses), max(1, min(30, int(days))), own=own, readonly=readonly, approve=int(uses) > 1 or self.anywhere() if approve is None else approve, missions=missions, opener=opener and not readonly)
 
     def anywhere(self):
         """現在的邀請是不是在網路上任何地方都能用。"""
@@ -291,14 +326,15 @@ class People:
             return {"is": "other", "name": other["name"]} if other and not other["removed"] else {"is": "same"}
         return {"is": "invite" if row else "used"}
 
-    def _ticket(self, uses, days, person=None, readonly=False, approve=False, missions=(), opener=False):
+    def _ticket(self, uses, days, person=None, readonly=False, approve=False, missions=(), opener=False, own=""):
         secret, end = link.new_passcode(), now() + days * 86400
-        self.db.insert("invites", id=new_id(), secret=hashed(link.plain(secret)), created=now(), expires=end, uses=uses, left=uses, person=person["id"] if person else "", readonly=int(bool(readonly)), approve=int(bool(approve)), missions=" ".join(missions), opener=int(bool(opener)))
+        self.db.insert("invites", id=new_id(), secret=hashed(link.plain(secret)), created=now(), expires=end, uses=uses, left=uses, person=person["id"] if person else "", readonly=int(bool(readonly)), approve=int(bool(approve)), missions=" ".join(missions), opener=int(bool(opener)),
+                       name=own, same=HOST if own else "")
         self.hub.notify("people")
         addrs = self.addrs()
         urls = [link.show_address(a) if a[0].startswith("https://") else "https://%s:%d" % a for a in addrs][:4]
         # 通行碼放在 # 後面：瀏覽器不會把這一段送出去，所以不會留在任何連線紀錄裡，通訊軟體預覽連結時也看不到內容
-        return {"code": link.encode_invite(self.my_name(), addrs, self.cert()[2], secret, person["name"] if person else ""), "expires": end, "uses": uses, "approve": bool(approve), "passcode": secret, "readonly": bool(readonly),
+        return {"code": link.encode_invite(self.my_name(), addrs, self.cert()[2], secret, person["name"] if person else own), "name": person["name"] if person else own, "expires": end, "uses": uses, "approve": bool(approve), "passcode": secret, "readonly": bool(readonly),
                 "urls": urls, "link": urls[0] + "/#join=" + secret if urls else "", "anywhere": self.anywhere()}
 
     def join(self, d):
@@ -324,10 +360,14 @@ class People:
                 if row["solo"]:
                     self.db.run("DELETE FROM web_sessions WHERE person=?", p["id"])
                 return p, ""
+            if row["name"]:                 # 主持人自己的裝置：名字在邀請時就取好了；這段時間剛好被別人用掉，就加個數字
+                name, n, used = row["name"], 2, {self.name(x).lower() for x in [""] + [x["id"] for x in self.people()]}
+                while name.lower() in used:
+                    name, n = "%s %d" % (row["name"][:17], n), n + 1
             if not str(name or "").strip():
                 raise NeedName()
             code, pid = link.new_passcode(), new_id()
-            self.db.insert("people", id=pid, name=self._free_name(name, "new"), token="", joined=now(), seen=now(), info="{}", readonly=row["readonly"], opener=row["opener"] or 0, waiting=row["approve"], missions=row["missions"] or "", **{"pass": hashed(link.plain(code))})
+            self.db.insert("people", id=pid, name=self._free_name(name, "new"), token="", joined=now(), seen=now(), info="{}", readonly=row["readonly"], opener=row["opener"] or 0, same=row["same"] or "", waiting=row["approve"], missions=row["missions"] or "", **{"pass": hashed(link.plain(code))})
             self.db.update("invites", {"id": row["id"]}, left=row["left"] - 1)
         if not row["approve"]:
             self._admit(pid)
@@ -340,8 +380,9 @@ class People:
             if self.db.val("SELECT 1 FROM missions WHERE id=?", mid):
                 try:
                     self.hub.let_in(mid, [pid])
-                except RuntimeError as e:           # 之後加了只限自己用的對話；不影響他進來
+                except self.hub.Error as e:         # 之後加了只限自己用的對話；不影響他進來
                     log.info("invite %s: %s", mid, e)
+                    self.hub._system(mid, tr("%s 加入團隊了，但還看不到這個任務。%s") % (self.name(pid), e), "warn")
         self.db.update("people", {"id": pid}, missions="")
 
     def accept(self, pid):
@@ -354,7 +395,7 @@ class People:
 
     def waiting(self):
         """用邀請進來、還在等主持人同意的人。"""
-        return [{k: p[k] for k in ("id", "name", "joined", "readonly", "opener", "missions")} for p in self.people() if p["waiting"]]
+        return [dict({k: p[k] for k in ("id", "name", "joined", "readonly", "opener", "missions")}, mine=p["same"] == HOST) for p in self.people() if p["waiting"]]
 
     def hold(self, who):
         """還沒同意的人什麼都看不到，也不能做事；只能取消申請。"""
@@ -453,10 +494,12 @@ class People:
             return not page[1] or time.time() - self.beats.get(page, 0) < ALIVE
 
     def remove(self, pid):
-        """移除組員：通行證立刻失效，正在做的工作停下來；過去的紀錄都留著。"""
+        """移除組員：通行證立刻失效，正在做的工作停下來；過去的紀錄都留著。歸在他名下的裝置也一起。"""
         p = self.person(pid)
         if not p or p["removed"]:
             raise link.LinkError(tr("找不到這個人"))
+        for d in self.db.all("SELECT id FROM people WHERE same=? AND removed=0", pid):
+            self.remove(d["id"])
         self.db.update("people", {"id": pid}, removed=1)
         self.db.run("DELETE FROM web_sessions WHERE person=?", pid)
         self.db.run("DELETE FROM invites WHERE person=?", pid)
@@ -527,7 +570,7 @@ class People:
     def unavailable(self, mem):
         """組員的 agent 現在不能開工的原因；可以就回傳空字串。"""
         if not mem["owner"]:
-            return self.hub.adapters[mem["provider"]].away(mem["agent_id"])
+            return self.hub.adapters[mem["provider"]].away(mem["agent_id"]) or talks.busy(self.hub, self.hub.agent(mem["agent_id"]))
         who, r = self.name(mem["owner"]), mem["remote"]
         if mem["archived"]:
             return tr("%s 已經離開團隊。") % who
@@ -561,7 +604,8 @@ class People:
         stop = d.get("limit_stop")
         base = {"limit_stop": min(100.0, max(1.0, float(stop))) if stop else None, "parallel": max(1, min(32, int(d.get("parallel") or 4))),
                 "os": d.get("os") if d.get("os") in ("windows", "mac", "linux") else "other"}
-        info = json.dumps(dict(base, version=clean(d.get("version"), 20)))
+        ours = d.get("ours") if person["same"] == HOST and isinstance(d.get("ours"), dict) else {}
+        info = json.dumps(dict(base, version=clean(d.get("version"), 20), **({"talks": ours["talks"] if ours.get("talks") in PERMISSIONS[:3] else "", "cmd": clean(ours.get("cmd"), 400)} if ours else {})))
         if info != person["info"]:
             self.db.update("people", {"id": pid}, info=info)
             changed = True
@@ -575,7 +619,7 @@ class People:
             got.add(rid)
             cur = have.get(rid)
             models = [{"id": clean(m.get("id"), 80), "name": clean(m.get("name"), 80)} for m in (x.get("models") or [])[:60]]
-            remote = dict(base, rid=rid, on=True, why=clean(x.get("why"), 200), models=models,
+            remote = dict(base, rid=rid, on=True, **({"most": x["most"]} if x.get("most") in PERMISSIONS[:3] else {}), why=clean(x.get("why"), 200), models=models,
                           efforts=[clean(e, 12) for e in (x.get("efforts") or [])[:12]], account_name=clean(x.get("account_name"), 20),
                           used=max(0.0, float(x.get("used") or 0)), used_tokens=max(0, int(x.get("used_tokens") or 0)),
                           meter=x.get("meter") if x.get("meter") in ("percent", "money", "tokens") else "", told=x.get("meter") in ("percent", "money", "tokens"), same=clean(x.get("same"), 16),
@@ -583,7 +627,8 @@ class People:
             kw = dict(name=self._agent_name(person["name"], clean(x.get("name"), 30), cur and cur["id"]), model=clean(x.get("model"), 80),
                       effort=clean(x.get("effort"), 12), role=clean(x.get("role"), 500),
                       permission=x.get("permission") if x.get("permission") in ("read", "edit", "auto", "full") else "edit",
-                      config=json.dumps({"account": "r:%s:%s" % (pid, clean(x.get("account"), 40))}), remote=json.dumps(remote, ensure_ascii=False))
+                      config=json.dumps(dict({k: clean(x[k], 400) for k in ("folder", "kind") if provider == "live" and x.get(k)}, account="r:%s:%s" % (pid, clean(x.get("account"), 40)),
+                                             **({"talk": {k: clean(x["talk"].get(k), n) for k, n in (("sid", 64), ("title", 120), ("folder", 400))}} if isinstance(x.get("talk"), dict) else {})), ensure_ascii=False), remote=json.dumps(remote, ensure_ascii=False))
             if not cur:
                 used = [r["color"] for r in self.db.all("SELECT color FROM agents WHERE archived=0")]
                 self.db.insert("agents", id=new_id(), provider=provider, owner=pid, created=now(), ord=1000 + len(used),
@@ -606,7 +651,7 @@ class People:
             for mid in {r["mission_id"] for r in self.db.all("SELECT mission_id FROM members m JOIN agents a ON a.id=m.agent_id WHERE a.owner=?", pid)}:
                 self.hub._changed(mid)
         self.hub.wake.set()
-        return {"team": self.my_name(), "addrs": self.addrs(), "skipped": skipped, "readonly": not self.acts(person),
+        return {"team": self.my_name(), "addrs": self.addrs(), "skipped": skipped, "readonly": not self.acts(person), "own": person["same"] == HOST,
                 "ids": {json.loads(a["remote"])["rid"]: a["id"] for a in self.db.all("SELECT id, remote FROM agents WHERE owner=? AND archived=0", pid)}}
 
     def _agent_name(self, person, name, aid):
@@ -632,7 +677,7 @@ class People:
             "turn": c.turn_id, "agent": m["remote"]["rid"], "mission": {"id": c.mission["id"], "title": c.mission["title"]},
             "leader": c.is_leader, "teammates": [x["name"] for x in mates if x["agent_id"] != m["agent_id"]],
             "leader_name": "" if c.is_leader else leader, "prompt": prompt, "model": m["use_model"], "effort": m["use_effort"],
-            "session": m["session_id"] or "", "job": c.job, "give": give and {"age": now() - give["since"], "sent": give["sent"][-500:]}})
+            "session": m["session_id"] or "", "others": bool(self.hub.others(self.hub.participants(c.mission["id"]))), "job": c.job, "give": give and {"age": now() - give["since"], "sent": give["sent"][-500:]}})
         with self.cond:
             self.jobs[job.turn] = job
             self.cond.notify_all()
@@ -688,7 +733,7 @@ class People:
                 jobs = [j.payload for t, j in mine.items() if t not in running and not j.c.cancel.is_set()]
                 stop = [t for t in running - ending if t not in mine or mine[t].c.cancel.is_set()]
                 fetch = [dict(f["ask"], id=i) for i, f in s.fetch.items() if not f["sent"]]
-                if jobs or stop or fetch or s.offered and s.url != self.public.url or self.hub.closing or self.states.get(pid) is not s or time.time() >= end:
+                if jobs or stop or fetch or not s.offered or s.url != self.public.url or self.hub.closing or self.states.get(pid) is not s or time.time() >= end:
                     break
                 s.seen = now()
                 self.cond.wait(min(5, max(0.05, end - time.time())))
@@ -763,7 +808,7 @@ class People:
 
     def finish(self, person, turn, d):
         j = self.job(person, turn)
-        kind = d.get("kind") if d.get("kind") in ("auth", "limit", "cancelled", "timeout", "share", "busy", "long") else "error"
+        kind = d.get("kind") if d.get("kind") in ("auth", "limit", "cancelled", "timeout", "share", "busy", "long", "lost") else "error"
         ok = bool(d.get("ok"))
         j.touched = [str(p)[:400] for p in (d.get("changed") or [])[:50]]
         j.result = Result(ok, text=str(d.get("text") or "")[:400000], error="" if ok else str(d.get("error") or tr("沒有說明原因"))[:4000], kind="" if ok else kind)
@@ -841,6 +886,67 @@ class People:
         f["done"].set()
         return {"ok": True}
 
+    # ---- 使用者自己其他電腦上的對話 ----
+    def computers(self):
+        """歸在主持人名下、裝了 AgentHub 的其他電腦。why：現在為什麼不能叫那裡的對話；空的就是可以。"""
+        out = []
+        for p in self.people():
+            i = json.loads(p["info"] or "{}")
+            if p["same"] == HOST and not p["waiting"] and i:
+                out.append({"id": p["id"], "name": p["name"], "os": i.get("os", ""), "cmd": i.get("cmd", ""), "talks": i.get("talks", ""),
+                            "why": "off" if not self.online(p["id"]) else "old" if self.outdated(p["id"], (1, 32)) else "" if i.get("talks") else "ask"})
+        return out
+
+    def _computer(self, pid):
+        x = next((x for x in self.computers() if x["id"] == pid), None)
+        if not x:
+            raise link.LinkError(tr("找不到這台電腦"))
+        if x["why"]:
+            raise link.LinkError({"off": tr("%s 的電腦離線了。"), "old": tr("%s 的 AgentHub 版本太舊，請他更新之後再試。"), "ask": tr("還沒有同意從這裡叫「%s」上的對話。")}[x["why"]] % x["name"])
+        return x
+
+    def talks(self, pid, source=""):
+        """那台電腦上可以接著做的對話。內容來自別台電腦，逐項檢查。"""
+        most = self._computer(pid)["talks"]
+        have = {(a["config"].get("talk") or {}).get("sid"): a["name"] for a in self.hub.agents() if a["owner"] == pid and a["remote"].get("on")}
+        out = []
+        for r in (self._ask(pid, {"do": "talks", "source": source}).get("rows") or [])[:400]:
+            if r.get("source") in talks.KINDS and talks.SID.fullmatch(str(r.get("sid"))):
+                out.append({"at": pid, "most": most, "source": r["source"], "sid": r["sid"], "account": "", "last": float(r.get("last") or 0), "size": int(r.get("size") or 0), "open": bool(r.get("open")),
+                            "agent": have.get(r["sid"], ""), **{k: clean(r.get(k), 400) for k in ("title", "folder", "model")}})
+        return out
+
+    def borrowed(self, a):
+        """這個 agent 是不是接著使用者另一台電腦上的對話，或就是那邊開著的對話；是就回傳那台的代號。"""
+        return a["owner"] if a and a["owner"] and (a["config"].get("talk") or a["provider"] == "live") and (self.person(a["owner"]) or {}).get("same") == HOST else ""
+
+    def borrow(self, pid, d, cur=None):
+        """叫另一台電腦上的一段對話來工作，或改它的設定。agent 建立在那台電腦上，也只在那裡執行。"""
+        most = self._computer(pid)["talks"]
+        want = {k: str(d[k] or "")[:2000] for k in ("name", "model", "effort", "role") if k in d}
+        want["permission"] = allowed(d.get("permission") if d.get("permission") in PERMISSIONS else cur["permission"] if cur else "edit", most)
+        if cur:
+            want["agent"] = cur["remote"]["rid"]
+            if want.get("name") == cur["name"]:         # 這裡看到的名字多了那台電腦的名字，沒有改就不要傳回去
+                want.pop("name")
+        else:
+            want.update(provider=str(d.get("provider")), sid=str(d["config"]["talk"].get("sid")))
+        rid = self._ask(pid, dict(want, do="talk")).get("rid")
+        a = next((a for a in self.db.all("SELECT * FROM agents WHERE owner=?", pid) if json.loads(a["remote"])["rid"] == rid), None)
+        if not a:
+            raise link.LinkError(tr("%s 的電腦沒有回應，請再試一次。") % self.name(pid))
+        self.db.update("agents", {"id": a["id"]}, archived=0)
+        self.hub.notify("agents")
+        return self.hub.agent(a["id"])
+
+    def give_back(self, a):
+        """不再叫那段對話：請那台電腦把它移除。連不上就算了，這裡已經不會再用它。"""
+        try:
+            self._computer(a["owner"])
+            self._ask(a["owner"], {"do": "drop", "agent": a["remote"]["rid"]})
+        except link.LinkError as e:
+            log.info("give back: %s", e)
+
     # ---- 用量 ----
     def used_today(self, aid):
         """這個 agent 今天在團隊任務裡用掉的約當費用。"""
@@ -889,11 +995,19 @@ class People:
             coalesce(sum(u.cost),0) cost, sum(u.cost IS NULL) unpriced, max(u.ts) last
             FROM usage u JOIN missions m ON m.id=u.mission_id AND m.team=1 JOIN agents a ON a.id=u.agent_id
             WHERE u.ts>=? AND (?='' OR m.creator=? OR m.id IN (SELECT mission_id FROM mission_people WHERE person=?)) GROUP BY 1 ORDER BY cost DESC, out DESC LIMIT 200"""
-        rows = self.db.all(sql % ("a.owner", ""), since, pid, pid, pid)
-        for r in rows:
-            r["name"] = self.name(r["id"])
-        return {"days": days, "people": rows,
-                "agents": self.db.all(sql % ("a.id", "max(a.name) name, max(a.color) color, max(a.provider) provider, max(a.owner) owner,"), since, pid, pid, pid),
+        whose, by = {p["id"]: self.root(p) for p in self.people()}, {}
+        for r in self.db.all(sql % ("a.owner", ""), since, pid, pid, pid):       # 同一個人的幾台電腦合在一起算
+            r["id"] = whose.get(r["id"], r["id"])
+            t = by.get(r["id"])
+            if t:
+                t.update({k: t[k] + r[k] for k in ("calls", "inp", "cr", "cw", "out", "rsn", "cost", "unpriced")}, last=max(t["last"], r["last"]))
+            else:
+                by[r["id"]] = dict(r, name=self.name(r["id"]))
+        rows = sorted(by.values(), key=lambda r: (-r["cost"], -r["out"]))
+        agents = self.db.all(sql % ("a.id", "max(a.name) name, max(a.color) color, max(a.provider) provider, max(a.owner) owner,"), since, pid, pid, pid)
+        for a in agents:
+            a["owner"] = whose.get(a["owner"], a["owner"])
+        return {"days": days, "people": rows, "agents": agents,
                 "missions": self.db.all(sql % ("m.id", "max(m.title) title,"), since, pid, pid, pid)}
 
     # ---- 給介面的資料 ----
@@ -905,7 +1019,8 @@ class People:
                 continue
             i = json.loads(p["info"] or "{}")
             s = self.states.get(p["id"])
-            out.append({"id": p["id"], "name": p["name"], "host": False, "online": self.online(p["id"]), "looking": bool(self.looking.get(p["id"])), "joined": p["joined"],
+            top = self.root(p)
+            out.append({**({"of": top} if top != p["id"] else {}), "id": p["id"], "name": p["name"], "host": False, "online": self.online(p["id"]), "looking": bool(self.looking.get(p["id"])), "joined": p["joined"],
                         "seen": max(p["seen"], s.seen if s else 0), "os": i.get("os", ""), "version": i.get("version", ""), "agents": bool(i), "readonly": not self.acts(p), "opener": bool(p["opener"])})
         return out
 
@@ -953,6 +1068,8 @@ class People:
             raise Denied(tr("這是 %s 的訂閱額度，只有他本人可以決定要不要繼續用") % self.name(mem["owner"]))
         if any(k in d for k in ("cap_usd", "model", "effort", "reset_session", "compact")) and not (own or boss):
             raise Denied(tr("只有 %s、開任務的人或開團隊的人可以改") % self.name(mem["owner"]))
+        if d.get("compact") and not own and self.hub.agent(aid)["config"].get("talk"):
+            raise Denied(tr("這是 %s 原本的對話，只有他本人可以壓縮") % self.name(mem["owner"]))
 
     def readonly_note(self):
         return tr("你在這個任務裡是唯讀，可以看進度，不能下指令。需要的話，請 %s 幫你打開。") % self.my_name()
@@ -1030,6 +1147,7 @@ class People:
             if not set(body.get("add_members") or []) <= ok:
                 raise Denied(tr("有 agent 目前沒有提供給團隊使用"))
             body.pop("team", None)
+            body.pop("talk_ok", None)           # 那段對話是主持人的，只有他能同意
             h.update_mission(parts[1], body)
             return {"ok": True}
         if key == ("POST", "missions", 3) and sub in ("messages", "pause", "resume"):

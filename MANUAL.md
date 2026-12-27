@@ -68,7 +68,7 @@ If a term has a "?" next to it, hover or click for an explanation.
 
 This only changes what you see, not how the agents work or what it costs.
 
-**Carry on in a terminal.** For Claude Code and Codex on your own computer, choose "Open this conversation in a terminal" from the agent's "⋯" menu. It opens a copy of the conversation in the original tool. What you say there does not come back to the task or count toward its usage, but it does use the same account's limits. Closing the terminal doesn't affect the agent's work.
+**Carry on in a terminal.** For Claude Code and Codex on your own computer, choose "Open this conversation in a terminal" from the agent's "⋯" menu. It opens a copy of the conversation in the original tool. What you say there does not come back to the task or count toward its usage, but it does use the same account's limits. Closing the terminal doesn't affect the agent's work. To use your own terminal, choose "Copy the command to open it in your own terminal". Conversations started by AgentHub are not listed by `claude -r`, so use this command to open them; `codex resume --all --include-non-interactive` lists them all for Codex.
 
 **Continue an earlier task.** Every task is a new conversation, and agents don't remember other tasks. To carry on, press "Continue an earlier task" when you start a new one, or "Continue in a new task…" in the menu of the task name. It brings in the earlier conclusion and the files you tick. The conversation itself is not carried over, which saves usage.
 
@@ -100,13 +100,37 @@ Claude Code and Codex can use several accounts at once, and each agent can use a
 
 ### Adding a session you opened yourself
 
-AgentHub normally starts the agents. A Claude Code or Codex you opened yourself in a terminal or editor can join too: at the bottom of "My agents", press "Add" next to "A session you opened yourself" and paste the text into that session. The text contains a path on this computer, so it only works for sessions on this computer; for an agent on another computer, use "Invite teammates" on the Teammates page.
+An agent normally starts with a new conversation and remembers nothing from before. There are two ways to have it continue one of your own Claude Code or Codex conversations.
+
+**A conversation you have closed.** Press "Add an agent", choose "Continue one of my own conversations" under "Where should it start?" and pick one from the list.
+
+- The agent remembers everything in that conversation and works in its original folder. It knows nothing about the ones you didn't pick.
+- What it does is written back to the same conversation. Open it later in your own Claude Code or Codex to see it and carry on.
+- Longer conversations cost more, because they are read again every turn. The list shows about how many tokens each one has.
+- Don't use it in both places at once. While Claude Code has the conversation open, work waits in line until you close it. Codex doesn't say whether a conversation is open, so AgentHub only checks for changes in the last two minutes.
+- One conversation does one thing at a time. If the agent is in several tasks, they take turns.
+- You're asked before it goes into a task you share with teammates, once per task: teammates who can give instructions can ask about everything in the conversation and have the agent work on the files in its original folder. If that folder is your whole home folder, the agent works in the task's folder instead. It can't be offered to someone else's team.
+- "Each conversation" on the Usage page also has "Put it to work", which adds the conversation as an agent and starts a new task.
+- What you used in that conversation yourself, before or after, isn't counted toward the task.
+
+**A conversation that is open now.** At the bottom of "My agents", press "Add" next to "A session you opened yourself" and paste the text into that session. The desktop apps work too. The text contains a path on this computer, so it only works for sessions on this computer.
 
 - It works in its own folder with its own permissions. When work arrives it wakes up, does it and hands it in. You can keep talking to it there as usual.
 - It can also ask your other agents for help. The reply comes back to that session by itself.
 - It only takes part in tasks that only you can see. Teammates cannot direct it, because AgentHub cannot limit its permissions.
 - Once you close the session it is gone, and messages for it wait. After reopening it, say "Keep waiting for AgentHub work".
 - Its usage counts towards your total, but cannot be split by task.
+
+**A conversation on another computer of yours.** You can call closed and open ones without going to that computer. Set it up once:
+
+1. Update both computers to 1.32.0 or later. On this computer's Teammates page, list the other one under your name.
+2. On the other computer's Teammates page, press "Let me call these conversations" and choose how far they may go. For a machine without a browser, this computer shows a line to paste to an agent there; it asks you before turning anything on.
+3. Back on this computer, picking a conversation now also asks "On which computer?". Choose the other one.
+
+- The work happens on that computer, with the account signed in there and in the conversation's original folder. That computer decides how far it may go.
+- Once approved, this computer sees the titles of all conversations on the other one, and anyone who can use this computer can call them too. Turn it off there at any time with "Stop allowing it", or ask an agent there to do it.
+- While that computer is off or AgentHub isn't running on it, work waits in line until it is back.
+- This only works for computers listed under your own name, never for a teammate's.
 
 ### Running on a remote Linux machine
 
@@ -138,6 +162,8 @@ sh ~/.agenthub/app/start.sh share claude --permission read
 ```
 
 People who join with a browser are told once to bookmark the page, so they can come back from there. To read it again, click your name at the bottom left and choose "How to get back here". If the link is opened inside a messaging app such as LINE, AgentHub first suggests Safari or Chrome, because signing in there doesn't carry over to other browsers.
+
+Your own other computers and phones don't need to be invited as teammates. On the Teammates page, press "Add my other computer or phone" under your name, give the device a name and follow the steps. These devices are listed under your name and count as one person, but you still decide for each device which tasks it sees and whether it can give instructions. If a device joined with an ordinary invite, open the "⋯" menu next to it and choose "Whose device is this…" to list it under you or another teammate.
 
 For a new phone or computer, press "Create sign-in link" on the same page; opening it signs you in as the same person. If you can't get in any more, ask the host for a new link from the menu next to your name.
 
@@ -176,7 +202,7 @@ Choose "Somewhere else" when inviting, or turn on "Join from anywhere" on the Te
 
 ## Usage
 
-The Usage page reads the records Claude Code and Codex keep on your computer, **including conversations that weren't started in AgentHub**, and breaks them down by company, account, model, conversation, project and date. At the top you can choose today, 7 days, 30 days, everything, or "Pick dates": choose the first and last day, and the whole page switches to that period (both days included).
+The Usage page reads the records Claude Code and Codex keep on your computer, **including conversations that weren't started in AgentHub**, and breaks them down by company, account, model, conversation, project and date. At the top you can choose today, 7 days, 30 days, 3 months, 6 months, 9 months, 1 year, or "Pick dates": choose the first and last day, and the whole page switches to that period (both days included). The chart has one bar per day (per hour when you look at a single day); with many days, scroll it sideways.
 
 - "Conversations" can be sorted by cost, last used, start time, tokens, name, model or company. Clicking a column title works too; click again to reverse the order.
 - **Plan limits** (bottom left, and at the top of the Usage page) show how much of the whole plan is used for the Claude Code and Codex accounts signed in on this computer, including use outside AgentHub. The numbers come straight from the official programs (`/usage` in `claude`, and `codex app-server`). Reading them doesn't call a model or use up any limit. They are read every 30 seconds while agents work and once a minute while the page is open.

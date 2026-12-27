@@ -1,8 +1,8 @@
 // 任務畫面：中間是對話，下方輸入框選對象和模型，右側面板看 agent、任務、檔案、瀏覽器、終端機。
 import { canDo } from "./range.js";
 import { h, fill, refill, add, api, localApi, SPACE, act, url, icon, avatar, agentColor, brand, stopPick, stopHint, GAP, markdown, money, num, bytes, clock, when, ago, day, dur, effortName, modelName, button, dialog,
-  confirmBox, menu, field, moneyInput, modelPop, meter, toggle, empty, toast, command, help, onBack, withHelp } from "./ui.js";
-import { S, SPACE_HOME, active, agentOf, canManage, archiveMission, deleteMission, go, mayOpen, modelsOf, ownerName, personOf, providerOf, refresh, renameMission, shared, title as setTitle, watching, winName } from "./app.js";
+  confirmBox, menu, field, moneyInput, modelPop, meter, toggle, empty, toast, command, copyText, help, onBack, withHelp } from "./ui.js";
+import { S, SPACE_HOME, active, agentOf, canManage, archiveMission, deleteMission, go, mayOpen, modelsOf, ownerName, personOf, providerOf, refresh, renameMission, rootOf, shared, talkOf, title as setTitle, watching, winName } from "./app.js";
 import { accountDialog, accountName, accountOf, loginCommand, withAccount } from "./accounts.js";
 import { addDialog } from "./roster.js";
 import { composer as inputBox, touch } from "./composer.js";
@@ -13,7 +13,7 @@ import { mustRestart } from "./power.js";
 import { agentBar, brief, hush, lensBar, stepList, wide } from "./lens.js";
 import { readNow, taskQuota, taskTight, usedNow } from "./quota.js";
 import { tour } from "./home.js";
-import { mates, whoDialog, whoText } from "./members.js";
+import { alone, mates, whoDialog, whoText } from "./members.js";
 import { openInvite } from "./people.js";
 import { LANG, tr } from "./words.js";
 
@@ -120,7 +120,7 @@ export function missionView(id, who = "") {
     part(head, [m.title, m.status, m.spent, m.tokens, taskTight(d.quota), priced(), m.budget_usd, extra(), m.archived, m.people, m.readers, running, open, tab, boss(), d.tasks.length, d.files.length, shared()], () => [
       h("div", { class: "m-title" }, h("h1", {}, h("button", { type: "button", class: "bare", title: m.title, "aria-haspopup": "menu", onclick: (e) => more(e.currentTarget) }, h("span", { class: "clip" }, m.title), icon("down", 14))),
         m.archived ? h("span", { class: "tag" }, tr("已封存")) : m.status === "paused" ? h("span", { class: "tag warn" }, icon("pause", 13), tr("已暫停")) : running ? h("span", { class: "tag good" }, h("span", { class: "pulse" }), tr("{0} 個工作中", running)) : null,
-        h("button", { type: "button", class: "tag word with", title: tr("誰可以參加這個任務"), "aria-haspopup": "dialog", onclick: withWhom }, icon(m.people.length || !S.me.host ? "people" : "lock", 13), whoText(m.people).replace(/^./, (c) => c.toUpperCase()), boss() && icon("plus", 13))),
+        h("button", { type: "button", class: "tag word with", title: tr("誰可以參加這個任務"), "aria-haspopup": "dialog", onclick: withWhom }, icon(alone(m.people) ? "lock" : "people", 13), whoText(m.people).replace(/^./, (c) => c.toUpperCase()), boss() && icon("plus", 13))),
       spendButton(),
       h("div", { class: "views", role: "group", "aria-label": tr("右側面板") }, h("button", { type: "button", class: "bare", "aria-pressed": String(open), "aria-label": tr("右側面板"), title: open ? tr("收起右側面板") : tr("打開右側面板：{0}", TABS(m.split).map((x) => x[1]).join(tr("、"))), onclick: () => toggleOpen(!open) }, h("span", { style: { transform: "scaleX(-1)", display: "grid" } }, icon("side", 20)))),
     ]);
@@ -467,6 +467,7 @@ export function missionView(id, who = "") {
     return !!v && !!(await act(null, () => patchMember(x.agent_id, { compact: true, ...v }), tr("正在壓縮 {0} 的對話", x.name)));
   }
   async function renew(x) {
+    if (talkOf(x)) { toast(tr("他接著你原本的對話，不能換成新的。要從頭開始，請另外加入一個 agent。"), "bad"); return false; }
     return await confirmBox(tr("讓 {0} 開始新的對話？", x.name), tr("他會忘記這個任務先前的對話，但檔案和任務清單都還在。如果接下來的事還跟前面有關，用「壓縮對話」比較好。"), tr("開始新的對話")) && !!(await act(null, () => patchMember(x.agent_id, { reset_session: true })));
   }
 
@@ -533,7 +534,7 @@ export function missionView(id, who = "") {
       more = err && h("small", { style: { display: "block", "overflow-wrap": "anywhere" } }, err.slice(0, 400)); btns = [resume(tr("現在重試")), mayEdit(x) && swap];
     } else if (x.reason === "long") {
       text = tr("{0} 的對話太長，放不下了。開始新的對話就能接著做，檔案和任務清單都還在。", x.name);
-      btns = [mayEdit(x) && button(tr("開始新的對話並重試"), (e) => act(e.currentTarget, () => patchMember(x.agent_id, { reset_session: true, action: "resume" })), { class: "tiny primary" }), mayEdit(x) && swap];
+      btns = [mayEdit(x) && !talkOf(x) && button(tr("開始新的對話並重試"), (e) => act(e.currentTarget, () => patchMember(x.agent_id, { reset_session: true, action: "resume" })), { class: "tiny primary" }), mayEdit(x) && swap];
     } else {
       text = x.name + (x.reason === "limit" ? tr(" 的 {0} 用量到上限了。{1}", (p?.label || ""), (back || tr("要等額度重置，或換別的模型。"))) : tr(" 執行失敗。")); more = err && h("small", { style: { display: "block", "overflow-wrap": "anywhere" } }, err.slice(0, 400));
       const pay = x.reason === "limit" && mine && payMore;
@@ -697,6 +698,9 @@ export function missionView(id, who = "") {
     menu(btn, [
       { label: tr("只看他的對話"), note: mayAct() ? tr("也能直接傳訊息給他") : "", icon: "chat", onclick: () => { if (solo()) toggleOpen(false); go("#/m/" + id + "/" + x.agent_id); } },
       canTalk(x) && { label: tr("在終端機打開這段對話"), icon: "term", disabled: !x.session_id, note: x.session_id ? tr("打開的是副本，聊的內容不會回到這個任務") : tr("還沒有對話內容"), onclick: () => openTalk(x) },
+      S.me.host && x.owner && rootOf(x.owner) === "" && talkOf(x) && { label: tr("複製指令，在「{0}」打開", ownerName(x.owner)), icon: "copy", note: tr("打開的就是原本那段對話；等他做完再開"), onclick: () => copyText((x.provider === "claude" ? "claude --resume " : "codex resume ") + talkOf(x).sid) },
+      canTalk(x) && x.session_id && !x.account && { label: tr("複製指令，在自己的終端機打開"), icon: "copy", note: talkOf(x) ? tr("打開的就是原本那段對話；等他做完再開") : tr("打開的是副本，聊的內容不會回到這個任務"),
+        onclick: () => copyText(x.provider === "claude" ? "claude --resume " + x.session_id + (talkOf(x) ? "" : " --fork-session") : "codex " + (talkOf(x) ? "resume " : "fork ") + x.session_id) },
       (mayAct() || edit) && x.state === "running" && { label: tr("停止這一回合"), icon: "stop", onclick: () => doit({ action: "stop" }) },
       (mayAct() || edit) && (["paused", "blocked", "error"].includes(x.state) ? { label: tr("恢復工作"), icon: "play", onclick: () => doit({ action: "resume" }) } : { label: tr("暫停他"), note: tr("先不要派工作給他"), icon: "pause", onclick: () => doit({ action: "pause" }) }),
       edit && null,
@@ -707,7 +711,7 @@ export function missionView(id, who = "") {
       } },
       edit && x.provider !== "custom" && { label: tr("壓縮對話…"), icon: "pack", disabled: !x.compacts || !x.ctx || x.state === "running", onclick: () => compact(x),
         note: S.stale ? tr("重新啟動 AgentHub 後就能用") : !x.compacts ? tr("這家還不支援，請用「開始新的對話」") : !x.ctx ? tr("還沒有對話內容") : x.state === "running" ? tr("等這一回合做完") : tr("整理成摘要再繼續（{0}）", longness(x)) },
-      edit && { label: tr("開始新的對話"), note: tr("清掉他的記憶，適合換一件不相關的事"), icon: "refresh", onclick: () => renew(x) },
+      edit && !talkOf(x) && { label: tr("開始新的對話"), note: tr("清掉他的記憶，適合換一件不相關的事"), icon: "refresh", onclick: () => renew(x) },
     ].filter((y) => y !== false));
   }
 

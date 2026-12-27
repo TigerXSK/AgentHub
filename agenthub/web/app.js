@@ -16,6 +16,10 @@ export const S = { agents: [], missions: [], providers: [], settings: {}, limits
 export const agentOf = (id) => S.agents.find((a) => a.id === id);
 export const providerOf = (id) => S.providers.find((p) => p.id === id);
 export const personOf = (id) => S.people.find((p) => p.id === id);
+/** 這一筆是誰的：同一個人的其他電腦和手機歸在他名下，回傳那個人的代號。 */
+export const rootOf = (id, list = S.people) => { const of = list.find((p) => p.id === id)?.of; return of !== undefined && list.some((p) => p.id === of) ? of : id; };
+/** 接著使用者原本的哪一段對話；不是這種 agent 就沒有。 */
+export const talkOf = (a) => a?.config?.talk || S.agents.find((x) => x.id === a?.agent_id)?.config?.talk;
 /** 幫手只屬於某一個任務，不列在可以選的 agent 裡。 */
 export const active = () => S.agents.filter((a) => !a.archived && !a.config?.only && (!a.owner || a.remote?.on));
 /** 有其他人一起工作時，才需要說明東西是誰的。 */

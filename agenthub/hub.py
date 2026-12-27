@@ -19,15 +19,15 @@ from pathlib import Path
 
 from . import branches
 from . import files as filelib
-from . import carry, helpers, quota, tools, vendors
+from . import carry, helpers, quota, talks, tools, vendors
 from .accounts import Accounts, homes
 from .adapters import build
 from .adapters.base import Result, Turn, short
 from .db import new_id, now
 from .docs import Docs
 from .paths import WINDOWS, default_workspace, slug, write_private
-from .people import CWD, HOME, PERMISSIONS, Denied, People, allowed, new_range
-from .teams import Teams
+from .people import CWD, HOME, HOST, PERMISSIONS, Denied, People, allowed, new_range
+from .teams import Teams, own_talk
 from .terminal import Terminals
 from .usage import clock
 from .i18n import Text, every, folder, lang, later, listed, own, pack, saved, show, tr
@@ -52,6 +52,14 @@ TASK_NAMES = {"todo": later("待開始"), "doing": later("進行中"), "blocked"
 
 class HubError(Exception):
     """可以直接顯示給使用者（或 agent）看的錯誤。"""
+
+
+class Ask(HubError):
+    """要使用者先同意才能做。rows 是畫面要列出來的事；同意後帶著 talk_ok 再送一次。"""
+
+    def __init__(self, rows):
+        super().__init__(tr("「%s」接著你原本的對話。放進有組員的任務之前，要先由你同意。") % listed(r["name"] for r in rows))
+        self.rows = rows
 
 
 class Ctx:
@@ -96,6 +104,8 @@ def _rmtree(path):
 
 
 class Hub:
+    Error = HubError
+
     def __init__(self, db, usage, data_dir, notify=lambda *a, **k: None):
         self.db, self.usage, self.data = db, usage, Path(data_dir)
         vendors.load(data_dir)
@@ -117,6 +127,7 @@ class Hub:
         self.running = {}            # (mission, agent) -> Ctx
         self.tokens = {}             # MCP token -> Ctx
         self.ended = set()           # 剛有回合結束、要檢查是否停在半路的任務
+        self.left = {}               # 接著使用者原本對話的 agent -> 上次做完的時間
         self.nudged = {}             # mission -> 上次提醒 leader 時的狀況，同樣的狀況只提醒一次
         self.tried = set()           # 上次壓縮之後還沒再工作過的 (mission, agent)，不用又壓縮一次
         self.limit_ok = {}           # 使用者同意「超過訂閱保護線仍繼續」的 (mission, agent) -> 到什麼時候。額度重置後要重新同意
@@ -335,7 +346,7 @@ class Hub:
     def agents(self, archived=False):
         rows = [_agent(a) for a in self.db.all("SELECT * FROM agents WHERE archived=0 OR ? ORDER BY ord, created", int(archived))]
         for a in rows:
-            a["away"] = self.adapters["live"].away(a["id"]) if a["provider"] == "live" else ""
+            a["away"] = self.adapters["live"].away(a["id"]) if a["provider"] == "live" and not a["owner"] else talks.busy(self, a)
             if a["owner"] and a["remote"] and not a["remote"].get("told"):          # 舊版沒有說怎麼付費，自己判斷
                 a["remote"]["meter"] = self.pays(dict(a, account=a["config"].get("account", "")))
         return rows
@@ -429,7 +440,7 @@ class Hub:
 
     def lendable(self):
         """自己電腦上的 agent 和找到的程式，附上設上限要看的東西。"""
-        return ([dict(a, gauge=self.gauge(a)) for a in self.agents() if not a["owner"]],
+        return ([dict(a, gauge=self.gauge(a)) for a in self.agents() if not a["owner"] and not own_talk(a)],
                 [dict(p, gauge=self.gauge({"provider": p["id"], "config": {}})) for p in self.providers()])
 
     def limits(self):
@@ -444,8 +455,10 @@ class Hub:
             r["same"] = (first[c] or "*") if c in many else ""
         return rows
 
-    def loose(self, agent, permission):
+    def loose(self, agent, permission, opened=False):
         """別人也能請這個 agent 做事時，為什麼不行；可以就回傳空字串。能執行程式的，主人已經知道它看得到整台電腦。"""
+        if agent["config"].get("talk") and not opened:
+            return tr("他接著你原本的對話，記得裡面的所有內容，別人問得出來。")
         ad, cfg = self.adapters[agent["provider"]], agent["config"]
         if ad.home_env and permission in ("auto", "full"):
             return ""
@@ -466,8 +479,15 @@ class Hub:
             self.notify("missions")
             self.teams.push()
 
+    def using(self, aid, but=None):
+        """這個 agent 現在是不是正在做事，包括在別的 AgentHub 開的任務裡。"""
+        return any(k[1] == aid for k in list(self.running)) or any(w.on and w is not but and w.agent["id"] == aid for t in list(self.teams.teams.values()) for w in list(t.works.values()))
+
     def save_agent(self, d, aid=None):
         cur = self.agent(aid) if aid else None
+        far = self.people.borrowed(cur) if cur else str(((d.get("config") or {}).get("talk") or {}).get("at") or "")
+        if far:                      # 對話在使用者的另一台電腦上，由那台來存
+            return self.people.borrow(far, d, cur)
         if cur and cur["owner"]:
             raise HubError(tr("這是 %s 的 agent，只有他本人能修改") % self.people.name(cur["owner"]))
         name = str(d.get("name", cur["name"] if cur else "")).strip()[:30]
@@ -494,11 +514,18 @@ class Hub:
             if k in d.get("config", {}):
                 cfg[k] = float(d["config"][k])
         old = cfg.get("account", "")
-        if "account" in d.get("config", {}):
+        if not cur and d.get("config", {}).get("talk") and provider in talks.KINDS:          # 接著使用者自己開過的一段對話
+            try:
+                cfg["talk"], cfg["account"] = talks.pick(self, provider, d["config"]["talk"].get("sid"))
+            except ValueError as e:
+                raise HubError(str(e))
+        elif "account" in d.get("config", {}):
             cfg["account"] = str(d["config"]["account"] or "")
             if cfg["account"] and self.accounts.get(cfg["account"])["provider"] != provider:
                 raise HubError(tr("這個帳號是別家公司的"))
         moved = cur and cfg.get("account", "") != old
+        if moved and cfg.get("talk"):
+            raise HubError(tr("他接著你原本的對話，那段對話在原本的帳號裡，不能換帳號"))
         if moved and any(k[1] == aid for k in self.running):
             raise HubError(tr("他正在工作，請先停止再換帳號"))
         kw = dict(name=name, model=str(d.get("model", cur["model"] if cur else "")).strip(),
@@ -522,12 +549,15 @@ class Hub:
         return self.agent(aid)
 
     def archive_agent(self, aid):
-        if (self.agent(aid) or {}).get("owner"):
+        a = self.agent(aid) or {}
+        if a.get("owner") and not self.people.borrowed(a):
             raise HubError(tr("這是組員的 agent。要請他離開團隊，請到「組員」頁"))
         if self.db.one("SELECT 1 FROM missions WHERE leader_id=? AND archived=0", aid):
             raise HubError(tr("他還是某個任務的 leader，請先在那個任務換人"))
-        if any(k[1] == aid for k in self.running):
+        if self.using(aid):
             raise HubError(tr("他正在工作，請先停止"))
+        if a.get("owner"):
+            self.people.give_back(a)
         self.db.update("agents", {"id": aid}, archived=1)
         self.notify("agents")
 
@@ -611,8 +641,7 @@ class Hub:
         mid = new_id()
         guests = self._guests(d, ids)
         team = bool(person or guests)
-        if team:
-            self._no_live(ids)
+        opened = self._open(ids, d.get("talk_ok")) if self.others([person, *guests]) else []
         title = str(d.get("title") or "").strip()[:80] or tr("新任務 ") + datetime.now().strftime("%m-%d %H:%M")
         base = Path(self.db.get_setting("workspace") or default_workspace()).expanduser()
         folder = base / ("%s-%s-%s" % (datetime.now().strftime("%Y%m%d"), slug(title, 30), mid[:4]))
@@ -624,7 +653,7 @@ class Hub:
                        peer_chat=int(bool(d.get("peer_chat", True))), batch_reports=int(bool(d.get("batch_reports", True))),
                        max_auto_turns=max(1, min(1000, int(d.get("max_auto_turns") or 40))))
         for i in ids:
-            self._add_member(mid, i, (d.get("caps") or {}).get(i))
+            self._add_member(mid, i, (d.get("caps") or {}).get(i), i in opened)
         self._seat(mid, guests, d.get("readers"))
         for aid, x in dict(d.get("models") or {}, **({leader: d["leader_model"]} if d.get("leader_model") else {})).items():       # 只在這個任務換的模型
             if aid in ids and x.get("model"):
@@ -638,6 +667,10 @@ class Hub:
         known = [p["id"] for p in self.people.people() if not p["waiting"]]
         want = d["people"] if "people" in d else known if d.get("team") else []
         return [p for p in dict.fromkeys(list(want or []) + [self.agent(i)["owner"] for i in crew if self.agent(i)["owner"]]) if p in known]
+
+    def others(self, pids):
+        """這些人裡面是別人的；使用者自己的其他電腦和手機不算。"""
+        return [p for p in pids if p and (self.people.person(p) or {}).get("same") != HOST]
 
     def participants(self, mid):
         """參加這個任務的組員（主人一定看得到，不列在這裡）。"""
@@ -660,7 +693,8 @@ class Hub:
         new = [p for p in pids if p not in have]
         if not new:
             return
-        self._no_live([x["agent_id"] for x in self.members(mid)])
+        if self.others(new):
+            self._open([x["agent_id"] for x in self.members(mid)], False, mid)
         self._seat(mid, new)
         self.db.update("missions", {"id": mid}, team=1, updated=now())
         self._system(mid, tr("%s 可以看到這個任務，也能一起討論了。") % listed(self.people.name(p) for p in new))
@@ -678,30 +712,44 @@ class Hub:
             self.db.run("DELETE FROM mission_people WHERE mission_id=? AND person=?", mid, pid)
         if gone:
             self._system(mid, tr("%s 看不到這個任務了。") % listed(self.people.name(p) for p in gone))
-        if not self.participants(mid):
+        left = self.participants(mid)
+        if not left:
             self.db.update("missions", {"id": mid}, team=0)
+        if not self.others(left):
+            self.db.update("members", {"mission_id": mid}, opened=0)            # 又只剩自己看得到；下次讓人加入時再問一次
 
     # ---- 使用者自己開的對話 ----
     def _no_live(self, ids):
         """組員也能在團隊任務裡下指令，所以不讓自己開的對話參加：它的權限由那個對話決定。"""
-        names = [self.agent(i)["name"] for i in ids if self.agent(i)["provider"] == "live"]
+        names = [a["name"] for a in map(self.agent, ids) if a["provider"] == "live"]
         if names:
             raise HubError(tr("「%s」是你自己開的對話，只能用在只有你看得到的任務") % listed(names))
+
+    def _open(self, ids, ok, mid=""):
+        """組員要碰得到這些 agent 了。接著使用者原本對話的，每個任務先問一次；回傳這次同意的那幾個。"""
+        self._no_live(ids)
+        new = [a for a in map(self.agent, ids) if a["config"].get("talk") and not (mid and (self.member(mid, a["id"]) or {}).get("opened"))]
+        if new and not ok:
+            raise Ask([{"name": a["name"], "folder": "" if talks.wide(a["config"]["talk"]["folder"]) else a["config"]["talk"]["folder"], "permission": a["permission"]} for a in new])
+        for a in new if mid else []:
+            self.db.update("members", {"mission_id": mid, "agent_id": a["id"]}, opened=1)
+        return [a["id"] for a in new]
 
     def here(self, name, folder, kind=""):
         """一個對話來報到：同名的沿用，沒有就新增。"""
         live, a = self.adapters["live"], next((x for x in self.agents() if x["name"].lower() == name.strip().lower()), None)
-        if a and (a["provider"] != "live" or live.desk(a["id"]).waiting):
+        if a and (a["provider"] != "live" or a["owner"] or live.desk(a["id"]).waiting):
             raise HubError(tr("已經有叫「%s」的 agent，請換一個名字") % name)
         d = {"name": name, "provider": "live", "model": "live", "config": {"folder": folder, "kind": kind}}
         a = self.save_agent(d, a["id"] if a else None)
         live.desk(a["id"]).seen = now()
         self.db.run("UPDATE members SET session_id=NULL, rules_ack=0, brief=NULL WHERE agent_id=?", a["id"])       # 可能是新的對話，身分和規則重新交代
+        self.teams.lend(a["id"])
         self.notify("agents")
         return self.agent(a["id"])
 
     def live(self, name):
-        a = next((x for x in self.agents() if x["provider"] == "live" and x["name"].lower() == str(name).strip().lower()), None)
+        a = next((x for x in self.agents() if x["provider"] == "live" and not x["owner"] and x["name"].lower() == str(name).strip().lower()), None)
         if not a:
             raise HubError(tr("沒有叫「%s」的對話，請先用 here 加入") % name)
         return a
@@ -751,7 +799,10 @@ class Hub:
     def workdir(self, m, x):
         """agent 實際工作的資料夾：自己的、共用的專案，或專案裡自己那個分支。"""
         if not m["project_dir"]:
-            home = (self.agent(x["agent_id"])["config"] or {}).get("folder") if x["provider"] == "live" else ""
+            cfg = self.agent(x["agent_id"])["config"] or {}
+            home = cfg.get("folder") if x["provider"] == "live" else (cfg.get("talk") or {}).get("folder")
+            if talks.wide(home) and self.others(self.participants(m["id"])):
+                return x["dir"]             # 原本就在整個家目錄工作的，不能讓組員跟著碰得到
             return home if home and os.path.isdir(home) else x["dir"]          # 自己開的對話，在它原本的資料夾工作
         if not m["split"]:
             return m["project_dir"]
@@ -896,14 +947,14 @@ class Hub:
         self._changed(mid)
         return {"ok": True, "left": left}
 
-    def _add_member(self, mid, aid, cap=None):
+    def _add_member(self, mid, aid, cap=None, opened=False):
         m = self.mission(mid)
         a = self.agent(aid)
         d = Path(m["dir"]) / slug(a["name"])
         if d.exists():
             d = Path(m["dir"]) / ("%s-%s" % (slug(a["name"]), aid[:4]))
         (d / "inbox").mkdir(parents=True, exist_ok=True)
-        self.db.insert("members", mission_id=mid, agent_id=aid, dir=str(d), cap_usd=_money(cap))
+        self.db.insert("members", mission_id=mid, agent_id=aid, dir=str(d), cap_usd=_money(cap), opened=int(opened))
 
     def update_mission(self, mid, d):
         m = self.mission(mid)
@@ -917,9 +968,11 @@ class Hub:
         for k in ("batch_reports", "peer_chat", "archived"):
             if k in d:
                 kw[k] = int(bool(d[k]))
-        crew = [x["agent_id"] for x in self.members(mid)] + [i for i in d.get("add_members") or [] if self.agent(i)]
-        if m["team"] or any(self.agent(i)["owner"] for i in crew):
-            self._no_live(crew)
+        crew, opened = [x["agent_id"] for x in self.members(mid)] + [i for i in d.get("add_members") or [] if self.agent(i)], []
+        if self.others([*self.participants(mid), *self._guests(d, crew)]):
+            opened = self._open(crew, d.get("talk_ok"), mid)
+        elif self.people.coming(mid):               # 邀請已經給出去，人還沒進來
+            opened = self._open([i for i in crew if self.agent(i)["config"].get("talk")], d.get("talk_ok"), mid)
         if "people" in d or "team" in d:
             self._set_guests(mid, self._guests(d, []))
         if "readers" in d:
@@ -932,7 +985,7 @@ class Hub:
             self._system(mid, tr("共用規則更新為第 %d 版，每個 agent 下次開工時會收到新版。") % kw["rules_version"])
         for aid in d.get("add_members") or []:
             if self.agent(aid) and not self.member(mid, aid):
-                self._add_member(mid, aid)
+                self._add_member(mid, aid, opened=aid in opened)
                 if self.agent(aid)["owner"]:
                     self.let_in(mid, [self.agent(aid)["owner"]])
                 self._system(mid, tr("%s 加入團隊。") % self.agent(aid)["name"])
@@ -976,6 +1029,8 @@ class Hub:
         if d.get("compact"):
             self.compact(mid, aid, d.get("focus"))
         if d.get("reset_session"):
+            if self.agent(aid)["config"].get("talk"):
+                raise HubError(tr("「%s」接著你原本的對話，不能換成新的。要從頭開始，請另外加入一個 agent。") % self.agent(aid)["name"])
             if (mid, aid) in self.running:
                 raise HubError(tr("他正在工作，請先停止"))
             kw.update(session_id=None, rules_ack=0, brief=None, ctx=None)
@@ -1209,6 +1264,8 @@ class Hub:
         if mem["state"] == "blocked" and mem["reason"] == "limit":
             self._unlimit(mid, mem)
             return
+        if self.agent(aid)["config"].get("talk") and self.using(aid):
+            return      # 同一段對話一次只做一件事；別的任務做完再輪到這裡
         by_user = any(m["sender"] == USER for m in msgs)
         if not by_user:
             if mission["auto_turns"] >= mission["max_auto_turns"]:
@@ -1216,7 +1273,7 @@ class Hub:
                 self._system(mid, tr("團隊已連續自動進行 %d 回合，先停下來讓你確認方向。") % mission["auto_turns"], "warn")
                 return
             self.db.update("missions", {"id": mid}, auto_turns=mission["auto_turns"] + 1)
-        if mem["owner"] or mem["provider"] == "live":
+        if mem["owner"] or mem["provider"] == "live" or self.agent(aid)["config"].get("talk"):
             self.people.back(mission, mem)
         self._start(mission, mem, msgs)
 
@@ -1430,7 +1487,7 @@ class Hub:
         if why:
             return "budget", why
         if mission["team"] and not mem["owner"] and mem["provider"] != "live":
-            why = self.loose(self.agent(mem["agent_id"]), mem["permission"])
+            why = self.loose(self.agent(mem["agent_id"]), mem["permission"], mem["opened"])
             if why:
                 return "loose", tr("這個任務有別人一起做，「%s」不能在這裡工作：%s") % (mem["name"], why)
         if mission["team"]:
@@ -1588,8 +1645,8 @@ class Hub:
             want = carry.due(self, c)
             t = None if away else Turn(
                      agent=agent, prompt=prompt, cwd=cwd, model=c.member["use_model"], effort=c.member["use_effort"],
-                     permission=c.member["permission"], session_id=c.member["session_id"] or "", home=self.accounts.home(c.account),
-                     extra_dirs=[c.member["dir"]] if c.mission["project_dir"] else [], inside=bool(c.mission["team"]),
+                     permission=c.member["permission"], session_id=c.member["session_id"] or (c.agent["config"].get("talk") or {}).get("sid") or "", home=self.accounts.home(c.account),
+                     extra_dirs=[c.member["dir"]] if c.mission["project_dir"] or c.agent["config"].get("talk") and cwd != c.member["dir"] else [], inside=bool(c.mission["team"]),
                      mcp_url=self.base_url + "/mcp" if ad.mcp else "", mcp_token=c.token, scratch=str(scratch),
                      call_tool=lambda n, a: self.call_tool(c, n, a)[0], cancel=c.cancel,
                      emit=lambda kind, /, **kw: self._emit(c, kind, kw))
@@ -1624,6 +1681,9 @@ class Hub:
             with self.lock:
                 self.ended.add(mid)
                 self.running.pop(c.key, None)
+            if c.agent["config"].get("talk"):            # 之後使用者自己在那段對話裡聊的，不算在這個任務
+                self.left[aid] = now()
+                self.usage.unbind_session(c.agent["provider"], c.member["session_id"])
             self._changed(mid)
             self.notify("missions")
             self.wake.set()
@@ -1750,7 +1810,7 @@ class Hub:
             if kw["id"] != c.member["session_id"]:
                 c.member["session_id"] = kw["id"]
                 self.db.update("members", {"mission_id": mid, "agent_id": aid}, session_id=kw["id"])
-            self.usage.bind_session(src, kw["id"], mid, aid)
+            self.usage.bind_session(src, kw["id"], mid, aid, past=not c.agent["config"].get("talk"))
         elif kind == "read" and not c.read:
             c.read = True
             self.db.run("UPDATE messages SET status='read', read_ts=? WHERE turn_id=? AND status='delivered'", now(), c.turn_id)
@@ -1888,7 +1948,7 @@ class Hub:
             lines.append(tr("  隊友完成的東西在他的分支上，要用 merge_work 合併過來才看得到。") + (tr("大家都交件後，把成果合併到你的分支並確認可以用；使用者會從你的分支合併回專案。分派時不必要求隊友 commit。") if c.is_leader else ""))
         elif c.mission["project_dir"] and not away:
             lines.append(tr("  這是全隊共用的專案資料夾，修改前先確認沒有隊友正在改同一個檔案。"))
-        if c.mission["team"] and c.member["permission"] in ("read", "edit"):
+        if c.mission["team"] and c.member["permission"] in ("read", "edit") and c.agent["provider"] != "live":
             lines.append(tr("- 為了保護這台電腦，你只看得到上面和下面這兩個資料夾，其他位置會被擋下來，不用嘗試。需要別的檔案時，請對方用 send_files 傳給你。"))
         lines.append(tr("- 收件匣（別人傳來的檔案）：%s") % (HOME + "/inbox" if away else os.path.join(c.member["dir"], "inbox")))
         if c.member["remote"]["os"] == "windows" if away else WINDOWS:

@@ -5,6 +5,7 @@ import { tr } from "./words.js";
 
 const RANK = ["read", "edit", "auto", "full"];
 const CAN = [["read", tr("只能看檔案")], ["edit", tr("可以改這個任務的檔案")], ["auto", tr("還可以執行程式")]];
+export const PERM = [["read", tr("只能看檔案")], ["edit", tr("可以改檔案")], ["auto", tr("還可以執行程式")]];
 const reach = (perm) => Math.max(0, RANK.indexOf(perm));
 const LENT = 80, count = (n) => Math.round(n).toLocaleString();
 

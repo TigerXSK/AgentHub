@@ -1,12 +1,12 @@
 // 新任務：一個輸入框，下面選誰帶隊、誰參加、用什麼模型、在哪裡工作、最多花多少。
 import { h, fill, refill, api, act, icon, avatar, modelName, effortName, button, dialog, field, menu, modelPop, money, moneyInput, popover, replace, stopPick, stopHint, toggle, empty, toast, pickFolder, help } from "./ui.js";
-import { S, SPACE_HOME, active, catalog, go, mayOpen, modelsOf, online, ownerName, providerOf, refresh, shared } from "./app.js";
+import { S, SPACE_HOME, active, catalog, go, mayOpen, modelsOf, online, ownerName, providerOf, refresh, rootOf, shared, talkOf } from "./app.js";
 import { accountName, loginOf, withAccount } from "./accounts.js";
 import { baseName, demosLast, makeAgent, spare, spareIcon, spareNote } from "./roster.js";
 import { pickCarry } from "./carry.js";
 import { composer, touch } from "./composer.js";
 import { examples, fresh, missionList, teamHome } from "./home.js";
-import { mates, whoDialog, whoText } from "./members.js";
+import { alone, mates, whoDialog, whoText } from "./members.js";
 import { askIcon } from "./power.js";
 import { pays, usedNow } from "./quota.js";
 import { tr } from "./words.js";
@@ -34,17 +34,19 @@ export function newView() {
     return { el: page, title: tr("新任務"), on: (e) => { if (e.t === "boot" && active().length) go("#/new"); } };
   }
   const saved = JSON.parse(localStorage.lastCrew || "{}"), all = () => demosLast(active());
-  const own = all().filter((a) => (a.owner === S.me.id || !a.owner && S.me.host) && a.provider !== "live"), real = own.filter((a) => a.provider !== "demo"), base = real.length ? real : own.length ? own : all();
+  const own = all().filter((a) => (a.owner === S.me.id || !a.owner && S.me.host) && a.provider !== "live" && !talkOf(a)), real = own.filter((a) => a.provider !== "demo"), base = real.length ? real : own.length ? own : all();
   // 沿用上次的組合；但上次只是示範、現在有真的 agent 時，改選真的
   let known = (saved.members || []).filter((i) => all().some((a) => a.id === i));
   if (real.length && !known.some((i) => real.some((a) => a.id === i))) known = [];
   const st = { members: new Set(known.length ? known : base.map((a) => a.id)), leader: null, over: {}, budget: saved.budget === undefined ? 5 : saved.budget, stop: saved.stop || null, even: !!saved.even, project: "", git: null, split: saved.split ?? null, people: new Set(), readers: new Set(), peer: true, turns: 40, title: "", rules: "", carry: null };
+  const chosen = sessionStorage.callAgent;          // 從用量頁叫來的
+  if (chosen) { delete sessionStorage.callAgent; if (all().some((a) => a.id === chosen)) st.members = new Set([chosen]); }
   st.leader = st.members.has(saved.leader) ? saved.leader : [...st.members][0];
   const lead = () => all().find((a) => a.id === st.leader), crewList = () => all().filter((a) => st.members.has(a.id));
   const others = () => crewList().some((a) => (a.owner || "") !== S.me.id);
   const priv = () => crewList().some((a) => a.provider === "live");        // 自己開的對話只能用在只有自己看得到的任務
   const lenders = () => Object.fromEntries(crewList().filter((a) => a.owner && a.owner !== S.me.id).map((a) => [a.owner, tr("用了他的 agent，所以他看得到")]));
-  const people = () => (priv() ? [] : [...new Set([...st.people, ...Object.keys(lenders())])]);
+  const people = () => [...new Set([...(priv() ? [...st.people].filter((id) => rootOf(id) === rootOf(S.me.id)) : st.people), ...Object.keys(lenders())])];
 
   const who = h("span", { style: { display: "flex", "min-width": 0 } }), brain = h("span", { style: { display: "flex", "min-width": 0 } }), roster = h("div", { class: "roster" }), pills = h("div", { class: "pills" }), notes = h("div", { class: "stack tight" });
   const send = h("button", { type: "button", class: "btn primary send", "aria-label": tr("開始"), title: tr("開始（Enter）"), onclick: () => start() }, icon("send"));
@@ -53,7 +55,8 @@ export function newView() {
 
   // ---- 誰來做 ----
   function crewPop(btn) {
-    const list = h("div", { class: "crew" }), groups = [...new Set(all().map((a) => a.owner || ""))].sort((a, b) => (a !== S.me.id) - (b !== S.me.id));
+    const far = (o) => (o === S.me.id ? 0 : rootOf(o) === rootOf(S.me.id) ? 1 : 2);        // 自己這台、自己的其他電腦、別人的
+    const list = h("div", { class: "crew" }), groups = [...new Set(all().map((a) => a.owner || ""))].sort((a, b) => far(a) - far(b));
     const row = (a) => {
       const on = st.members.has(a.id), p = modelsOf(a), bad = ready(a);
       return h("div", {}, h("label", {}, h("input", { type: "checkbox", checked: on, data: { a: a.id }, onchange: (e) => {
@@ -140,7 +143,7 @@ export function newView() {
       st.git?.git && pill(split() ? "branch" : "folder", split() ? tr("各用自己的分支") : tr("共用同一份"), splitMenu, tr("agent 怎麼改專案裡的檔案")),
       (plan() || paid() > 0) && pill("gauge", [plan() && tr("額度用到 {0}% 就停", Math.min(st.stop || 100, S.settings.limit_stop)), paid() > 0 && (st.budget === null ? tr("金額不限") : tr("最多 {0}{1}", money(st.budget), (st.even && paid() > 1 ? tr("，平均分") : "")))].filter(Boolean).join("・"), budgetPop, tr("用到多少就停"), "dialog"),
       !st.carry && S.missions.length + (S.has_archived ? 1 : 0) > 0 && pill("send", tr("接續之前的任務"), () => carryOn(), tr("每個任務都是新的對話，agent 不記得其他任務。要接著做，可以帶入之前的結論和檔案"), "dialog"),
-      mates().length > 0 && pill(people().length || !S.me.host ? "people" : "lock", people().length || !S.me.host ? tr("{0}看得到", whoText(people())) : tr("只有我看得到"), () => (priv() ? toast(tr("用了你自己開的對話，這個任務只能自己看。"), "bad") : whoDialog({ on: st.people, readers: st.readers, must: lenders(), save: (ids, readers) => { st.people = new Set(ids); st.readers = new Set(readers); st.chose = true; drawPills(); } })), tr("誰可以參加這個任務"), "dialog"),
+      mates().length > 0 && pill(alone(people()) ? "lock" : "people", alone(people()) ? tr("只有我看得到") : tr("{0}看得到", whoText(people())), () => (priv() ? toast(tr("用了你自己開的對話，這個任務只能自己看。"), "bad") : whoDialog({ on: st.people, readers: st.readers, must: lenders(), save: (ids, readers) => { st.people = new Set(ids); st.readers = new Set(readers); st.chose = true; drawPills(); } })), tr("誰可以參加這個任務"), "dialog"),
       pill("gear", tr("更多{0}", (extra ? tr("（{0}）", extra) : "")), more, tr("任務名稱、規則、連續回合數"), "dialog"),
       help([tr("這一排是這次任務的設定，不改也能直接開始。"), tr("資料夾：agent 在哪裡工作，開始後不能換。額度：用到多少就停下來。"), tr("輸入框左下角選誰參加、誰當 leader；右下角選 leader 用的模型；按中間的名字，可以換每個 agent 用的模型。")], tr("任務設定")));
     const c = st.carry;

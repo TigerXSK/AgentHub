@@ -28,12 +28,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import REPO, __version__, autostart, branches, carry, cli, closing, frames, i18n, link, mcp, pricing, shortcut, upkeep, usage_file, vendors
+from . import REPO, __version__, autostart, branches, carry, cli, closing, frames, i18n, link, mcp, pricing, shortcut, talks, upkeep, usage_file, vendors
 from .db import now
 from .docs import disk_read, disk_write
 from . import files as filelib
 from .files import FileError, sha256, trouble
-from .hub import DEFAULT_RULES, DEFAULTS, HubError
+from .hub import DEFAULT_RULES, DEFAULTS, Ask, HubError
 from .paths import WINDOWS, default_workspace, desktop, reveal, safe_filename
 from .people import Denied, Gone, NeedName, Waiting
 from .teams import BROKEN
@@ -141,11 +141,16 @@ class App:
                 "teams": self.hub.teams.listing(), **self.fresh(),
                 "ask_icon": not self.db.get_setting("icon_asked", False) and desktop() and not shortcut.on()}
 
-    def live(self, method, rest, body):
+    def live(self, method, rest, body, q):
         """使用者自己開的對話：報到、等工作、交回、請人幫忙。由指令呼叫。"""
         h, act = self.hub, rest[0] if len(rest) == 1 else ""
         if (method, act) == ("GET", "invite"):
-            return {"text": cli.live_text()}
+            at = q.get("at") and next((x for x in h.people.computers() if x["id"] == q["at"]), None)
+            return {"text": cli.live_text(at and at["cmd"])}
+        if (method, act) == ("GET", "computers"):
+            return h.people.computers()
+        if (method, act) == ("GET", "talks"):
+            return h.people.talks(q["at"], q.get("source") or "") if q.get("at") else talks.listing(h, q.get("source") or "")
         if method != "POST":
             raise LookupError
         if act == "here":
@@ -156,6 +161,7 @@ class App:
         if act == "wait":
             if a["away"]:
                 threading.Timer(0.5, self.events.publish, ("agents",)).start()        # 回來了，畫面上的狀態要跟著換
+                threading.Timer(0.5, h.teams.push).start()
             return ad.wait(a["id"], min(30, float(body.get("seconds") or 25)))
         if act == "answer":
             if not ad.answer(a["id"], str(body.get("text") or "").strip() or tr("收到。")):
@@ -171,7 +177,7 @@ class App:
         if key == ("PATCH", "", 0):
             pl.configure(body)
         elif key == ("POST", "invite", 1):
-            return pl.invite(body.get("uses") or 1, body.get("days") or 7, body.get("readonly"), body.get("approve"), [str(x) for x in body.get("missions") or []], body.get("opener"))
+            return pl.invite(body.get("uses") or 1, body.get("days") or 7, body.get("readonly"), body.get("approve"), [str(x) for x in body.get("missions") or []], body.get("opener"), str(body.get("own") or "").strip(), bool(body.get("talk_ok")))
         elif key == ("POST", "accept", 2):
             pl.accept(rest[1])
         elif key == ("POST", "again", 2):
@@ -188,6 +194,8 @@ class App:
         elif key == ("PATCH", "share", 1):
             self.hub.share(str(body.get("agent")), body.get("on"), {k: body[k] for k in ("cap", "tokens", "lines") if k in body}, body.get("allow"))
         elif method == "PATCH" and len(rest) == 1:
+            if "same" in body:
+                pl.belongs(rest[0], str(body["same"] or ""))
             if "opener" in body:
                 pl.set_opener(rest[0], body["opener"])
             if "readonly" in body:
@@ -463,7 +471,7 @@ class App:
         if key == ("GET", "missions", 3) and sub == "patch":
             return h.branch_patch(parts[1], q.get("who"), q.get("path") or "")
         if parts and parts[0] == "live":
-            return self.live(method, parts[1:], body)
+            return self.live(method, parts[1:], body, q)
         if key == ("GET", "git", 1):
             return branches.info(os.path.expanduser(q.get("path") or "."))
         if key == ("GET", "ports", 1):
@@ -654,6 +662,7 @@ def device(ua):
 
 
 class Handler(BaseHTTPRequestHandler):
+    OWNER = True             # 這個入口只有電腦的主人用
     protocol_version = "HTTP/1.1"
     server_version = "AgentHub"
     sys_version = ""
@@ -682,13 +691,13 @@ class Handler(BaseHTTPRequestHandler):
         self._head(status, "application/json; charset=utf-8", len(raw), [("Cache-Control", "no-store"), *extra])
         self.wfile.write(raw)
 
-    def _error(self, status, msg):
+    def _error(self, status, msg, more=None):
         # 沒讀完的請求內容會弄亂同一條連線的下一個請求，所以出錯時直接關閉連線
         # 小的內容先讀掉再關，否則對方可能只看到「連線中斷」，看不到原因
         self.close_connection = True
         if 0 < self._unread <= 1 << 20:
             self.rfile.read(self._unread)
-        self._json({"error": msg}, status, [("Connection", "close")])
+        self._json(dict(more or {}, error=msg), status, [("Connection", "close")])
 
     def _host_ok(self):
         host = self.headers.get("Host", "")
@@ -744,6 +753,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._all(self._unread)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, ssl.SSLError):
             self.close_connection = True
+        except Ask as e:
+            self._error(409, str(e), {"ask": e.rows} if self.OWNER else {})
         except (HubError, FileError) as e:
             self._error(400, str(e))
         except Gone:
@@ -1076,6 +1087,7 @@ class Limited:
 
 class GuestHandler(Handler):
     """給組員用的入口（加密連線）。只有加入、領工作，以及 people.guest 允許的功能。"""
+    OWNER = False
     timeout = 75
 
     def _language(self):

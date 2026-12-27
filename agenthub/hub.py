@@ -42,7 +42,7 @@ DEFAULT_RULES = later("""1. 只改自己工作資料夾裡的檔案；要給別�
 5. 節省額度：訊息簡短，不重複做別人已經在做的事。""")
 FREE = ("demo", "live", "api-ollama", "api-lmstudio")        # 示範、你自己開的對話、在自己電腦上跑的模型：不另外計費
 DEFAULTS = {"max_parallel": 4, "stall_minutes": 10, "idle_kill_minutes": 60, "limit_warn": 80, "limit_stop": 95,
-            "scan_seconds": 60, "remote_minutes": 30, "auto_compact": 0, "ask_on_close": 1}
+            "scan_seconds": 60, "remote_minutes": 30, "auto_compact": 0, "ask_on_close": 1, "update_check": 1}
 # 對話到這個程度就提醒壓縮：佔上限的幾成，或每次回應都要重讀這麼多 token
 RETRY = (60, 300, 900, 1800)          # 暫時連不上時，隔多久自動再試（秒）
 TASK_OPEN = ("todo", "doing", "blocked")

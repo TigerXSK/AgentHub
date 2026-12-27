@@ -24,7 +24,7 @@ Your browser opens and signs in by itself, and the starter window closes (on a M
 
 - **Closing the browser tab doesn't stop it.** Agents keep working. To come back, use the icon or the start file again.
 - To stop it, click your name at the bottom left and choose "Quit AgentHub". Agents that are working stop too.
-- To update, press "Check for updates" at the bottom of Settings: it lists what changed, and nothing is replaced until you press "Update and restart". On the command line, run the start file with `update` (`update --check` only looks). AgentHub contacts GitHub only when you ask it to.
+- When there is a new version, a note with an "Update" button appears at the bottom left. It lists what changed, and nothing is replaced until you press "Update and restart". You can also press "Check for updates" at the bottom of Settings, or run the start file with `update` (`update --check` only looks). AgentHub asks GitHub for the latest version once a day; turn off "Tell me about new versions" in Settings to stop that.
 - To remove AgentHub, run the start file with `uninstall`. It lists what it would delete and does nothing until you add `--yes`. Settings, conversations and usage records are deleted only with `--data`. Task folders always stay.
 - After restarting the computer, open AgentHub again. To avoid that, turn on automatic start in Settings (off by default).
 

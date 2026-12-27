@@ -6,7 +6,7 @@ import { usageView } from "./usage.js";
 import { teamView, welcomeView } from "./team.js";
 import { peopleView, joinDialog } from "./people.js";
 import { settingsView } from "./settings.js";
-import { mustRestart, restart, shutdown } from "./power.js";
+import { mustRestart, restart, shutdown, update } from "./power.js";
 import { quotaBox, readNow, stale } from "./quota.js";
 import { endTour, tour } from "./home.js";
 import { addDialog } from "./roster.js";
@@ -207,13 +207,23 @@ export function drawSide() {
         h("button", { type: "button", class: "link", onclick: () => { archived = null; drawSide(); } }, tr("收起已封存"))]
         : (S.missions.length > 0 || S.has_archived) && h("button", { type: "button", class: "link", onclick: async () => { archived = await api("GET", "missions?archived=1").catch(() => []); drawSide(); } }, tr("顯示已封存"))),
     S.stale && S.me.host && h("div", { class: "note stale" }, icon("refresh", 16), h("span", { class: "grow" }, tr("AgentHub 已更新")), button(tr("重新啟動"), () => restart(), { class: "tiny" })),
+    S.update && !S.stale && S.me.host && h("div", { class: "note stale" }, icon("down2", 16), h("span", { class: "grow" }, tr("有新版 {0}", S.update)), h("span", { class: "both" }, button(tr("更新"), (e) => update(e.currentTarget), { class: "tiny primary" }),
+      h("button", { type: "button", class: "bare", "aria-label": tr("這一版先不要提醒"), title: tr("這一版先不要提醒"), onclick: () => act(null, () => localApi("POST", "update", { hide: S.update })) }, icon("x", 14)))),
     S.public_on && S.me.host && h("div", { class: "note warn stale", title: tr("網路上任何人都看得到登入畫面。組員都進來了，或暫時不用時，請關掉。") }, icon("globe", 16), h("span", { class: "grow" }, tr("公開網址開著")), button(tr("關掉"), (e) => act(e.currentTarget, async () => { await localApi("PATCH", "people", { public: false }); await refresh(); view?.on?.({ t: "people" }); }, tr("已關掉。在別的地方的組員會離線，重新打開就會連回來。")), { class: "tiny" })),
     quotaBox(),
     h("button", { type: "button", class: "me", "aria-haspopup": "menu", onclick: (e) => account(e.currentTarget) },
       h("span", { class: "face", "aria-hidden": "true" }, [...(S.me.name || tr("我"))][0].toUpperCase()),
       h("span", { class: "grow" }, h("b", { class: "clip" }, S.me.name || tr("我")), h("small", { class: "clip" }, S.me.host ? (S.team_on ? tr("我開的團隊") : tr("這台電腦")) : tr("{0} 的團隊{1}", S.team_name, (S.me.readonly ? tr("・唯讀") : "")))), icon("updown", 16)));
   side.querySelector(".missions").scrollTop = scroll;
+  dot();
   side.inert = folded && !side.classList.contains("open");
+}
+/** 側欄收起來時（手機上平常就是），有新版的提示會看不到：在展開側欄的按鈕上點一個圓點。 */
+function dot() {
+  const b = document.querySelector(".unfold"), on = !!S.update && !S.stale && S.me.host;
+  if (!b) return;
+  b.classList.toggle("has-news", on);
+  b.title = on ? tr("有新版 {0}", S.update) : tr("展開側欄（Ctrl+B）");
 }
 /** 「還有多久重置」會隨時間變，只換這一小塊，不動其他地方。 */
 function drawQuota() {
@@ -509,6 +519,7 @@ async function boot() {
     return fill(main, h("div", { class: "center" }, h("div", { class: "card stack" }, h("h1", {}, tr("暫時打不開")), h("p", {}, e.message), h("div", { class: "row" }, button(tr("再試一次"), () => location.reload(), { class: "primary" }), SPACE && h("a", { class: "btn", href: "/" }, tr("回到我的 AgentHub"))))));
   }
   document.body.append(h("button", { type: "button", class: "bare unfold", "aria-label": tr("展開側欄"), title: tr("展開側欄（Ctrl+B）"), onclick: fold }, icon("side", 20)));
+  dot();
   addEventListener("hashchange", route);
   route();
   listen();

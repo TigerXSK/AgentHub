@@ -2280,5 +2280,11 @@
 "要現在就用，可以用加購額度繼續。": " To continue now, use extra usage.",
 "加購額度要在你自己電腦的 AgentHub 裡決定": "Decide about extra usage in the AgentHub on your own computer",
 "%s 給這個任務的加購額度花到上限了。": "The extra usage %s allowed for this task is used up.",
-"%s 的訂閱額度用完了。": "%s's plan is used up."
+"%s 的訂閱額度用完了。": "%s's plan is used up.",
+"這一版先不要提醒": "Don't remind me about this version",
+"有新版時提醒我": "Tell me about new versions",
+"每天向 GitHub 問一次最新的版本。不會自己更新，要你按了才會換。": "Asks GitHub for the latest version once a day. Nothing is replaced until you press the button.",
+"更新到 {0}": "Update to {0}",
+"有新版 %s。要更新的話，執行 update。": "Version %s is available. To update, run update.",
+"更新": "Update"
 }

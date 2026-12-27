@@ -496,13 +496,16 @@ def run(a):
         stop(hub)
         print(tr("已停止。你提供的 agent 會離線，用 up 就能恢復。"))
     elif a.cmd == "status":
-        ts = [t for t in hub.boot()["teams"] if (not a.team or a.team in (t["team"], t["id"]))]
+        b = hub.boot()
+        ts = [t for t in b["teams"] if (not a.team or a.team in (t["team"], t["id"]))]
         print(tr("AgentHub 正在背景執行。") + ("" if ts else tr("還沒有加入團隊。")))
         for t in ts:
             if t["out"]:
                 print((tr("「%s」沒有同意你加入。") if t.get("waiting") else tr("「%s」的團隊：你已經不在裡面了。")) % t["team"])
             else:
                 show(hub, t)
+        if b.get("update"):
+            print(tr("有新版 %s。要更新的話，執行 update。") % b["update"])
     elif a.cmd == "login-link":
         print(web_link(hub, hub.team(a.team or "")))
     elif a.cmd == "leave":

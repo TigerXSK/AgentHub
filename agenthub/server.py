@@ -108,6 +108,7 @@ class App:
         self.pages = closing.Pages(hub, lambda: self.on_shutdown())
         self.run = secrets.token_hex(4)          # 每次啟動都不同：網頁靠它知道新的那個已經接手
         self.version = __version__
+        self.news = upkeep.News(db, lambda: bool(hub.setting("update_check")), lambda: hub.notify("settings"))
         self.previews = {}           # 網址裡的亂數代號 -> 資料夾
         hub.people.serve = lambda bind, port: serve_team(self, bind, port)
 
@@ -134,7 +135,7 @@ class App:
                 "providers": self.hub.lendable()[1], "settings": s, "limits": self.hub.limits(), "has_archived": bool(self.db.val("SELECT 1 FROM missions WHERE archived=1")), "quota": self.hub.quotas(),
                 "accounts": self.hub.account_list(), "vendors": vendors.NOW["as_of"], "host_status": self.usage.remote_status, "windows": WINDOWS,
                 "me": {"id": "", "name": pl.my_name(), "host": True}, "people": pl.listing(), "waiting": pl.waiting(), "team_on": bool(pl.server), "public_on": bool(pl.server and pl.conf()["public"]),
-                "teams": self.hub.teams.listing(), "stale": built() != self.built, "restarts": True,
+                "teams": self.hub.teams.listing(), "stale": built() != self.built, "restarts": True, "update": self.news.get(),
                 "ask_icon": not self.db.get_setting("icon_asked", False) and desktop() and not shortcut.on()}
 
     def live(self, method, rest, body):
@@ -608,10 +609,15 @@ class App:
             threading.Timer(0.3, self.on_restart).start()
             return {"run": self.run}
         if key == ("POST", "update", 1):
+            if body.get("hide"):             # 這一版先不要提醒；再有更新的版本還是會提示
+                self.news.hide(body["hide"])
+                return {"ok": True}
             try:
-                return upkeep.apply() if body.get("apply") else upkeep.check()
+                c = upkeep.apply() if body.get("apply") else upkeep.check()
             except upkeep.UpdateError as e:
                 raise HubError(str(e))
+            self.news.saw(c)
+            return c
         if key[1:] == ("icon", 1) and method in ("GET", "POST"):
             try:
                 if method == "POST":

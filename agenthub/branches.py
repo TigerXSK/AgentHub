@@ -39,10 +39,13 @@ def top_of(d):
     return git(d, "rev-parse", "--show-toplevel")
 
 
-def git(cwd, *args, fail=True, raw=False):
+def git(cwd, *args, fail=True, raw=False, quiet=False):
+    """quiet：背景自己做的，需要登入時直接失敗，不跳出視窗問人。"""
     if not shutil.which("git"):
         raise BranchError(tr("這台電腦沒有安裝 git"))
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+    if quiet:
+        env.update(GCM_INTERACTIVE="never", GIT_ASKPASS="", SSH_ASKPASS_REQUIRE="never")
     for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
         env.pop(k, None)
     at = Path(cwd)

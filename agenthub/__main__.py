@@ -70,8 +70,8 @@ def running_url(data, key):
     return ""
 
 
-def background(db, usage, hub, events):
-    """定時掃描用量。"""
+def background(db, usage, hub, events, news):
+    """定時掃描用量、看有沒有新版。"""
     last_remote = 0
     while not hub.closing:
         try:
@@ -89,6 +89,7 @@ def background(db, usage, hub, events):
             due = hub.quota_due() if events.clients or hub.busy() else []
             if due:
                 threading.Thread(target=hub.read_quota, kwargs={"keys": due}, daemon=True).start()
+            news.tick()
             time.sleep(1)
 
 
@@ -191,7 +192,7 @@ def main():
     hub.people.start()
     hub.teams.start()
     threading.Thread(target=lambda: (hub.detect(), hub.read_models(), hub.read_quota()), daemon=True).start()
-    threading.Thread(target=background, args=(db, usage, hub, app.events), daemon=True).start()
+    threading.Thread(target=background, args=(db, usage, hub, app.events, app.news), daemon=True).start()
 
     link = hub.base_url + "/#key=" + key
     print(tr("\n  AgentHub 指揮台已啟動"))

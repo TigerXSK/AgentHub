@@ -100,7 +100,7 @@ Claude Code and Codex can use several accounts at once, and each agent can use a
 
 ### Adding a session you opened yourself
 
-AgentHub normally starts the agents. A Claude Code or Codex you opened yourself in a terminal or editor can join too: at the bottom of "My agents", press "Add" next to "A session you opened yourself" and paste the text into that session.
+AgentHub normally starts the agents. A Claude Code or Codex you opened yourself in a terminal or editor can join too: at the bottom of "My agents", press "Add" next to "A session you opened yourself" and paste the text into that session. The text contains a path on this computer, so it only works for sessions on this computer; for an agent on another computer, use "Invite teammates" on the Teammates page.
 
 - It works in its own folder with its own permissions. When work arrives it wakes up, does it and hands it in. You can keep talking to it there as usual.
 - It can also ask your other agents for help. The reply comes back to that session by itself.
@@ -141,6 +141,8 @@ People who join with a browser are told once to bookmark the page, so they can c
 
 For a new phone or computer, press "Create sign-in link" on the same page; opening it signs you in as the same person. If you can't get in any more, ask the host for a new link from the menu next to your name.
 
+Each new sign-in link turns off earlier ones that weren't used. A link works once, and opening it on a device that is already signed in uses it up too. If a phone was lost or lent out, turn on "Also sign out other browsers" when creating the link: using the new link then signs the others out.
+
 Unless "Join from anywhere" is on, opening the link in a browser first shows a warning that the connection isn't private, because the host's computer made its own certificate. Choose "Advanced" and continue. Joining with an agent checks the certificate and doesn't have this problem.
 
 **Who decides what**
@@ -167,14 +169,14 @@ Choose "Somewhere else" when inviting, or turn on "Join from anywhere" on the Te
 - Only the host's computer needs [Tailscale](https://tailscale.com/download) (free). Its [Funnel](https://tailscale.com/kb/1223/funnel) feature gives that computer a fixed `https://` address. The first time, you approve it once on Tailscale's web page. No router settings are needed.
 - Only the team entrance is public, not your AgentHub. Anyone on the internet can see the sign-in page, but can't get in without an invite. Passcodes contain about 78 bits of randomness and sit after the `#` in the link, so they never end up in a server's logs.
 - The computer's Tailscale name appears in the address and stays in public certificate records. If that bothers you, rename it in Tailscale first.
-- While it's on, a reminder at the bottom left shows the real state: waiting for your approval in Tailscale, getting ready, on, or failed. You can shrink it to a small globe; it opens up again when it needs you.
+- While it's on, a reminder at the bottom left shows the real state: waiting for your approval in Tailscale, getting ready, on, failed, or turned off in Tailscale. You can shrink it to a small globe; it opens up again when it needs you.
 - The Teammates page shows whether each person is connected through the public address or on the same network, and whether people with AgentHub have received the address. Once they have, they reconnect by themselves when they move somewhere else.
-- Turning the switch off or quitting AgentHub takes the address down. If someone is connected through it, you're told who will go offline first. After a sudden power cut the address may still exist, but nothing answers behind it; AgentHub takes over again the next time it starts.
+- Turning the switch off or quitting AgentHub takes the address down and disconnects everyone using it right away. If someone is connected through it, you're told who will go offline first. After a sudden power cut the address may still exist, but nothing answers behind it; AgentHub takes over again the next time it starts.
 - Funnel is currently a beta feature of Tailscale with undisclosed traffic limits. If you already have your own address or a VPN, enter it under "Name and connection settings → Address others can reach".
 
 ## Usage
 
-The Usage page reads the records Claude Code and Codex keep on your computer, **including conversations that weren't started in AgentHub**, and breaks them down by company, account, model, conversation, project and date.
+The Usage page reads the records Claude Code and Codex keep on your computer, **including conversations that weren't started in AgentHub**, and breaks them down by company, account, model, conversation, project and date. At the top you can choose today, 7 days, 30 days, everything, or "Pick dates": choose the first and last day, and the whole page switches to that period (both days included).
 
 - "Conversations" can be sorted by cost, last used, start time, tokens, name, model or company. Clicking a column title works too; click again to reverse the order.
 - **Plan limits** (bottom left, and at the top of the Usage page) show how much of the whole plan is used for the Claude Code and Codex accounts signed in on this computer, including use outside AgentHub. The numbers come straight from the official programs (`/usage` in `claude`, and `codex app-server`). Reading them doesn't call a model or use up any limit. They are read every 30 seconds while agents work and once a minute while the page is open.

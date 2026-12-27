@@ -48,7 +48,8 @@ const agentBox = (text) => [h("div", { class: "codebox", style: { "white-space":
 /** 登入連結：進來還是同一個人。p 省略時是給自己的其他裝置。 */
 async function loginLink(p) {
   const r = await act(null, () => api("POST", p ? "people/again/" + p.id : "people/again"));
-  if (r) await dialog(p ? tr("給 {0} 的登入連結", p.name) : tr("在別的裝置登入"), (close) => [h("p", {}, tr("{0}點開就是「{1}」，不用再填名字。用一次就失效，{2} 前有效。", (p ? tr("傳給他，") : tr("在另一個裝置")), r.name, day(r.expires))), h("div", { class: "codebox mono" }, r.link),
+  if (r) await dialog(p ? tr("給 {0} 的登入連結", p.name) : tr("在別的裝置登入"), (close) => [h("p", {}, tr("{0}點開就是「{1}」，不用再填名字。用一次就失效，{2} 前有效。", (p ? tr("傳給他，") : tr("在另一個裝置")), r.name, day(r.expires))), h("div", { class: "codebox mono" }, r.link), h("small", {}, tr("之前給的、還沒用過的連結已經停用。")),
+    toggle(tr("其他瀏覽器一起登出"), false, (on) => act(null, () => api("PATCH", p ? "people/again/" + p.id : "people/again", { solo: on })), tr("用了這個連結才會登出。不打開的話，已經登入的裝置都還能繼續用。")),
     h("footer", {}, button(tr("複製連結"), () => copyText(r.link), { icon: "copy" }), button(tr("完成"), () => close(), { class: "primary" }))], { class: "small" });
 }
 
@@ -148,12 +149,13 @@ const FAR = () => [tr("這台電腦會有一個公開的網址，網路上任何
 const farWarning = () => h("div", { class: "note warn" }, icon("alert"), h("ul", { class: "facts" }, FAR().map((x) => h("li", {}, x))));
 
 /** 公開網址目前的狀態，以及需要使用者做什麼。 */
-function publicState(p) {
+function publicState(p, again) {
   const web = (href, text) => h("a", { class: "btn primary", href, target: "_blank", rel: "noopener" }, text);
   return {
     starting: () => h("p", { class: "note" }, h("span", { class: "dot pulse" }), tr("正在向 Tailscale 要一個公開網址…")),
     approve: () => h("div", { class: "note warn" }, icon("alert"), h("div", { class: "grow stack tight" }, h("b", {}, tr("還差一步：請你在 Tailscale 按同意")), h("small", {}, tr("只有第一次需要。同意之後這裡會自動完成。")), h("div", {}, web(p.approve, tr("打開 Tailscale 的同意頁"))))),
     on: () => h("div", { class: "note good" }, icon("check"), h("div", { class: "grow stack tight" }, h("span", {}, p.ready ? tr("已開好。之後產生的邀請連結，在哪裡都打得開。") : tr("網址有了，正在準備憑證。第一次可能要等幾分鐘。")), h("small", { style: { "overflow-wrap": "anywhere" } }, p.url))),
+    lost: () => h("div", { class: "note warn" }, icon("alert"), h("div", { class: "grow stack tight" }, h("span", {}, tr("公開網址在 Tailscale 那邊被關掉了，現在從外網連不進來。")), again && h("div", {}, button(tr("重新打開"), again, { class: "primary" })))),
     error: () => h("div", { class: "note bad" }, icon("alert"), h("div", { class: "grow stack tight" }, h("span", {}, p.error), p.installed ? h("small", {}, tr("處理好之後會自己再試，不用重開。")) : h("div", {}, web("https://tailscale.com/download", tr("下載 Tailscale"))))),
   }[p?.state]?.() || null;
 }
@@ -228,7 +230,7 @@ export function peopleView() {
       const r = await act(null, closePublic);
       if (!r) { el.checked = true; return; }
       v = r; await refresh(); draw();
-    }, p.state === "on" ? "" : tr("不同網路的人也能點連結進來。只有你這台要裝 Tailscale（免費），組員什麼都不用裝。")), publicState(p));
+    }, p.state === "on" ? "" : tr("不同網路的人也能點連結進來。只有你這台要裝 Tailscale（免費），組員什麼都不用裝。")), publicState(p, (e) => change(e.currentTarget, { public: true })));
   }
 
   // ---- 人 ----

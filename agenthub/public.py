@@ -15,6 +15,7 @@ from .usage_file import tailscale, tailscale_exe
 from .i18n import later, tr
 
 RETRY = 45
+WATCH = 60                      # 每隔這麼久確認一次網址還在
 PORTS = (443, 8443, 10000)      # Funnel 只開放這三個
 NEED = later("這台電腦要先裝好並登入 Tailscale（免費，只有開團隊的人要裝）。")
 
@@ -22,8 +23,8 @@ NEED = later("這台電腦要先裝好並登入 Tailscale（免費，只有開�
 class Public:
     def __init__(self, changed=lambda: None):
         self.changed, self.lock = changed, threading.RLock()
-        self.state, self.url, self.approve, self.error = "off", "", "", ""      # off / starting / approve / on / error
-        self.proc, self.at, self.ready = None, 0, False
+        self.state, self.url, self.approve, self.error = "off", "", "", ""      # off / starting / approve / on / error / lost（在 Tailscale 那邊被關掉）
+        self.proc, self.at, self.ready, self.to = None, 0, False, ""        # to：網址轉到哪裡
         self.turn, self.wake = threading.Lock(), threading.Event()
 
     def view(self):
@@ -52,16 +53,24 @@ class Public:
                 except (OSError, ValueError, subprocess.TimeoutExpired) as e:
                     self._put(job, "error", error=str(e) if type(e) is ValueError else tr("Tailscale 沒有回應，請確認它開著。"))
                 wake.wait(RETRY)            # 開機時 Tailscale 可能比較晚好，或使用者正在安裝：過一會兒自己再試
-        for _ in range(40):                 # 第一次要申請憑證，先連一次，組員就不用等
-            if job != self.at or self.ready:
-                return
-            if self.ping(self.url):
+        tries = 0
+        while job == self.at:
+            if not self.ready and tries < 40 and self.ping(self.url):       # 第一次要申請憑證，先連一次，組員就不用等
                 with self.lock:
                     if job == self.at:
                         self.ready = True
                         self.changed()
-                return
-            wake.wait(15)
+            tries += 1
+            wake.wait(15 if not self.ready and tries < 40 else WATCH)
+            if job == self.at and self._gone(me):       # 別的程式或使用者自己關的：不擅自再打開，照實說就好
+                return self._put(job, "lost")
+
+    def _gone(self, me):
+        try:
+            self._name()                    # Tailscale 只是暫時沒連線的話，不算
+            return not any(to == me and on for hosts in self._config().values() for _, to, on in hosts)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return False
 
     @staticmethod
     def ping(url):
@@ -100,18 +109,19 @@ class Public:
         mine = [host for host, to, on in self._config().get(port, []) if on and to == me]
         with self.lock:
             if job == self.at and mine:
+                self.to = me
                 return self._set("on", url="https://" + name + ("" if port == 443 else ":%d" % port))
         if job != self.at:
             if mine:                        # 剛開好就被關掉
-                self._off(port)
+                self._off(port, me)
             return
         raise ValueError(tr("Tailscale 沒有開成功") + (tr("：") + said[-1][:200] if said else tr("。")))
 
-    @staticmethod
-    def _off(port):
+    def _off(self, port, to):
         try:
-            tailscale("funnel", "--https=%d" % port, "off")
-        except (OSError, subprocess.TimeoutExpired):
+            if any(h[1] == to for h in self._config().get(port, [])):       # 這個埠現在還是自己設的才關
+                tailscale("funnel", "--https=%d" % port, "off")
+        except (OSError, ValueError, subprocess.TimeoutExpired):
             pass
 
     def stop(self):
@@ -124,7 +134,7 @@ class Public:
                 p.kill()
             was, m = self.state, re.fullmatch(r"https://[^:/]+(?::(\d+))?", self.url)
             if m:
-                self._off(int(m.group(1) or 443))
+                self._off(int(m.group(1) or 443), self.to)
             if was != "off":
                 self._set("off")
 

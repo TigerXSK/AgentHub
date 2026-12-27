@@ -196,6 +196,8 @@ def downloads():
 
 # ---- Tailscale ----
 def tailscale_exe():
+    if os.environ.get("AGENTHUB_NO_TAILSCALE"):       # 測試用：絕對不能碰到這台電腦真的 Tailscale
+        return []
     exe = shutil.which("tailscale")
     for p in (os.path.expandvars(r"%ProgramFiles%\Tailscale\tailscale.exe"), "/Applications/Tailscale.app/Contents/MacOS/Tailscale"):
         exe = exe or (p if os.path.isfile(p) else None)

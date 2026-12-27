@@ -56,21 +56,37 @@ function sessionName(r) {
 }
 const local = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 
+const PICK = -1, date = (k) => new Date(Number(k.slice(0, 4)), Number(k.slice(5, 7)) - 1, Number(k.slice(8, 10))), md = (k) => Number(k.slice(5, 7)) + "/" + Number(k.slice(8, 10));
+
 export function usageView() {
-  const st = { days: Number(localStorage.usageDays ?? 7), source: "", metric: localStorage.usageMetric || "cost", sort: SORTS[localStorage.usageSort] ? localStorage.usageSort : "cost", back: localStorage.usageSortBack === "1" };
+  const today = local(new Date()), week = new Date(); week.setDate(week.getDate() - 6);
+  const st = { days: Number(localStorage.usageDays ?? 7), from: localStorage.usageFrom || local(week), to: localStorage.usageTo || today, source: "", metric: localStorage.usageMetric || "cost", sort: SORTS[localStorage.usageSort] ? localStorage.usageSort : "cost", back: localStorage.usageSortBack === "1" };
   const tables = {};     // 「看數字」的表格各自的排序
-  let d = null, closed = false, wait = null;
+  let d = null, closed = false, wait = null, asked = 0;
+  const oneDay = () => st.days === 1 || (st.days === PICK && st.from === st.to);
+  const day1 = (k, label) => { const e = h("input", { type: "date", value: st[k], max: today, "aria-label": label, onchange: () => {
+    if (!e.value) { e.value = st[k]; return; }
+    st[k] = e.value;
+    if (st.from > st.to) st[k === "from" ? "to" : "from"] = e.value;            // 開始比結束晚：另一個跟著移過來
+    first.value = st.from; last.value = st.to; localStorage.usageFrom = st.from; localStorage.usageTo = st.to; load();
+  } }); return e; };
+  const first = day1("from", tr("從哪一天")), last = day1("to", tr("到哪一天")), dates = h("div", { class: "row dates", hidden: st.days !== PICK }, h("label", {}, tr("從"), first), h("label", {}, tr("到"), last), h("small", {}, tr("頭尾兩天都算")));
   const body = h("div", { class: "stack", style: { gap: "26px" } }, h("p", { class: "muted" }, tr("正在整理用量…")));
   const scanned = h("small"), srcPick = h("span"), scope = h("div");
   const page = h("div", { class: "page" },
     h("header", {}, h("div", {}, h("h1", {}, tr("用量")), h("p", {}, tr("所有 Claude Code 與 Codex 的對話都算，不只是在 AgentHub 裡用的。"))),
       h("div", { class: "row" }, scanned, button(tr("重新整理"), (e) => act(e.currentTarget, async () => { await api("POST", "usage/scan"); await load(); }), { icon: "refresh" }))),
-    h("div", { class: "row" }, segments([{ value: 1, label: tr("今天") }, { value: 7, label: tr("7 天") }, { value: 30, label: tr("30 天") }, { value: 0, label: tr("全部") }], st.days, (v) => { st.days = v; localStorage.usageDays = v; load(); }, tr("時間範圍")),
+    h("div", { class: "row" }, segments([{ value: 1, label: tr("今天") }, { value: 7, label: tr("7 天") }, { value: 30, label: tr("30 天") }, { value: 0, label: tr("全部") }, { value: PICK, label: tr("自選日期") }], st.days, (v) => { st.days = v; localStorage.usageDays = v; dates.hidden = v !== PICK; load(); }, tr("時間範圍")),
       segments(Object.entries(METRICS).map(([k, v]) => ({ value: k, label: v.label })), st.metric, (v) => { st.metric = v; localStorage.usageMetric = v; draw(); }, tr("比較項目")), srcPick),
-    scope, body);
+    dates, scope, body);
 
   async function load() {
-    try { d = await api("GET", "usage?days=" + st.days + (st.source ? "&source=" + st.source : "")); } catch (e) { if (!closed) fill(body, h("p", {}, e.message)); return; }
+    const n = ++asked, when = st.days === PICK ? "from=" + st.from + "&to=" + st.to : "days=" + st.days;
+    try {
+      const r = await api("GET", "usage?" + when + (st.source ? "&source=" + st.source : ""));
+      if (n !== asked) return;            // 又換了範圍：晚到的舊結果不要蓋掉新的
+      d = r;
+    } catch (e) { if (!closed && n === asked) fill(body, h("p", {}, e.message)); return; }
     if (!closed) draw();
   }
 
@@ -87,7 +103,7 @@ export function usageView() {
       !t.calls ? h("div", { class: "card" }, empty(tr("這段時間沒有用量"), d.last_scan ? tr("換個時間範圍看看。如果是在別台電腦上用的，按上面的「加入其他電腦」。") : tr("第一次讀取紀錄需要幾秒鐘。"))) : [
         h("div", { class: "kpis" }, kpi(tr("約當費用"), money(t.cost), tr("依官方 API 牌價換算")), kpi(tr("輸出 token"), num(t.out), tr("其中思考 {0}", num(t.rsn))),
           kpi(tr("輸入 token"), num(input), tr("{0}% 來自快取", (input ? Math.round(t.cr / input * 100) : 0))), kpi(tr("對話數"), num(t.sessions), tr("共 {0} 次模型回應", num(t.calls)))),
-        h("section", { class: "card" }, h("div", { class: "cardhead" }, h("h2", {}, (st.days === 1 ? tr("今天每小時的") : buckets().weekly ? tr("每週的") : tr("每天的")) + M.label), legend()), chart(M), seriesTable(M, open)),
+        h("section", { class: "card" }, h("div", { class: "cardhead" }, h("h2", {}, (st.days === 1 ? tr("今天每小時的") : oneDay() ? tr("{0} 每小時的", md(st.from)) : buckets().weekly ? tr("每週的") : tr("每天的")) + M.label), legend()), chart(M), seriesTable(M, open)),
         h("div", { class: "split" },
           h("section", { class: "card" }, withHelp(h("h2", {}, tr("各家用量")), tr("表格裡的「其中子代理」，是 Claude Code 自己另外叫出來幫忙的小幫手用掉的，已經包含在總數裡。")), bars(d.sources, M, (r) => sourceName(r.id), (r) => srcColor(r.id)), table(open, "sources", d.sources, [[tr("來源"), (r) => sourceName(r.id)]], [[tr("其中子代理"), (r) => money(r.subcost), (r) => r.subcost]])),
           h("section", { class: "card" }, h("h2", {}, tr("各模型用量")), bars(d.models, M, (r) => r.id || tr("未知"), (r) => srcColor(r.source)), table(open, "models", d.models, [[tr("模型"), (r) => r.id || tr("未知")]]))),
@@ -123,12 +139,13 @@ export function usageView() {
     const by = {}, keys = [];
     for (const r of d.series) (by[r.d] ||= {})[r.s] = r;
     const now = new Date();
-    if (st.days === 1) for (let i = 0; i < 24; i++) keys.push(local(now) + " " + String(i).padStart(2, "0"));
+    if (oneDay()) for (let i = 0; i < 24; i++) keys.push((st.days === 1 ? local(now) : st.from) + " " + String(i).padStart(2, "0"));
+    else if (st.days === PICK) for (const t = date(st.from); local(t) <= st.to; t.setDate(t.getDate() + 1)) keys.push(local(t));
     else {
       const first = st.days ? st.days : Math.max(1, Math.round((new Date(local(now)) - new Date(d.series[0]?.d || local(now))) / 864e5) + 1);
       for (let i = first - 1; i >= 0; i--) keys.push(local(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)));
     }
-    if (keys.length <= 62) return { by, keys, name: (k) => (st.days === 1 ? tr("{0} 時", k.slice(11)) : Number(k.slice(5, 7)) + "/" + Number(k.slice(8))) };
+    if (keys.length <= 62) return { by, keys, name: (k) => (oneDay() ? tr("{0} 時", k.slice(11)) : md(k)) };
     // 太多天時改以週為單位，長條才看得清楚
     const wk = {}, order = [];
     keys.forEach((k, i) => { const w = keys[i - i % 7]; if (!wk[w]) { wk[w] = {}; order.push(w); }
@@ -164,7 +181,7 @@ export function usageView() {
         svg.append(s("path", { d: `M${x} ${yy + hh}V${yy + r}Q${x} ${yy} ${x + r} ${yy}H${x + w - r}Q${x + w} ${yy} ${x + w} ${yy + r}V${yy + hh}Z`, style: "fill:" + srcColor(q) }));
         at += v;
       });
-      if (i % every === 0) svg.append(s("text", { x: L + bw * (i + 0.5), y: H - 7, "text-anchor": "middle" }, st.days === 1 ? k.slice(11) : Number(k.slice(5, 7)) + "/" + Number(k.slice(8))));
+      if (i % every === 0) svg.append(s("text", { x: L + bw * (i + 0.5), y: H - 7, "text-anchor": "middle" }, oneDay() ? k.slice(11) : md(k)));
       svg.append(s("rect", { class: "hit", x: L + bw * i, y: T, width: bw, height: ph, onmouseenter: () => show(i), onmouseleave: () => { tip.hidden = true; } }));
     });
     box.append(svg, tip);
@@ -173,7 +190,7 @@ export function usageView() {
 
   function seriesTable(M, open) {
     const { by, keys, name } = buckets(), srcs = d.sources.map((x) => x.id);
-    return h("details", { data: { k: "series" } }, h("summary", { class: "muted" }, tr("看數字")), h("div", { class: "tablewrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, st.days === 1 ? tr("時間") : tr("日期")), srcs.map((x) => h("th", { class: "n" }, sourceName(x))))),
+    return h("details", { data: { k: "series" } }, h("summary", { class: "muted" }, tr("看數字")), h("div", { class: "tablewrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, oneDay() ? tr("時間") : tr("日期")), srcs.map((x) => h("th", { class: "n" }, sourceName(x))))),
       h("tbody", {}, [...keys].reverse().filter((k) => by[k]).map((k) => h("tr", {}, h("td", {}, name(k)), srcs.map((x) => h("td", { class: "n" }, by[k][x] ? M.fmt(M.get(by[k][x])) : "—"))))))));
   }
 

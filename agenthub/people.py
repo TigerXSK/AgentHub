@@ -15,6 +15,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import REPO, carry, files as filelib, link, quota, tools
 from .adapters.base import Result, short
@@ -25,6 +26,7 @@ from .i18n import every, tr
 log = logging.getLogger("agenthub")
 POLL = 20                # 組員每次問「有沒有工作」最多等幾秒
 OFFLINE = 40             # 這麼久沒有消息就算離線
+ALIVE = 100              # 瀏覽器的畫面這麼久沒有回報就算關了；放在背景的分頁一分鐘才能動一次
 GIVE_UP = 600            # 做到一半斷線，等這麼久還沒回來就當作沒做完
 TELL_AFTER = 45          # 離線超過這麼久才通知 leader，短暫斷線不打擾
 IDLE = 30 * 86400        # 瀏覽器這麼久沒用過，登入就失效
@@ -113,6 +115,8 @@ class People:
         self.told = set()        # 目前顯示為上線的人，用來偵測上線與離線
         self.server, self.error, self.serve, self.closer = None, "", None, None
         self.far = {}            # 組員 -> 上次是不是從公開網址連進來的
+        self.beats = {}          # (組員, 他開著的畫面) -> 上次回報的時間
+        self.front, self.shut = "", set()        # 現在的公開網址，和這次執行中收回過的
         self.public = Public(self._moved)
 
     # ---- 設定與開關 ----
@@ -222,9 +226,17 @@ class People:
 
     def _moved(self):
         """公開網址有變化：馬上告訴在線上的組員，不等他們自己來問。"""
+        at = urlsplit(self.public.url).netloc.lower()
+        self.shut |= {self.front} - {""}
+        self.shut -= {at}
+        self.front = at
         with self.cond:
             self.cond.notify_all()
         self.hub.notify("people")
+
+    def cut_off(self, host):
+        """這條連線是不是從已經收回的公開網址來的。Tailscale 收回網址後，不會切斷已經接通的連線，要自己切。"""
+        return host.lower() in self.shut
 
     def came(self, pid, host):
         """記下他是從公開網址，還是從同一個網路連進來的。host 是他連線時用的網址。"""
@@ -256,10 +268,28 @@ class People:
             raise link.LinkError(tr("找不到這個人"))
         if not self.server:
             raise link.LinkError(tr("請先開放組員加入"))
-        self.db.run("DELETE FROM invites WHERE person=? AND (left<1 OR expires<?)", pid, now())
-        if self.db.val("SELECT count(*) FROM invites WHERE person=?", pid) >= 10:       # 只留最近的幾個
-            self.db.run("DELETE FROM invites WHERE id=(SELECT id FROM invites WHERE person=? ORDER BY created LIMIT 1)", pid)
+        self.db.run("DELETE FROM invites WHERE person=?", pid)         # 給了新的，之前還沒用的就停用
         return dict(self._ticket(1, days, p), name=p["name"])
+
+    def solo(self, pid, on):
+        """還沒用的那個登入連結：用掉的時候，他其他的瀏覽器要不要一起登出。"""
+        self.db.run("UPDATE invites SET solo=? WHERE person=? AND left>0", int(bool(on)), pid)
+        return {"ok": True}
+
+    def opened(self, person, secret):
+        """已經登入的裝置點了連結。是給自己的就算用掉，免得別人撿去用；其他的只回報是什麼，由使用者決定。"""
+        h, me = hashed(link.plain(secret)), person["id"]
+        with self.cond:
+            row = self.db.one("SELECT * FROM invites WHERE secret=? AND left>0 AND expires>?", h, now())
+            whose = row["person"] if row else self.db.val("SELECT id FROM people WHERE pass=? AND removed=0", h)
+            if row and whose == me:
+                self.db.update("invites", {"id": row["id"]}, left=row["left"] - 1)
+                if row["solo"]:
+                    self.db.run("DELETE FROM web_sessions WHERE person=? AND substr(hash,1,16)<>?", me, person.get("session") or "")
+        if whose:
+            other = whose != me and self.person(whose)
+            return {"is": "other", "name": other["name"]} if other and not other["removed"] else {"is": "same"}
+        return {"is": "invite" if row else "used"}
 
     def _ticket(self, uses, days, person=None, readonly=False, approve=False, missions=(), opener=False):
         secret, end = link.new_passcode(), now() + days * 86400
@@ -291,6 +321,8 @@ class People:
             if row["person"]:               # 給團隊裡某個人的：進來還是他，不會多一個人
                 p = self.person(row["person"])
                 self.db.update("invites", {"id": row["id"]}, left=row["left"] - 1)
+                if row["solo"]:
+                    self.db.run("DELETE FROM web_sessions WHERE person=?", p["id"])
                 return p, ""
             if not str(name or "").strip():
                 raise NeedName()
@@ -410,6 +442,15 @@ class People:
 
     def auth(self, token):
         return self.db.one("SELECT * FROM people WHERE token=? AND removed=0", hashed(token)) if token else None
+
+    def awake(self, page, beat=None):
+        """這個畫面還開著嗎。手機把網頁睡著、斷網，連線看起來都還在，只能靠畫面自己回報。舊版的畫面不會回報，就看連線。"""
+        with self.cond:
+            if beat == "new":
+                self.beats = {k: t for k, t in self.beats.items() if time.time() - t < ALIVE}
+            if page[1] and (beat == "new" or beat and page in self.beats):
+                self.beats[page] = time.time()
+            return not page[1] or time.time() - self.beats.get(page, 0) < ALIVE
 
     def remove(self, pid):
         """移除組員：通行證立刻失效，正在做的工作停下來；過去的紀錄都留著。"""
@@ -936,7 +977,7 @@ class People:
 
     def _own_only(self, pid, key, parts):
         """唯讀的人仍然能做的事：管自己提供的 agent，和換自己的登入裝置。列在這裡以外的，一律不行。"""
-        if key == ("POST", "people", 2):
+        if key[1:] == ("people", 2) and key[0] in ("POST", "PATCH"):
             return parts[1] == "again"
         if key == ("DELETE", "people", 3):
             return parts[1] == "devices"
@@ -1023,6 +1064,8 @@ class People:
             return {"people": self.listing(), "limits": self.limits()}
         if key == ("POST", "people", 2) and parts[1] == "again":
             return self.again(pid)
+        if key == ("PATCH", "people", 2) and parts[1] == "again":
+            return self.solo(pid, body.get("solo"))
         if key == ("GET", "people", 2) and parts[1] == "usage":
             return self.report(int(q.get("days", 7)), pid)
         if key[1:] == ("people", 2) and parts[1] == "devices" and method == "GET":

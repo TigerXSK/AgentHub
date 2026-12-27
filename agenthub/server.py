@@ -173,6 +173,8 @@ class App:
             pl.accept(rest[1])
         elif key == ("POST", "again", 2):
             return pl.again(rest[1])
+        elif key == ("PATCH", "again", 2):
+            return pl.solo(rest[1], body.get("solo"))
         elif key == ("GET", "devices", 2):
             return {"devices": pl.devices(rest[1])}
         elif key == ("DELETE", "devices", 3):
@@ -545,7 +547,7 @@ class App:
             h.detect(parts[1] if parts[1] in h.adapters else None)
             return {"ok": True}
         if key == ("GET", "usage", 1):
-            return self.usage.report(int(q.get("days", 7)), q.get("source") or None)
+            return self.usage.report(int(q.get("days", 7)), q.get("source") or None, q.get("from", ""), q.get("to", ""))
         if key == ("GET", "usage", 2) and parts[1] == "quota":
             return {"quota": h.quotas(), "limits": [r for r in self.usage.limits() if not r["account"].startswith("r:")], "accounts": [{k: a[k] for k in ("id", "name", "provider")} for a in h.accounts.list()],
                     "settings": {k: h.setting(k) for k in ("limit_warn", "limit_stop")}}
@@ -728,6 +730,11 @@ class Handler(BaseHTTPRequestHandler):
         i18n.use(self.headers.get("X-Lang"))          # 錯誤和說明用這個人的語言回答
         try:
             self._dispatch()
+            if self._unread and not self.close_connection:      # 沒用到的內容也要讀掉，不然會混進同一條連線的下一個請求
+                if self._unread > SMALL:
+                    self.close_connection = True
+                else:
+                    self._all(self._unread)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, ssl.SSLError):
             self.close_connection = True
         except (HubError, FileError) as e:
@@ -1075,6 +1082,10 @@ class GuestHandler(Handler):
     def _dispatch(self):
         u = urlsplit(self.path)
         path, q, pl = unquote(u.path), {k: v[-1] for k, v in parse_qs(u.query).items()}, self.app.hub.people
+        host = self.headers.get("Host", "")
+        if pl.cut_off(host):
+            self.close_connection = True
+            return
         if path == "/link/join" and self.command == "POST":
             try:
                 return self._json(pl.join(self._body(SMALL)))
@@ -1087,7 +1098,7 @@ class GuestHandler(Handler):
             who = pl.auth(self._bearer())
             if who and path != "/link/leave":
                 pl.hold(who)
-                pl.came(who["id"], self.headers.get("Host", ""))
+                pl.came(who["id"], host)
             return self._link(who, path[6:], q) if who else self._error(401, tr("通行證無效"))
         if path == "/api/ping":
             return self._json({"app": "agenthub", "guest": True})
@@ -1113,11 +1124,18 @@ class GuestHandler(Handler):
             return self._error(401, tr("請先登入"))
         pl.hold(who)
         pid = who["id"]
-        pl.came(pid, self.headers.get("Host", ""))
+        pl.came(pid, host)
+        if path == "/api/ticket" and self.command == "POST":
+            return self._json(pl.opened(who, str(self._body(SMALL).get("passcode") or "")))
+        page = (pid, q.get("page", "")[:20])
+        if path == "/api/alive" and self.command == "POST":
+            return self._json({"ok": pl.awake(page, True)})
         if path == "/api/events" and self.command == "GET":
+            pl.awake(page, "new")
+
             def allow(e):
                 if e is None:
-                    return pl.server and (pl.auth(self._bearer()) or pl.web_auth(token))         # 離開團隊、被登出，畫面就停在這裡
+                    return pl.server and not pl.cut_off(host) and pl.awake(page) and (pl.auth(self._bearer()) or pl.web_auth(token))         # 離開團隊、被登出，畫面就停在這裡
                 return e["t"] in ("missions", "people", "agents", "usage") or e["t"] in ("mission", "live", "doc") and pl.visible(e.get("id"), pid)
             pl.look(pid, 1)
             try:
@@ -1163,6 +1181,9 @@ class GuestHandler(Handler):
             d = self._body()
             out = pl.poll(who, d) if path == "poll" else pl.offer(who, d) if path == "offer" else pl.bye(who["id"]) if path == "bye" else \
                 pl.remove(who["id"]) if path == "leave" else pl.fetched(who, d.get("id"), error=d.get("error"), data=d.get("data"))
+            if pl.cut_off(self.headers.get("Host", "")):      # 等的時候網址收回了：不回答，他就會改試別的位址
+                self.close_connection = True
+                return
             return self._json(out or {"ok": True})
         m = re.fullmatch(r"turn/(\d+)/(events|tool|done|inbox|upload)", path)
         if not m:

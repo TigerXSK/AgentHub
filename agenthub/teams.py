@@ -228,7 +228,10 @@ class Team:
         r = (client or self.client).call("POST", "/link/offer", d)
         self.sent, self.sent_at = sig, time.time()
         self.ids = r.get("ids") or {}
-        fresh = {"team": clean(r.get("team"), 20) or self.row["team"], "addrs": [list(a) for a in r.get("addrs") or []][:40] or self.row["addrs"], "readonly": bool(r.get("readonly"))}
+        addrs, web = [list(a) for a in r.get("addrs") or []][:40], lambda a: str(a[0]).startswith("https://")
+        if addrs and not any(map(web, addrs)):          # 公開網址暫時收回：記著，下次打開時人在外面也連得回來
+            addrs += [a for a in self.row["addrs"] if web(a)][:1]
+        fresh = {"team": clean(r.get("team"), 20) or self.row["team"], "addrs": addrs or self.row["addrs"], "readonly": bool(r.get("readonly"))}
         if any(self.row.get(k) != v for k, v in fresh.items()):
             self.row.update(fresh)
             self.owner.save()

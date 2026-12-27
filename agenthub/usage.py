@@ -224,12 +224,21 @@ class Usage:
         self.notify("usage")
 
     # ---- 統計 ----
-    def report(self, days=7, source=None):
-        """days：1=今天、7、30、0=全部。所有區塊用同一個範圍，數字才對得起來。"""
+    def report(self, days=7, source=None, start="", end=""):
+        """days：1=今天、7、30、0=全部；start、end 是自選的日期（2026-12-01），頭尾兩天都算。所有區塊用同一個範圍，數字才對得起來。"""
         today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-        since = (today - timedelta(days=days - 1)).timestamp() if days else 0
+        since, until = (today - timedelta(days=days - 1)).timestamp() if days else 0, 0
+        if start or end:
+            try:
+                a, b = sorted(datetime.strptime(x or start or end, "%Y-%m-%d") for x in (start, end))
+                since, until, days = a.timestamp(), (b + timedelta(days=1)).timestamp(), (b - a).days + 1
+            except (ValueError, OverflowError, OSError):
+                raise ValueError(tr("日期不對，請重新選一次。"))
         # 示範 agent 的數字是假的，不混進總量；組員的用量是他們自己帳號的，另外列在「組員」頁
         where, args = "u.ts>=? AND u.source<>'demo' AND u.host NOT LIKE 'person:%'", [since]
+        if until:
+            where += " AND u.ts<?"
+            args.append(until)
         if source:
             where += " AND u.source=?"
             args.append(source)

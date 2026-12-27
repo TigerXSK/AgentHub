@@ -106,9 +106,9 @@ export function agentDialog(cur, preset) {
 /** 把使用者自己開的對話加進來：複製一段話，貼到那個對話。 */
 async function liveDialog() {
   const r = await act(null, () => api("GET", "live/invite"));
-  if (r) dialog(tr("加入你自己開的對話"), (close) => h("div", { class: "stack" },
+  if (r) dialog(tr("加入這台電腦上的對話"), (close) => h("div", { class: "stack" },
     h("p", {}, tr("複製下面這段話，貼到這台電腦上任何一個 Claude Code 或 Codex 對話。它會自己加入，出現在「我的 agent」。")), command(r.text),
-    h("ul", {}, [tr("你和其他 agent 可以在 AgentHub 裡找它做事，它也能請其他 agent 幫忙。"), tr("它在原本的對話裡工作，用原本的權限；AgentHub 管不到它的權限，也算不出它在某個任務花了多少。"), tr("它只能參加只有你看得到的任務，組員不能指揮它。"), tr("關掉那個對話，它就不在了；重新打開後說「繼續等 AgentHub 的工作」。")].map((x) => h("li", {}, x))),
+    h("ul", {}, [tr("你和其他 agent 可以在 AgentHub 裡找它做事，它也能請其他 agent 幫忙。"), tr("它在原本的對話裡工作，用原本的權限；AgentHub 管不到它的權限，也算不出它在某個任務花了多少。"), tr("它只能參加只有你看得到的任務，組員不能指揮它。"), tr("關掉那個對話，它就不在了；重新打開後說「繼續等 AgentHub 的工作」。"), tr("這段話裡是這台電腦的路徑，貼到別台電腦沒有用。別台的 agent，請在「組員」頁按「邀請組員」，把那邊的話貼給他。")].map((x) => h("li", {}, x))),
     h("footer", {}, h("button", { type: "button", class: "btn primary", onclick: () => close() }, tr("完成")))), { class: "small" });
 }
 

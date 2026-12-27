@@ -47,6 +47,7 @@ a { color: inherit; text-underline-offset: 3px; }
 .num, .money, table td.n, table th.n { font-variant-numeric: tabular-nums; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .grow { flex: 1; min-width: 0; }
+/* 字和按鈕排同一列：放不下時按鈕換到下一行，不把字擠成一條 */ .row:not([style*="nowrap"]) > .grow { min-width: min(100%, 11em); }
 .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; } /* 模型按鈕：放不下時先縮短名字，模型一定看得到；手機上只寫模型 */ .slim { flex: none; max-width: 180px; } @media (max-width: 560px) { .slim { max-width: 38vw; } .whole { display: none; } span:has(> button > .slim) { flex: none; } }
 .boot { padding: 48px; color: var(--muted); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -103,6 +104,7 @@ input[type=number]::-webkit-inner-spin-button { opacity: 0; }
 .toggle input:disabled ~ * { opacity: .6; } .toggle:has(input:disabled) { cursor: not-allowed; }
 .toggle input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
 .toggle small { display: block; }
+.dates label { display: inline-flex; align-items: center; gap: 8px; } .dates input[type=date] { width: auto; }
 .segments { display: inline-flex; flex-wrap: wrap; max-width: 100%; padding: 3px; gap: 2px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 8%, transparent); }
 .segments button { border: 0; background: none; padding: 4px 12px; border-radius: 7px; font-size: 14px; color: var(--ink2); white-space: nowrap; }
 .segments button:hover { color: var(--ink); background: var(--hover); }

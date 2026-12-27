@@ -9,8 +9,9 @@ rem uninstall deletes this file: the block is read at once, so cmd does not look
   where py >nul 2>nul && (py -3 -m agenthub %* || goto end) || (python -m agenthub %* || goto end)
   if exist "%~f0" goto end
   cd /d "%AGENTHUB_FROM%"
-  rd "%~dp0." 2>nul
-  for %%i in ("%~dp0..") do if /i "%%~nxi"==".agenthub" rd "%%~fi" 2>nul
+  rem an empty folder can be in use for a moment (antivirus): try a few times
+  for /l %%n in (1,1,6) do if exist "%~dp0." (dir /b /a "%~dp0." 2>nul | findstr . >nul || rd "%~dp0." 2>nul || ping -n 2 127.0.0.1 >nul)
+  for %%i in ("%~dp0..") do if /i "%%~nxi"==".agenthub" for /l %%n in (1,1,6) do if exist "%%~fi" (dir /b /a "%%~fi" 2>nul | findstr . >nul || rd "%%~fi" 2>nul || ping -n 2 127.0.0.1 >nul)
   (goto) 2>nul & cmd /c exit 0
 )
 :run

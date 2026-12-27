@@ -231,12 +231,12 @@ export function drawSide() {
 function publicNote() {
   const p = S.public;
   if (!S.me.host || !p?.wanted) return null;
-  const todo = ["approve", "error"].includes(p.state), text = p.state === "approve" ? tr("還差一步：到 Tailscale 按同意") : p.state === "error" ? tr("公開網址沒有開成功") : p.state === "on" && p.ready ? tr("公開網址開著") : tr("正在準備公開網址");
+  const todo = ["approve", "error", "lost"].includes(p.state), text = p.state === "lost" ? tr("公開網址被關掉了") : p.state === "approve" ? tr("還差一步：到 Tailscale 按同意") : p.state === "error" ? tr("公開網址沒有開成功") : p.state === "on" && p.ready ? tr("公開網址開著") : tr("正在準備公開網址");
   const why = p.error || tr("網路上任何人都看得到登入畫面，有邀請才進得來。沒有人要從外網連進來時再關掉。");
   const small = (on) => { localStorage.publicSmall = on ? "1" : ""; drawSide(); side.querySelector(on ? ".globe" : ".pub .bare")?.focus(); };
   if (localStorage.publicSmall && !todo) return h("button", { type: "button", class: "bare globe", "aria-label": tr("{0}，按一下展開", text), title: text, onclick: () => small(false) }, icon("globe", 17));
   const off = (e) => act(e.currentTarget, async () => { if (!await closePublic()) return; await refresh(); view?.on?.({ t: "people" }); toast(tr("公開網址關掉了")); });
-  return h("div", { class: "note warn stale pub", title: why }, icon("globe", 16), h("span", { class: "grow" }, text), h("span", { class: "both" }, p.state === "approve" && h("a", { class: "btn tiny primary", href: p.approve, target: "_blank", rel: "noopener" }, tr("去按同意")), p.state === "error" && button(tr("看原因"), () => go("#/people"), { class: "tiny" }), button(tr("關掉"), off, { class: "tiny" }),
+  return h("div", { class: "note warn stale pub", title: why }, icon("globe", 16), h("span", { class: "grow" }, text), h("span", { class: "both" }, p.state === "approve" && h("a", { class: "btn tiny primary", href: p.approve, target: "_blank", rel: "noopener" }, tr("去按同意")), ["error", "lost"].includes(p.state) && button(tr("看原因"), () => go("#/people"), { class: "tiny" }), button(tr("關掉"), off, { class: "tiny" }),
     !todo && h("button", { type: "button", class: "bare", "aria-label": tr("收小"), title: tr("收小"), onclick: () => small(true) }, icon("down", 14))));
 }
 /** 側欄收起來時（手機上平常就是），有新版的提示會看不到：在展開側欄的按鈕上點一個圓點。 */
@@ -291,7 +291,7 @@ function account(btn) {
     null,
     { label: tr("語言") + (LANG === "en" ? "" : " · Language"), note: LANGS.find((x) => x[0] === LANG)?.[1], icon: "globe", onclick: () => setTimeout(chooseLanguage) },
     S.me.host ? { label: tr("設定"), icon: "gear", onclick: () => go("#/settings") } : SPACE ? { label: tr("設定"), note: tr("回到我的 AgentHub"), icon: "gear", onclick: () => { location.href = "/#/settings"; } }
-      : { label: tr("登出"), icon: "out", onclick: async () => { await api("POST", "logout", {}).catch(() => {}); location.reload(); } },
+      : { label: tr("登出"), icon: "out", onclick: () => act(null, async () => { await api("POST", "logout", {}); location.reload(); }) },
     S.me.host && { label: tr("關閉 AgentHub"), icon: "out", onclick: shutdown },
   ]);
 }
@@ -448,7 +448,7 @@ function listen() {
   const tell = (x) => { if ("ok" in x) connected(x.ok); else happened(x.e); air?.postMessage(x); };
   const open = () => {
     const me = cur = {}, dial = () => {
-      const es = me.es = new EventSource(url("events"));
+      const es = me.es = new EventSource(url("events") + (guest ? "?page=" + PAGE : ""));
       es.onopen = () => { tell({ ok: fresh || null }); fresh = false; };
       es.onerror = () => {
         tell({ ok: false });
@@ -461,6 +461,7 @@ function listen() {
     dial();
     return me;
   };
+  if (guest) setInterval(() => { if (cur) api("POST", "alive?page=" + PAGE).catch(() => {}); }, 25000);        // 手機睡著或斷網時就停了，那邊才知道人不在
   if (!air) return open();
   const queue = (steal) => {
     let me = null;
@@ -519,7 +520,7 @@ const IOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === "
 const inApp = () => /\bLine\/|FBAN|FBAV|Instagram|MicroMessenger|KakaoTalk|; wv\)/i.test(navigator.userAgent) || (/iPhone|iPad/.test(navigator.userAgent) && !/Safari\//.test(navigator.userAgent) && !navigator.standalone);
 /** 連結只能用一次，所以在通訊軟體裡先問，再用掉。 */
 function outside() {
-  const app = IOS ? "Safari" : "Chrome", link = location.origin + "/#join=" + ticket;
+  const app = IOS ? tr("Safari 或 Chrome") : "Chrome", link = location.origin + "/#join=" + ticket;
   fill(main, h("div", { class: "center" }, h("div", { class: "card stack login" }, h("img", { src: "/icon.svg", alt: "", width: 44, height: 44 }), h("h1", {}, tr("建議用 {0} 打開", app)),
     h("p", {}, tr("這裡是通訊軟體裡的瀏覽器。在這裡登入，之後從 {0} 打開還要再登入一次。", app)), h("div", { class: "codebox mono" }, link),
     button(tr("複製連結"), () => copyText(link), { class: "primary big", icon: "copy" }), h("small", {}, tr("複製後貼到 {0} 的網址列。連結還沒有用掉。", app)), button(tr("就在這裡繼續"), () => passcode(true)), languageRow())));
@@ -543,6 +544,27 @@ function keep() {
     h("footer", {}, button(tr("複製網址"), () => copyText(location.origin + "/"), { icon: "copy" }), button(tr("知道了"), () => close(), { class: "primary" }))], { class: "small" });
 }
 
+/** 已經登入的裝置點了連結：說清楚連結怎麼了，不然看起來像舊的連結一直都能用。 */
+async function spent() {
+  const r = await api("POST", "ticket", { passcode: ticket }).catch(() => null), me = S.me.name;
+  if (r?.is === "same") toast(tr("這台本來就登入了，連結已經用掉。"));
+  if (r?.is === "used") toast(tr("這個連結已經停用。這台本來就登入了，所以還是進得來。"));
+  if (r?.is === "invite") dialog(tr("你已經在這個團隊裡"), (close) => [h("p", {}, tr("這份邀請不用再用。要參加其他任務，請「{0}」在任務上方把「{1}」加進去。", S.team_name, me)), h("footer", {}, button(tr("知道了"), () => close(), { class: "primary" }))], { class: "small" });
+  if (r?.is === "other" && await confirmBox(tr("換成「{0}」登入？", r.name), tr("這個連結是給「{0}」的，這台現在用「{1}」登入。", r.name, me), tr("換成「{0}」", r.name)))
+    act(null, async () => { await api("POST", "logout", {}); await api("POST", "login", { passcode: ticket }); location.hash = ""; location.reload(); });
+}
+
+/** 通行碼打完四個字就自己補上「-」。貼上整個連結或一段訊息時，只留通行碼；刪改到一半時，游標留在原來的字旁邊。 */
+function dashes(e) {
+  if (e.isComposing) return;
+  const el = e.target, bare = (x) => x.toUpperCase().replace(/[^0-9A-Z]/g, ""), found = el.value.match(/(?:^|[^\w-])((?:[0-9A-Z]{4}-){3}[0-9A-Z]{4})(?![\w-])/i), typed = e.data && e.data.length < 5;
+  let all = bare(found ? found[1] : el.value), n = found ? all.length : bare(el.value.slice(0, el.selectionStart)).length;
+  if (all.length > 16) { if (!typed) return; all = all.slice(0, 16); n = Math.min(n, 16); }        // 貼了別的東西：原樣留著，讓使用者看得出貼錯
+  const more = !/^delete/.test(e.inputType || ""), tail = (k) => k + Math.floor((more && k < 16 ? k : Math.max(k - 1, 0)) / 4);
+  el.value = all.replace(/(.{4})(?=.)/g, "$1-") + (more && all.length && all.length < 16 && all.length % 4 === 0 ? "-" : "");
+  el.setSelectionRange(tail(n), tail(n));
+}
+
 async function passcode(here) {
   if (ticket && !here && inApp()) return outside();
   let team = "", bad = "";
@@ -553,7 +575,7 @@ async function passcode(here) {
       team = r.team || "";
     } catch (e) { bad = e.message; ticket = ""; }
   }
-  const code = h("input", { required: true, autocomplete: "one-time-code", spellcheck: "false", placeholder: "XXXX-XXXX-XXXX-XXXX", class: "mono", autofocus: true }), name = h("input", { maxlength: 20, required: !!ticket, placeholder: tr("大家看到的名字"), autocomplete: "nickname" });
+  const code = h("input", { required: true, autocomplete: "one-time-code", autocapitalize: "characters", spellcheck: "false", placeholder: "XXXX-XXXX-XXXX-XXXX", class: "mono", autofocus: true, oninput: dashes, oncompositionend: dashes }), name = h("input", { maxlength: 20, required: !!ticket, placeholder: tr("大家看到的名字"), autocomplete: "nickname" });
   if (ticket) code.value = ticket;
   const who = h("label", { class: "field", hidden: !ticket }, h("b", {}, tr("你的名字")), name), err = h("p", { class: "status bad", role: "alert" }, bad);
   const form = h("form", { class: "card stack login", onsubmit: async (e) => {
@@ -597,10 +619,11 @@ async function boot() {
   }
   document.body.append(h("button", { type: "button", class: "bare unfold", "aria-label": tr("展開側欄"), title: tr("展開側欄（Ctrl+B）"), onclick: fold }, icon("side", 20)));
   dot();
-  addEventListener("hashchange", route);
+  addEventListener("hashchange", () => (/^#join=/.test(location.hash) ? location.reload() : route()));      // 在開著的分頁貼上連結：當作重新打開
   route();
   listen();
   setTimeout(here, 1500);
+  if (guest && ticket) spent();
   if (sessionStorage.invite && !SPACE) { joinDialog(sessionStorage.invite); delete sessionStorage.invite; }
 }
 boot();

@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS shared_turns(
   team TEXT, turn INTEGER, cwd TEXT, changed TEXT, ts REAL, PRIMARY KEY(team, turn));
 """
 # 舊版資料庫缺少的欄位
-ADDED = [("mission_people", "readonly", "INTEGER DEFAULT 0"), ("people", "opener", "INTEGER DEFAULT 0"), ("invites", "opener", "INTEGER DEFAULT 0"),
+ADDED = [("mission_people", "readonly", "INTEGER DEFAULT 0"), ("people", "opener", "INTEGER DEFAULT 0"), ("invites", "opener", "INTEGER DEFAULT 0"), ("invites", "solo", "INTEGER DEFAULT 0"),
          ("invites", "missions", "TEXT DEFAULT ''"), ("people", "missions", "TEXT DEFAULT ''"), ("web_sessions", "seen", "REAL"), ("web_sessions", "device", "TEXT DEFAULT ''"),
          ("usage", "account", "TEXT DEFAULT ''"), ("agents", "owner", "TEXT DEFAULT ''"), ("agents", "remote", "TEXT"),
          ("missions", "stop_pct", "REAL"), ("missions", "extra_cap", "REAL"), ("members", "extra", "INTEGER DEFAULT 0"), ("members", "extra_usd", "REAL DEFAULT 0"), ("approvals", "data", "TEXT DEFAULT ''"), ("missions", "team", "INTEGER DEFAULT 0"), ("missions", "creator", "TEXT DEFAULT ''"),

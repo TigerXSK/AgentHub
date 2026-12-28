@@ -98,6 +98,20 @@ Claude Code and Codex can use several accounts at once, and each agent can use a
 - Accounts can use different models; free plans have fewer. AgentHub asks Claude Code and Codex which models an account can use, at no cost. Models that only another account can use are listed in grey and can't be chosen.
 - Make sure you are allowed to use each account, and follow the provider's terms, especially those about using several accounts to get around usage limits.
 
+### One account, several computers
+
+An agent belongs to an account. It can work on every computer of yours where that account is signed in. Its name, model and strengths are set once and stay the same everywhere, whichever computer you change them on. Set it up once:
+
+1. Update both computers to 1.33.0 or later. On this computer's Teammates page, list the other one under your name.
+2. On the other computer's Teammates page, press "Let me call the agents here" and choose how far they may go. For a machine without a browser, the "My agents" page on this computer shows a line to paste to an agent there; it asks you before turning anything on.
+3. Back on this computer, a new task now shows "Which computer?" under the message box. You can choose separately for each agent.
+
+- "My agents" is grouped by account, and each account's limits are shown once. Each agent lists the computers it can work on, and computers that are not open are marked.
+- Once chosen, the task stays on that computer, because its conversations and files are kept there. What an agent did on one computer is not remembered on another.
+- How far an agent may go, and which folder it works in, is decided by each computer and changed there.
+- Once approved, this computer sees every agent and all conversation titles on the other one, and anyone who can use this computer can call them too. Turn it off there at any time with "Stop allowing it", or ask an agent there to do it. Teammates can't see or use them.
+- AgentHub recognises an account by the email it is signed in with. If it can't read one (an API key, for example), use "Same as one on another computer…" in the agent's menu to join the two yourself. "Split into separate agents" undoes it.
+
 ### Adding a session you opened yourself
 
 An agent normally starts with a new conversation and remembers nothing from before. There are two ways to have it continue one of your own Claude Code or Codex conversations.
@@ -121,14 +135,9 @@ An agent normally starts with a new conversation and remembers nothing from befo
 - Once you close the session it is gone, and messages for it wait. After reopening it, say "Keep waiting for AgentHub work".
 - Its usage counts towards your total, but cannot be split by task.
 
-**A conversation on another computer of yours.** You can call closed and open ones without going to that computer. Set it up once:
-
-1. Update both computers to 1.32.0 or later. On this computer's Teammates page, list the other one under your name.
-2. On the other computer's Teammates page, press "Let me call these conversations" and choose how far they may go. For a machine without a browser, this computer shows a line to paste to an agent there; it asks you before turning anything on.
-3. Back on this computer, picking a conversation now also asks "On which computer?". Choose the other one.
+**A conversation on another computer of yours.** You can call closed and open ones without going to that computer. Set it up once as described in "One account, several computers" above; picking a conversation then also asks "On which computer?".
 
 - The work happens on that computer, with the account signed in there and in the conversation's original folder. That computer decides how far it may go.
-- Once approved, this computer sees the titles of all conversations on the other one, and anyone who can use this computer can call them too. Turn it off there at any time with "Stop allowing it", or ask an agent there to do it.
 - While that computer is off or AgentHub isn't running on it, work waits in line until it is back.
 - This only works for computers listed under your own name, never for a teammate's.
 
@@ -164,6 +173,13 @@ sh ~/.agenthub/app/start.sh share claude --permission read
 People who join with a browser are told once to bookmark the page, so they can come back from there. To read it again, click your name at the bottom left and choose "How to get back here". If the link is opened inside a messaging app such as LINE, AgentHub first suggests Safari or Chrome, because signing in there doesn't carry over to other browsers.
 
 Your own other computers and phones don't need to be invited as teammates. On the Teammates page, press "Add my other computer or phone" under your name, give the device a name and follow the steps. These devices are listed under your name and count as one person, but you still decide for each device which tasks it sees and whether it can give instructions. If a device joined with an ordinary invite, open the "⋯" menu next to it and choose "Whose device is this…" to list it under you or another teammate.
+
+**The same "My agents" on your phone and other computers.** Once the host's computer is on 1.34.0 or later, its Teammates page asks whether these devices of yours may call your agents. Press "Approve…" and choose how far they may go. A phone needs nothing installed; a computer that runs AgentHub needs the update too.
+
+- Once approved, "My agents" on that device is the same as on the host's computer, grouped by account, and you can start tasks from it and choose which computer they run on.
+- Names, models and strengths can be changed on any device. Adding or removing agents, permissions and folders are changed on the computer the agent works on.
+- Tasks started from that device never go beyond what you approved, even if the agent itself is allowed more. Custom commands and conversations you have open can't be limited, so they can be called only if you choose "Also run programs".
+- If you lose your phone, choose "Call my agents…" in its "⋯" menu and press "Stop letting it call". It loses the list at once and the tasks it started stop. To shut it out of the team as well, choose "Remove this device".
 
 For a new phone or computer, press "Create sign-in link" on the same page; opening it signs you in as the same person. If you can't get in any more, ask the host for a new link from the menu next to your name.
 

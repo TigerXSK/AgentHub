@@ -1,5 +1,5 @@
 """AgentHub：多 AI agent 指揮台。只用 Python 標準函式庫。"""
-__version__ = "1.32.0"
+__version__ = "1.34.0"
 
 import sys
 

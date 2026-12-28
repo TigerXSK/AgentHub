@@ -21,7 +21,22 @@ export const rootOf = (id, list = S.people) => { const of = list.find((p) => p.i
 /** 接著使用者原本的哪一段對話；不是這種 agent 就沒有。 */
 export const talkOf = (a) => a?.config?.talk || S.agents.find((x) => x.id === a?.agent_id)?.config?.talk;
 /** 幫手只屬於某一個任務，不列在可以選的 agent 裡。 */
-export const active = () => S.agents.filter((a) => !a.archived && !a.config?.only && (!a.owner || a.remote?.on));
+export const eachAgent = () => S.agents.filter((a) => !a.archived && !a.config?.only && (!a.owner || a.remote?.on));
+/** 可以選的 agent。同一個 agent 在自己的好幾台電腦上都有時，只列代表的那一個。 */
+export const active = () => eachAgent().filter((a) => !a.main || a.main === a.id);
+/** 代表這一筆的是哪一個 agent。 */
+export const mainOf = (id) => S.agents.find((a) => a.id === id)?.main || id;
+/** 自己的 agent 只寫名字，在哪台電腦另外寫。 */
+export const callName = (a) => (a.owner && a.spots && a.remote?.name) || a.name;
+/** 看得到、叫得動使用者所有的 agent：在他自己的電腦上，或在他同意過的手機和另一台電腦上。 */
+export const trusted = () => !!(S.me.host || S.me.trust);
+/** 這台電腦也是別的團隊主人的，而且他同意從這裡叫他所有的 agent。 */
+export const homes = () => (S.me.host ? S.teams || [] : []).filter((t) => t.own && t.trust && !t.out && t.online);
+const thisPc = (at) => (S.me.host ? !at : !!SPACE && at === S.me.id);
+/** 在自己的哪一台電腦工作，放在句子裡用。 */
+export const onPc = (at) => (thisPc(at) ? tr("在這台電腦") : tr("在「{0}」", pcName(at)));
+/** 自己的哪一台電腦；空字串是開團隊的那一台。 */
+export const pcName = (at) => (thisPc(at) ? tr("這台電腦") : at ? personOf(at)?.name || "" : S.me.pc || S.team_name);
 /** 有其他人一起工作時，才需要說明東西是誰的。 */
 export const shared = () => S.people.length > 1;
 /** agent 是誰的：「我」或名字。 */
@@ -84,7 +99,7 @@ async function reloadOthers() {
 setInterval(() => { if (!document.hidden && S.version && (SPACE || S.teams.length)) reloadOthers(); }, 20000);
 
 // ---- 路由 ----
-const NAV = () => [S.me.host && ["#/usage", tr("用量"), "gauge", tr("每個 agent、每家公司用了多少")], S.me.host && ["#/team", tr("我的 agent"), "chip", tr("你電腦上的 AI：Claude、Codex 等")], ["#/people", tr("組員"), "people", tr("和你一起工作的人，以及他們提供的 agent")]].filter(Boolean);
+const NAV = () => [S.me.host && ["#/usage", tr("用量"), "gauge", tr("每個 agent、每家公司用了多少")], (S.me.host || S.me.own) && ["#/team", tr("我的 agent"), "chip", tr("你電腦上的 AI：Claude、Codex 等")], ["#/people", tr("組員"), "people", tr("和你一起工作的人，以及他們提供的 agent")]].filter(Boolean);
 
 function route() {
   const [, page, id, who] = (location.hash || "#/").split("/");
@@ -93,7 +108,7 @@ function route() {
   if (S.me.host && !active().length && !S.settings.welcomed && !["team", "usage", "settings", "people"].includes(page)) view = welcomeView();
   else if (page === "m" && id) view = missionView(id, who);
   else if (page === "usage" && S.me.host) view = usageView();
-  else if (page === "team" && S.me.host) view = teamView();
+  else if (page === "team" && (S.me.host || S.me.own)) view = teamView();
   else if (page === "people") view = peopleView();
   else if (page === "settings" && S.me.host) view = settingsView();
   else if (!page && !S.me.host && S.missions.length) {        // 受邀進來的人，先看到他被邀請的任務
@@ -196,8 +211,8 @@ export function drawSide() {
   const here = location.hash || "#/", folded = document.body.classList.contains("folded");
   const at = (href) => (here === href || href === "#/new" && (here === "#/" || here === "") ? "page" : null);
   // 我開的，和別人開、我參加的。space 是任務在哪一邊，空字串是自己電腦上的
-  const spot = (m, space, ro) => ({ m, space, ro, mine: (m.creator || "") === (SPACE || S.me.host ? space : S.me.id), here: space === SPACE });
-  const rows = (list) => [...list.map((m) => spot(m, SPACE, watching(m))), ...others.flatMap((t) => t.missions.map((m) => spot(m, t.id, !!t.id && (m.readonly ?? t.readonly))))].sort((a, b) => b.m.updated - a.m.updated);
+  const spot = (m, space, ro, own) => ({ m, space, ro, mine: space === SPACE ? rootOf(m.creator || "") === rootOf(S.me.id) : (m.creator || "") === space || !!own && !m.creator, here: space === SPACE });
+  const rows = (list) => [...list.map((m) => spot(m, SPACE, watching(m))), ...others.flatMap((t) => t.missions.map((m) => spot(m, t.id, !!t.id && (m.readonly ?? t.readonly), t.own)))].sort((a, b) => b.m.updated - a.m.updated);
   const item = (x) => [row(x), opened().includes(x.m.id) && crew(x)];
   const row = ({ m, space, ro, mine, here }) => h("div", { class: "item" }, m.crew && h("button", { type: "button", class: "fold", "aria-expanded": String(opened().includes(m.id)), "aria-label": tr("{0} 的 agent", m.title), title: opened().includes(m.id) ? tr("收起") : tr("看這個任務裡的 agent"), onclick: () => {
     localStorage.openTasks = JSON.stringify(opened().includes(m.id) ? opened().filter((i) => i !== m.id) : [m.id, ...opened()].slice(0, 40)); drawSide();
@@ -210,7 +225,7 @@ export function drawSide() {
   /** 展開後：這個任務裡的每個 agent。點了只看他的對話，也能直接傳訊息給他。 */
   const crew = ({ m, space, here }) => h("div", { class: "crewlist" }, m.crew.map((a, i) => { const to = "#/m/" + m.id + "/" + a.id; return h("a", { href: (here ? "" : (space ? "/t/" + space : "") + "/") + to, "aria-current": here ? at(to) : null, title: tr("只看 {0} 的對話", a.name) }, avatar(a, "s"), h("span", { class: "grow clip" }, a.name), i === 0 && m.crew.length > 1 && h("small", {}, "leader"),
     a.state === "running" ? h("span", { class: "pulse", title: tr("工作中") }) : ["error", "blocked"].includes(a.state) ? h("span", { class: "bad", title: tr("停下來了") }, icon("alert", 14)) : a.state === "paused" ? h("span", { class: "muted", title: tr("已暫停") }, icon("pause", 13)) : null); }),
-    here && canManage(m) && !m.archived && h("button", { type: "button", onclick: () => addDialog({ have: m.crew.map((a) => a.id), save: async (ids) => { await api("PATCH", "missions/" + m.id, { add_members: ids }); S.missions = await api("GET", "missions"); drawSide(); } }) }, icon("plus", 14), tr("加入 agent")));
+    here && canManage(m) && !m.archived && h("button", { type: "button", onclick: () => addDialog({ have: m.crew.map((a) => a.id), save: async (ids, at) => { await api("PATCH", "missions/" + m.id, { add_members: ids, at }); S.missions = await api("GET", "missions"); drawSide(); } }) }, icon("plus", 14), tr("加入 agent")));
   const all = rows(S.missions), mine = all.filter((x) => x.mine), joined = all.filter((x) => !x.mine);
   const scroll = side.querySelector(".missions")?.scrollTop || 0;
   fill(side,

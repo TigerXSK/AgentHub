@@ -1,22 +1,22 @@
 // 訂閱額度：誰的、哪個帳號、用了多少、什麼時候重置。側欄、用量頁和組員頁都用這一份。
-import { h, act, ago, brand, icon, localApi, meter, until, withHelp } from "./ui.js";
+import { SPACE, h, act, ago, brand, icon, localApi, meter, until, withHelp } from "./ui.js";
 import { S, drawSide, ownerName, sourceName, winName } from "./app.js";
 import { accountName, accountsOf } from "./accounts.js";
 import { tr } from "./words.js";
 
-/** 自己這台電腦的額度。在別人的團隊裡時另外向自己的 AgentHub 要；直接用瀏覽器加入的人沒有。 */
-const home = () => (S.me.host ? S : S.home);
+/** 自己這台電腦的額度。在別人的團隊裡時另外向自己的 AgentHub 要；直接用瀏覽器加入的人沒有，除非這是主人自己的手機。 */
+const home = () => (S.me.host || S.me.trust && !SPACE ? S : S.home);
 /** 這台電腦上登入的帳號。程式更新後還沒重新啟動時，伺服器不會給 quota，先從供應商清單列出來。 */
-const mine = () => home()?.quota || (S.me.host ? S.providers.filter((p) => p.multi && p.installed).flatMap((p) => [{ source: p.id, account: "", login: p.login }, ...accountsOf(p.id).map((a) => ({ source: p.id, account: a.id, login: a.login }))]) : []);
+const mine = (from = home()) => from?.quota || (S.me.host ? S.providers.filter((p) => p.multi && p.installed).flatMap((p) => [{ source: p.id, account: "", login: p.login }, ...accountsOf(p.id).map((a) => ({ source: p.id, account: a.id, login: a.login }))]) : []);
 const over = (l) => Boolean(l.resets && l.resets < Date.now() / 1000);
 const FREE = ["demo", "live", "api-ollama", "api-lmstudio"];
 /** 這個 agent 花的是什麼：percent 訂閱額度、money 按量付費、tokens 讀不到額度、free 不用錢。只有按量付費的才談金額。 */
 export const pays = (a) => (FREE.includes(a.provider) ? "free" : a.gauge?.by || a.remote?.meter || "money");
-const label = (source, account) => { const n = accountName(source, account, home()?.accounts); return sourceName(source).replace(" Code", "") + (n ? "・" + n : ""); };
+const label = (source, account, from = home()) => { const n = accountName(source, account, from?.accounts); return sourceName(source).replace(" Code", "") + (n ? "・" + n : ""); };
 
-/** 一個帳號一組。everyone：連組員的一起列（每組寫明是誰的，同一個帳號只列一次）；否則只列自己電腦上的。 */
-export function quotaGroups(limits, everyone) {
-  const out = everyone ? [] : mine().map((q) => ({ ...q, list: [] }));
+/** 一個帳號一組。everyone：連組員的一起列（每組寫明是誰的，同一個帳號只列一次）；否則只列自己電腦上的。from：額度從哪裡讀來的。 */
+export function quotaGroups(limits, everyone, from = home()) {
+  const out = everyone ? [] : mine(from).map((q) => ({ ...q, list: [] }));
   // 同一個帳號在兩台電腦上登入：先列原本那一份，另一台的併進來
   const first = (l) => (l.same === "*" ? "" : l.same), dup = (l) => Boolean(l.same) && first(l) !== l.account;
   for (const l of [...limits].sort((a, b) => dup(a) - dup(b))) {
@@ -32,11 +32,11 @@ export function quotaGroups(limits, everyone) {
     g.list.push({ ...l, expired: over(l) });
   }
   for (const g of out) {
-    g.name = everyone ? tr("{0}的 ", ownerName(g.owner || "")) + (S.me.host && !g.owner ? label(g.source, g.account) : sourceName(g.source).replace(" Code", "")) : label(g.source, g.account);
+    g.name = everyone ? tr("{0}的 ", ownerName(g.owner || "")) + (S.me.host && !g.owner ? label(g.source, g.account) : sourceName(g.source).replace(" Code", "")) : label(g.source, g.account, from);
     if (g.also?.length) g.who = tr("{0}也用這個帳號，額度是同一份", g.also.map(ownerName).join(tr("、")));
     g.list.sort((a, b) => parseInt(a.win) - parseInt(b.win));
     // 沒有數字時說明原因，不要整個消失
-    g.why = g.list.some((l) => !l.expired) ? "" : g.login === false ? tr("還沒有登入") : !home()?.quota && !everyone ? tr("重新啟動 AgentHub 後就能讀到") : !g.ts ? tr("正在讀取…") : g.ok ? "" : tr("沒有讀到，稍後會再試");
+    g.why = g.list.some((l) => !l.expired) ? "" : g.login === false ? tr("還沒有登入") : !from?.quota && !everyone ? tr("重新啟動 AgentHub 後就能讀到") : !g.ts ? tr("正在讀取…") : g.ok ? "" : tr("沒有讀到，稍後會再試");
   }
   return out;
 }
@@ -71,9 +71,11 @@ export function quotaBox() {
     h("div", { class: "head" }, h("div", { class: "row" }, withHelp(h("b", {}, tr("我的訂閱額度")), QUOTA), h("button", { type: "button", class: "bare flip", "aria-expanded": String(open), "aria-label": open ? tr("收起訂閱額度") : tr("展開訂閱額度"), title: open ? tr("收起") : tr("展開，看每個上限和重置時間"), onclick: flip }, icon(open ? "down" : "right", 15))),
       open && h("div", { class: "row fresh" }, h("small", { class: "grow" }, newest() ? tr("{0}更新", ago(newest())) : tr("這台電腦登入的帳號")),
         h("button", { type: "button", class: "bare", "aria-label": tr("重新讀取訂閱額度"), title: tr("重新讀取（不花 token）"), onclick: (e) => act(e.currentTarget, readNow) }, icon("refresh", 14)))),
-    h("a", { href: (S.me.host ? "" : "/") + "#/usage", "aria-label": tr("看訂閱額度與用量") }, groups.map(open ? full : line)));
+    h("a", { href: S.me.host ? "#/usage" : SPACE ? "/#/usage" : "#/team", "aria-label": tr("看訂閱額度與用量") }, groups.map(open ? full : line)));
 }
 
+/** 一個帳號的額度排成一行，放在「我的 agent」頁那個帳號的名字旁邊。 */
+export const quotaLine = (g) => g && (g.why ? h("small", { class: "muted" }, g.why) : h("div", { class: "qline" }, g.list.filter((l) => !l.expired).map((l) => h("span", { title: l.resets ? until(l.resets) : null }, h("small", {}, winName(l.win)), bar(g, l), h("small", { class: "num" }, tr("已用 {0}", used(l)))))));
 /** 任務用到的訂閱額度（mission_view 的 quota）：最接近停止線的那一個，給標題列用。 */
 export const taskTight = (quota) => tight((quota || []).flatMap((g) => g.rows.filter((l) => !over(l)).map((l) => ({ ...l, source: g.source }))));
 /** 右側面板最上面：這個任務用到哪些帳號，各個上限用了多少、什麼時候重置。同一個帳號只列一次。 */

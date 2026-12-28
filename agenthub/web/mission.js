@@ -490,8 +490,10 @@ export function missionView(id, who = "") {
     return c.run(...got);
   }
 
+  // 自己的手機或另一台電腦：agent 能做的沒有超過同意的範圍，才能替他回答
+  const reaches = (x) => S.me.host || !!S.me.trust && ["read", "edit", "auto", "full"].indexOf(["live", "custom"].includes(x.provider) && x.permission !== "full" ? "auto" : x.permission) <= ["read", "edit", "auto"].indexOf(S.me.trust);
   function askCard(a) {
-    const who = mem(a.agent_id), owner = who.owner || "", wait = a.kind === "approval" && owner !== S.me.id;
+    const who = mem(a.agent_id), owner = who.owner || "", wait = a.kind === "approval" && owner !== S.me.id && !(rootOf(owner) === "" && reaches(who));
     if (wait) return h("div", { class: "note banner" }, icon("clock"), h("div", { class: "grow stack tight" }, h("div", {}, h("b", {}, who.name), tr(" 在 {0} 的電腦上需要同意，等 {1} 決定：", ownerName(owner), ownerName(owner))), h("div", {}, a.title)));
     if (a.kind !== "approval" && !mayAct()) return h("div", { class: "note banner" }, icon("clock"), h("div", { class: "grow stack tight" }, h("div", {}, h("b", {}, who.name), tr(" 有問題要問，等可以下指令的人回答：")), h("div", {}, a.title)));
     const comment = h("input", { placeholder: a.options.length ? tr("補充說明（可省略）") : tr("輸入你的回答"), "aria-label": tr("回答或補充") });
@@ -715,7 +717,7 @@ export function missionView(id, who = "") {
     ].filter((y) => y !== false));
   }
 
-  const addMembers = () => addDialog({ have: d.members.map((x) => x.agent_id), note: h("p", { class: "note" }, icon("info"), tr("加入組員的 agent 之後，那位組員就看得到這個任務。")), save: (ids) => patch({ add_members: ids }) });
+  const addMembers = () => addDialog({ have: d.members.map((x) => x.agent_id), note: h("p", { class: "note" }, icon("info"), tr("加入組員的 agent 之後，那位組員就看得到這個任務。")), save: (ids, at) => patch({ add_members: ids, at }) });
 
   function tasksPanel(open) {
     if (!d.tasks.length) return empty(tr("還沒有分工"), tr("leader 指派工作後會列在這裡。"));

@@ -249,10 +249,10 @@ def share(hub, t, pid, cap, model="", permission=None):
 
 
 def talks_text(t):
-    """這台電腦上的對話，使用者能不能從他另一台電腦叫。"""
+    """這台電腦上的 agent 和對話，使用者能不能從他另一台電腦叫。"""
     if t.get("talks"):
-        return tr("「%s」的電腦可以叫這裡的對話來工作，最多做到：%s。") % (t["team"], TALKS[t["talks"]])
-    return tr("「%s」的電腦不能叫這裡的對話。") % t["team"] + ("" if t.get("own") else tr("要先到那邊的「組員」頁，把這台電腦排到使用者的名下。"))
+        return tr("「%s」的電腦可以叫這裡的 agent 和對話來工作，最多做到：%s。") % (t["team"], TALKS[t["talks"]])
+    return tr("「%s」的電腦不能叫這裡的 agent 和對話。") % t["team"] + ("" if t.get("own") else tr("要先到那邊的「組員」頁，把這台電腦排到使用者的名下。"))
 
 
 def show(hub, t):
@@ -530,7 +530,7 @@ def run(a):
     elif a.cmd == "talks":
         t = hub.team(a.team or "")
         if a.switch == "on" and not a.permission:
-            raise Fail(tr("先問使用者兩件事，他同意了才執行 talks on，並加上 --permission（%s）：\n1. 要讓「%s」的電腦叫這裡的對話嗎？那邊會看得到這台電腦所有對話的標題。\n2. 從那邊叫的時候，最多做到哪裡？") % (listed("%s %s" % x for x in TALKS.items()), t["team"]))
+            raise Fail(tr("先問使用者兩件事，他同意了才執行 talks on，並加上 --permission（%s）：\n1. 要讓「%s」的電腦叫這裡的 agent 和對話嗎？那邊會看得到這台電腦所有的 agent，和所有對話的標題。\n2. 從那邊叫的時候，最多做到哪裡？") % (listed("%s %s" % x for x in TALKS.items()), t["team"]))
         if a.switch:
             t = hub.call("PATCH", "/api/teams/" + t["id"], {"talks": a.permission if a.switch == "on" else ""})
         print(talks_text(t))

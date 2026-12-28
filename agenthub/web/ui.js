@@ -192,7 +192,7 @@ export const effortName = (e) => (e ? EFFORTS[e] || e : tr("預設"));
 
 // ---- 小元件 ----
 export function avatar(a, size) {
-  const name = a?.name || "?";
+  const name = (a?.owner && a.spots && a.remote?.name) || a?.name || "?";          // 自己另一台電腦上的，不要取到電腦的名字
   return h("span", { class: "avatar" + (size ? " " + size : ""), "aria-hidden": "true", style: { "--c": agentColor(a) } },
     // 中文名字取最後一個字：小林、小陳用姓名的第一個字會分不出來
     /^[\u3400-\u9fff]{2,}$/.test(name) ? [...name].at(-1) : [...name][0].toUpperCase());

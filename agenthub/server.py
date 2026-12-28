@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import REPO, __version__, autostart, branches, carry, cli, closing, frames, i18n, link, mcp, pricing, shortcut, talks, upkeep, usage_file, vendors
+from . import REPO, __version__, autostart, branches, carry, cli, closing, crew, frames, i18n, link, mcp, pricing, shortcut, talks, upkeep, usage_file, vendors
 from .db import now
 from .docs import disk_read, disk_write
 from . import files as filelib
@@ -133,11 +133,12 @@ class App:
         s.update(rules=self.rules(), hosts=self.db.get_setting("hosts", []),
                  workspace=self.db.get_setting("workspace") or str(default_workspace()),
                  welcomed=self.db.get_setting("welcomed", False), prices=self.db.get_setting("prices", {}))
-        agents = [a if a["owner"] else dict(a, gauge=self.hub.gauge(a)) for a in self.hub.agents(archived=True)]
+        same = crew.view(self.hub)
+        agents = [dict(a, **({} if a["owner"] else {"gauge": self.hub.gauge(a)}), **same.get(a["id"], {})) for a in self.hub.agents(archived=True)]
         return {"version": __version__, "repo": REPO, "agents": agents, "place": self.hub.place(), "missions": self.hub.missions(),
                 "providers": self.hub.lendable()[1], "settings": s, "limits": self.hub.limits(), "has_archived": bool(self.db.val("SELECT 1 FROM missions WHERE archived=1")), "quota": self.hub.quotas(),
                 "accounts": self.hub.account_list(), "vendors": vendors.NOW["as_of"], "host_status": self.usage.remote_status, "windows": WINDOWS,
-                "me": {"id": "", "name": pl.my_name(), "host": True}, "people": pl.listing(), "waiting": pl.waiting(), "team_on": bool(pl.server), "public": dict(pl.public.view(), wanted=bool(pl.server and pl.conf()["public"])),
+                "me": {"id": "", "name": pl.my_name(), "host": True}, "people": pl.listing(), "computers": pl.computers(), "waiting": pl.waiting(), "team_on": bool(pl.server), "public": dict(pl.public.view(), wanted=bool(pl.server and pl.conf()["public"])),
                 "teams": self.hub.teams.listing(), **self.fresh(),
                 "ask_icon": not self.db.get_setting("icon_asked", False) and desktop() and not shortcut.on()}
 
@@ -196,6 +197,8 @@ class App:
         elif method == "PATCH" and len(rest) == 1:
             if "same" in body:
                 pl.belongs(rest[0], str(body["same"] or ""))
+            if "trust" in body:
+                pl.let_call(rest[0], str(body["trust"] or ""))
             if "opener" in body:
                 pl.set_opener(rest[0], body["opener"])
             if "readonly" in body:
@@ -529,12 +532,15 @@ class App:
             if body.get("api_key"):
                 h.set_secret(cur["provider"], str(body["api_key"]).strip())
                 h.detect(cur["provider"])
-            out = h.save_agent(body, parts[1])
+            out = crew.save(h, body, parts[1])
             h.teams.push()
             return out
         if key == ("DELETE", "agents", 2):
             h.archive_agent(parts[1])
             h.teams.push()
+            return {"ok": True}
+        if key == ("POST", "agents", 3) and sub == "same":          # 和另一台電腦上的是同一個，或分開
+            crew.same(h, parts[1], str(body.get("to") or ""))
             return {"ok": True}
         if key == ("POST", "agents", 3) and sub == "test":
             if not h.agent(parts[1]):

@@ -27,6 +27,8 @@ export function loginTag(login) {
   return login ? h("span", { class: "tag good" }, icon("check", 13), tr("可以使用")) : login === false ? h("span", { class: "tag warn" }, icon("alert", 13), tr("需要登入")) : h("span", { class: "tag" }, tr("狀態不明"));
 }
 
+/** 帳號的方案和信箱；讀不到就是空字串。 */
+export const accountWho = (provider, id) => [(id ? accountOf(id) : providerOf(provider))?.plan, whoIs(provider, id)].filter(Boolean).join("・");
 const mail = (s) => (String(s || "").match(/[^\s・]+@[^\s・]+/) || [""])[0].toLowerCase();
 /** 帳號登入的信箱。Codex 的登入狀態不會說是誰，讀額度時才知道。 */
 const whoIs = (provider, id, detail) => mail(detail ?? (id ? accountOf(id) : providerOf(provider))?.detail) || mail(S.quota?.find((q) => q.source === provider && q.account === (id || ""))?.who);

@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import branches
 from . import files as filelib
-from . import carry, helpers, quota, talks, tools, vendors
+from . import carry, crew, helpers, quota, talks, tools, vendors
 from .accounts import Accounts, homes
 from .adapters import build
 from .adapters.base import Result, Turn, short
@@ -27,7 +27,8 @@ from .db import new_id, now
 from .docs import Docs
 from .paths import WINDOWS, default_workspace, slug, write_private
 from .people import CWD, HOME, HOST, PERMISSIONS, Denied, People, allowed, new_range
-from .teams import Teams, own_talk
+from .crew import own_talk
+from .teams import Teams
 from .terminal import Terminals
 from .usage import clock
 from .i18n import Text, every, folder, lang, later, listed, own, pack, saved, show, tr
@@ -552,13 +553,17 @@ class Hub:
         a = self.agent(aid) or {}
         if a.get("owner") and not self.people.borrowed(a):
             raise HubError(tr("這是組員的 agent。要請他離開團隊，請到「組員」頁"))
-        if self.db.one("SELECT 1 FROM missions WHERE leader_id=? AND archived=0", aid):
-            raise HubError(tr("他還是某個任務的 leader，請先在那個任務換人"))
-        if self.using(aid):
-            raise HubError(tr("他正在工作，請先停止"))
-        if a.get("owner"):
-            self.people.give_back(a)
-        self.db.update("agents", {"id": aid}, archived=1)
+        g = crew.of(self, aid)
+        rows = {x["id"]: x for x in g["rows"].values()} if g else {aid: a}            # 每台電腦上的都是同一個，一起移除
+        for i in rows:
+            if self.db.one("SELECT 1 FROM missions WHERE leader_id=? AND archived=0", i):
+                raise HubError(tr("他還是某個任務的 leader，請先在那個任務換人"))
+            if self.using(i):
+                raise HubError(tr("他正在工作，請先停止"))
+        for i, x in rows.items():
+            if x.get("owner"):
+                self.people.give_back(x)
+            self.db.update("agents", {"id": i}, archived=1)
         self.notify("agents")
 
     def test_agent(self, aid):
@@ -611,14 +616,16 @@ class Hub:
 
     def members(self, mid):
         rows = self.db.all("""SELECT m.*, a.name, a.color, a.provider, a.role, a.permission, a.archived, a.config,
-            a.owner, a.remote, s.team, coalesce(nullif(m.model,''),a.model) use_model, coalesce(nullif(m.effort,''),a.effort) use_effort
+            a.owner, a.remote, s.team, s.most, coalesce(nullif(m.model,''),a.model) use_model, coalesce(nullif(m.effort,''),a.effort) use_effort
             FROM members m JOIN agents a ON a.id=m.agent_id JOIN missions s ON s.id=m.mission_id
             WHERE m.mission_id=? ORDER BY m.agent_id<>s.leader_id, a.ord, a.created""", mid)
         for m in rows:
             cfg = json.loads(m.pop("config") or "{}")
             m["account"], m["share"], m["remote"] = cfg.get("account", ""), cfg.get("share"), json.loads(m["remote"] or "null")
-            if m.pop("team") and not m["owner"] and (m["share"] or {}).get("on"):       # 團隊的任務：別人也能請他做事
+            most = m.pop("most")
+            if m.pop("team") and not m["owner"] and (m["share"] or {}).get("on") and not (most and self.only_mine(mid)):       # 團隊的任務：別人也能請他做事
                 m["permission"] = allowed(m["permission"], m["share"].get("allow"))
+            m["permission"] = allowed(m["permission"], most)        # 使用者自己的手機或另一台電腦開的任務，最多做到他同意的範圍
         return rows
 
     def member(self, mid, aid):
@@ -628,7 +635,16 @@ class Hub:
         """帳號的顯示名稱；組員的帳號寫成「誰的帳號」。"""
         return self.people.name(acc.split(":")[1]) + tr(" 的帳號") if acc.startswith("r:") else self.accounts.name(acc)
 
-    def create_mission(self, d, person=""):
+    def _placed(self, d, key):
+        """同一個 agent 可以在好幾台電腦工作。at：這次在哪一台；換成那台的那一筆。"""
+        swap = {i: crew.stand(self, i, str(p or "")) for i, p in (d.get("at") or {}).items() if i in (d.get(key) or [])}
+        to = lambda i: swap.get(i, i)  # noqa: E731
+        return dict(d, **{key: [to(i) for i in d[key]]}, **{k: {to(i): v for i, v in d[k].items()} for k in ("caps", "models") if d.get(k)},
+                    **({"leader_id": to(d["leader_id"])} if d.get("leader_id") else {})) if swap else d
+
+    def create_mission(self, d, person="", most=""):
+        """person：哪位組員開的。most：他是使用者自己的裝置時，這個任務最多做到哪裡。"""
+        d = self._placed(d, "members")
         ids = [i for i in dict.fromkeys(d.get("members") or []) if self.agent(i)]
         leader = d.get("leader_id")
         if leader not in ids:
@@ -646,7 +662,7 @@ class Hub:
         base = Path(self.db.get_setting("workspace") or default_workspace()).expanduser()
         folder = base / ("%s-%s-%s" % (datetime.now().strftime("%Y%m%d"), slug(title, 30), mid[:4]))
         folder.mkdir(parents=True)
-        self.db.insert("missions", id=mid, title=title, status="active", team=int(team), creator=person, leader_id=leader, dir=str(folder), split=int(split), base=start,
+        self.db.insert("missions", id=mid, title=title, status="active", team=int(team), creator=person, leader_id=leader, dir=str(folder), split=int(split), base=start, most=most,
                        project_dir=str(Path(project).expanduser().resolve()) if project else "",
                        rules=str(d.get("rules") or self.db.get_setting("rules") or DEFAULT_RULES),
                        budget_usd=_money(d.get("budget_usd")), stop_pct=_percent(d.get("stop_pct")), created=now(), updated=now(),
@@ -671,6 +687,14 @@ class Hub:
     def others(self, pids):
         """這些人裡面是別人的；使用者自己的其他電腦和手機不算。"""
         return [p for p in pids if p and (self.people.person(p) or {}).get("same") != HOST]
+
+    def only_mine(self, mid):
+        """參加這個任務的，除了主人就只有他自己信得過的裝置。"""
+        return all(self.people.close(p, mid) for p in self.participants(mid))
+
+    def _inside(self, mission, mem, agent):
+        """要不要把 agent 看得到的範圍限制在這個任務的資料夾。只有自己的裝置參加、程式又做不到時，照自己的任務處理。"""
+        return bool(mission["team"]) and not (self.only_mine(mission["id"]) and self.loose(agent, mem["permission"], True))
 
     def participants(self, mid):
         """參加這個任務的組員（主人一定看得到，不列在這裡）。"""
@@ -957,7 +981,7 @@ class Hub:
         self.db.insert("members", mission_id=mid, agent_id=aid, dir=str(d), cap_usd=_money(cap), opened=int(opened))
 
     def update_mission(self, mid, d):
-        m = self.mission(mid)
+        m, d = self.mission(mid), self._placed(d, "add_members")
         kw = {}
         if "title" in d and str(d["title"]).strip():
             kw["title"] = str(d["title"]).strip()[:80]
@@ -1157,7 +1181,7 @@ class Hub:
         if not answer:
             raise HubError(tr("請選擇或輸入回答"))
         owner = (self.agent(a["agent_id"]) or {}).get("owner", "")
-        if a["kind"] == "approval" and owner != person:
+        if a["kind"] == "approval" and owner != person and not self.people.me(owner, person, self.member(a["mission_id"], a["agent_id"])):
             raise HubError(tr("這會動到 %s 的電腦，只有他本人可以同意") % self.people.name(owner))
         full = answer + ((tr("\n補充：") + comment.strip()) if comment.strip() else "")
         if not self.db.update("approvals", {"id": approval_id, "status": "pending"}, status="answered", answer=full, decided_ts=now(), person=person):
@@ -1486,8 +1510,11 @@ class Hub:
         why = self._over_budget(mission, mem)
         if why:
             return "budget", why
-        if mission["team"] and not mem["owner"] and mem["provider"] != "live":
+        if mission["team"] and not mem["owner"] and mem["provider"] != "live" and not self.only_mine(mission["id"]):
             why = self.loose(self.agent(mem["agent_id"]), mem["permission"], mem["opened"])
+            wait = why and not self.others(self.participants(mission["id"])) and next(p for p in self.participants(mission["id"]) if not self.people.close(p, mission["id"]))
+            if wait:
+                return "loose", tr("「%s」還沒有同意叫你的 agent，所以「%s」先不在這個任務裡工作（%s）。到「組員」頁同意就可以。") % (self.people.name(wait), mem["name"], why)
             if why:
                 return "loose", tr("這個任務有別人一起做，「%s」不能在這裡工作：%s") % (mem["name"], why)
         if mission["team"]:
@@ -1646,7 +1673,7 @@ class Hub:
             t = None if away else Turn(
                      agent=agent, prompt=prompt, cwd=cwd, model=c.member["use_model"], effort=c.member["use_effort"],
                      permission=c.member["permission"], session_id=c.member["session_id"] or (c.agent["config"].get("talk") or {}).get("sid") or "", home=self.accounts.home(c.account),
-                     extra_dirs=[c.member["dir"]] if c.mission["project_dir"] or c.agent["config"].get("talk") and cwd != c.member["dir"] else [], inside=bool(c.mission["team"]),
+                     extra_dirs=[c.member["dir"]] if c.mission["project_dir"] or c.agent["config"].get("talk") and cwd != c.member["dir"] else [], inside=self._inside(c.mission, c.member, c.agent),
                      mcp_url=self.base_url + "/mcp" if ad.mcp else "", mcp_token=c.token, scratch=str(scratch),
                      call_tool=lambda n, a: self.call_tool(c, n, a)[0], cancel=c.cancel,
                      emit=lambda kind, /, **kw: self._emit(c, kind, kw))
@@ -1948,7 +1975,7 @@ class Hub:
             lines.append(tr("  隊友完成的東西在他的分支上，要用 merge_work 合併過來才看得到。") + (tr("大家都交件後，把成果合併到你的分支並確認可以用；使用者會從你的分支合併回專案。分派時不必要求隊友 commit。") if c.is_leader else ""))
         elif c.mission["project_dir"] and not away:
             lines.append(tr("  這是全隊共用的專案資料夾，修改前先確認沒有隊友正在改同一個檔案。"))
-        if c.mission["team"] and c.member["permission"] in ("read", "edit") and c.agent["provider"] != "live":
+        if c.member["permission"] in ("read", "edit") and c.agent["provider"] != "live" and (away or self._inside(c.mission, c.member, c.agent)):
             lines.append(tr("- 為了保護這台電腦，你只看得到上面和下面這兩個資料夾，其他位置會被擋下來，不用嘗試。需要別的檔案時，請對方用 send_files 傳給你。"))
         lines.append(tr("- 收件匣（別人傳來的檔案）：%s") % (HOME + "/inbox" if away else os.path.join(c.member["dir"], "inbox")))
         if c.member["remote"]["os"] == "windows" if away else WINDOWS:

@@ -71,6 +71,16 @@ def _born(pid):
         return None
 
 
+def _state(text):
+    """Claude Code 記著哪段對話開著的檔案。實際遇過少了最後一個括號的：看得懂的照用，不能當成沒開著。"""
+    try:
+        return json.loads(text)
+    except ValueError:
+        d = {k: int(v) for k, v in re.findall(r'"(pid|startedAt)"\s*:\s*(\d+)(?=\s*[,}])', text)}
+        d["sessionId"] = re.search(r'"sessionId"\s*:\s*"(%s)"' % SID.pattern, text).group(1)
+        return d
+
+
 def opened(hub, source, account=""):
     """正在別的地方開著的 Claude Code 對話。代號被別的程式接手（電腦重開過）的舊紀錄不算。"""
     out = set()
@@ -78,11 +88,11 @@ def opened(hub, source, account=""):
         return out
     for p in folder(hub, source, account).glob("sessions/*.json"):
         try:
-            d = json.loads(p.read_text(encoding="utf-8"))
-            born = _born(d["pid"])
-            if born is None or born and born < d.get("startedAt", 0) / 1000 + 5:
+            d = _state(p.read_text(encoding="utf-8", errors="replace"))
+            born, started = _born(d["pid"]), d.get("startedAt", 0)
+            if born is None or born and (not started or born < started / 1000 + 5):
                 out.add(d["sessionId"])
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
     return out
 

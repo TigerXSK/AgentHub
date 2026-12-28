@@ -64,10 +64,9 @@ export async function talkPicker(source = "", at = "") {
     const draw = () => {
       if (!rows) return;
       const q = find.value.trim().toLowerCase(), hit = rows.filter((r) => !q || (r.title + " " + r.folder).toLowerCase().includes(q)), folder = (r) => r.folder.split(/[\\/]/).filter(Boolean).pop() || "";
-      fill(list, !hit.length ? h("p", { class: "muted" }, rows.length ? tr("沒有符合的對話。") : at ? tr("那台電腦上沒有找到可以接著做的對話。") : tr("這台電腦上沒有找到可以接著做的對話。")) : hit.slice(0, 60).map((r) => h("button", { type: "button", class: "talk", disabled: r.open || !!r.agent, onclick: () => close(r) },
-        h("span", { class: "row" }, h("i", { class: "key", style: { "--c": brand(r.source) } }), h("b", { class: "clip grow" }, r.title || tr("（沒有標題）")), r.agent ? h("span", { class: "tag", title: r.agent }, tr("已加入")) : r.open && h("span", { class: "tag warn" }, tr("正開著"))),
-        h("small", { class: "clip", title: r.folder }, [folder(r), ago(r.last), tr("約 {0} token", tokens(r.size)), r.account && accountName(r.source, r.account)].filter(Boolean).join("・")))),
-        rows.some((r) => r.open) && h("p", { class: "note" }, icon("info"), tr("「正開著」的要先在原本的地方關掉才能選。不想關的話，到「我的 agent」頁最下面的「你自己開的對話」按「加入」。")));
+      fill(list, !hit.length ? h("p", { class: "muted" }, rows.length ? tr("沒有符合的對話。") : at ? tr("那台電腦上沒有找到可以接著做的對話。") : tr("這台電腦上沒有找到可以接著做的對話。")) : [hit.some((r) => r.open && !r.agent) && h("p", { class: "note" }, icon("info"), tr("正開著的對話不用關掉。按下去會給你一段話，貼進那個對話就加入了。")), ...hit.slice(0, 60).map((r) => h("button", { type: "button", class: "talk", disabled: !!r.agent, onclick: () => { if (!r.open) return close(r); close(); liveDialog(at); } },
+        h("span", { class: "row" }, h("i", { class: "key", style: { "--c": brand(r.source) } }), h("b", { class: "clip grow" }, r.title || tr("（沒有標題）")), r.agent ? h("span", { class: "tag", title: r.agent }, tr("已加入")) : r.open && h("span", { class: "tag warn" }, tr("正開著，加入"))),
+        h("small", { class: "clip", title: r.folder }, [folder(r), ago(r.last), tr("約 {0} token", tokens(r.size)), r.account && accountName(r.source, r.account)].filter(Boolean).join("・"))))]);
     };
     const where = h("div"), top = () => fill(where, whichPc(pcs, at, (v) => { at = v; load(); }));
     const moved = async (id) => { pcs = await computers(); at = id; top(); load(); };

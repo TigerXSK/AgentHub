@@ -2413,9 +2413,7 @@
 "沒有符合的對話。": "No conversation matches.",
 "這台電腦上沒有找到可以接著做的對話。": "No conversation that can be continued was found on this computer.",
 "（沒有標題）": "(no title)",
-"正開著": "Open now",
 "約 {0} token": "about {0} tokens",
-"「正開著」的要先在原本的地方關掉才能選。不想關的話，到「我的 agent」頁最下面的「你自己開的對話」按「加入」。": "Conversations marked \"Open now\" must be closed where they are open before you can pick them. To keep one open, go to the bottom of the My agents page and press \"Add\" next to \"Your own conversations\".",
 "他記得這段對話的所有內容，在原本的資料夾工作：{0}": "It remembers everything in this conversation and works in its original folder: {0}",
 "做的事會寫回同一段對話，在你自己的 Claude Code 或 Codex 打開就看得到。": "What it does is written back to the same conversation, so you can see it when you open it in your own Claude Code or Codex.",
 "這段對話約 {0} token，每回合都要重讀，比新的對話花額度。": "This conversation has about {0} tokens. They are read again every turn, which uses more of your limit than a new conversation.",
@@ -2556,5 +2554,6 @@
 "「{0}」上的 agent 已經列在「我的 agent」。要叫你在那台開過的對話，用下面的方法加入。": "The agents on {0} are already listed under \"My agents\". To call a conversation you had there, add it in one of the ways below.",
 "先問使用者兩件事，他同意了才執行，並加上 --permission（%s）：\n1. 要讓「%s」的電腦叫這裡的 agent 和對話嗎？那邊會看得到這台電腦所有的 agent，和所有對話的標題。\n2. 從那邊叫的時候，最多做到哪裡？": "First ask the user two things, and run this only if they agree, adding --permission (%s):\n1. May %s's computer call the agents and conversations here? It will see every agent on this computer and the titles of all conversations.\n2. When called from there, how far may they go?",
 "這是使用者自己的另一台電腦：讓他從那邊叫這裡的 agent 和對話": "this is the user's own other computer: let them call the agents and conversations here from there",
-"已經向「%s」申請加入，名字是「%s」。到那台電腦的「組員」頁按同意，再回來執行：talks on --permission %s": "Asked %s to let this computer in as %s. Approve it on that computer's Teammates page, then come back and run: talks on --permission %s"
+"已經向「%s」申請加入，名字是「%s」。到那台電腦的「組員」頁按同意，再回來執行：talks on --permission %s": "Asked %s to let this computer in as %s. Approve it on that computer's Teammates page, then come back and run: talks on --permission %s",
+"正開著的對話不用關掉。按下去會給你一段話，貼進那個對話就加入了。": "You don't need to close conversations that are open now. Choose one to get a text to paste into it, and it joins."
 }

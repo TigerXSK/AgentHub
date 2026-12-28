@@ -18,7 +18,7 @@ from .paths import WINDOWS, data_dir, desktop
 from .i18n import every, later, listed, tr
 
 ASK = 2         # 結束代碼：還需要使用者回答
-COMMANDS = ("join", "status", "share", "login-link", "leave", "up", "stop", "autostart", "icon", "update", "uninstall", "here", "wait", "answer", "ask", "agents")
+COMMANDS = ("join", "status", "share", "talks", "login-link", "leave", "up", "stop", "autostart", "icon", "update", "uninstall", "here", "wait", "answer", "ask", "agents")
 MODEL = {"claude": "claude-opus-5-6"}
 PERMISSION = {"read": later("只能看檔案"), "edit": later("可以改這個任務的檔案"), "auto": later("還可以執行程式（等於看得到這台電腦上的檔案，只給信任的人）")}
 LEVELS = list(PERMISSION) + ["full"]
@@ -176,6 +176,8 @@ def join(hub, a):
     if a.browser:
         return in_browser(hub, d)
     hub.up()
+    if a.mine:
+        return my_computer(hub, a, d)
     found = hub.found()
     if not found:
         raise Fail(tr("這台電腦上找不到 Claude Code 或 Codex。請先安裝並登入，再執行一次。"))
@@ -227,6 +229,35 @@ def join(hub, a):
     show(hub, t)
     print(tr("\n用瀏覽器看團隊的任務、進度和用量：\n  ") + web_link(hub, t))
     print(tr("\nAgentHub 在背景執行，關掉這個終端機也會繼續。") + ("" if autostart.enabled() else tr("電腦重新開機後，用 up 再啟動它；使用者想要自動啟動的話，用 autostart on。")))
+
+
+def my_computer(hub, a, d):
+    """使用者自己的另一台電腦：加入，再讓那邊叫這裡的 agent 和對話。"""
+    if a.permission is None:
+        print(ask_talks(d["name"]))
+        return ASK
+    try:
+        t = hub.call("POST", "/api/teams", {"code": link.encode_invite(d["name"], d["addrs"], d["fingerprint"], d["secret"], d["who"]), "name": a.name or d["who"]}, 90)
+    except Fail:
+        if d["name"] not in [t["team"] for t in hub.boot()["teams"] if not t["out"]]:
+            raise
+        t = hub.team(d["name"])
+    hub.call("POST", "/api/settings", {"welcomed": True})
+    for _ in range(60):
+        t = hub.team(t["id"])
+        if t["online"] and t.get("own") or t.get("waiting"):
+            break
+        time.sleep(0.25)
+    if t.get("waiting"):
+        print(tr("已經向「%s」申請加入，名字是「%s」。到那台電腦的「組員」頁按同意，再回來執行：talks on --permission %s") % (t["team"], t["me"], a.permission))
+        return
+    if t.get("own"):
+        t = hub.call("PATCH", "/api/teams/" + t["id"], {"talks": a.permission})
+    show(hub, t)
+
+
+def ask_talks(team):
+    return tr("先問使用者兩件事，他同意了才執行，並加上 --permission（%s）：\n1. 要讓「%s」的電腦叫這裡的 agent 和對話嗎？那邊會看得到這台電腦所有的 agent，和所有對話的標題。\n2. 從那邊叫的時候，最多做到哪裡？") % (listed("%s %s" % x for x in TALKS.items()), team)
 
 
 def share(hub, t, pid, cap, model="", permission=None):
@@ -298,6 +329,7 @@ def main(argv):
     sub = ap.add_subparsers(dest="cmd", required=True, metavar=tr("指令"))
     p = sub.add_parser("join", help=tr("加入別人的團隊；少了要問使用者的事，會先列出來"))
     p.add_argument("code", help=tr("邀請碼（AH- 開頭）；填 - 就從標準輸入讀"))
+    p.add_argument("--mine", action="store_true", help=tr("這是使用者自己的另一台電腦：讓他從那邊叫這裡的 agent 和對話"))
     p.add_argument("--browser", action="store_true", help=tr("在這台電腦的瀏覽器打開填好邀請的頁面，由使用者自己選"))
     p.add_argument("--name", help=tr("團隊裡看到的名字"))
     p.add_argument("--agents", help=tr("要提供的 agent，例如 claude,codex；不提供填 none"))
@@ -530,7 +562,7 @@ def run(a):
     elif a.cmd == "talks":
         t = hub.team(a.team or "")
         if a.switch == "on" and not a.permission:
-            raise Fail(tr("先問使用者兩件事，他同意了才執行 talks on，並加上 --permission（%s）：\n1. 要讓「%s」的電腦叫這裡的 agent 和對話嗎？那邊會看得到這台電腦所有的 agent，和所有對話的標題。\n2. 從那邊叫的時候，最多做到哪裡？") % (listed("%s %s" % x for x in TALKS.items()), t["team"]))
+            raise Fail(ask_talks(t["team"]))
         if a.switch:
             t = hub.call("PATCH", "/api/teams/" + t["id"], {"talks": a.permission if a.switch == "on" else ""})
         print(talks_text(t))

@@ -100,7 +100,11 @@ Claude Code and Codex can use several accounts at once, and each agent can use a
 
 ### One account, several computers
 
-An agent belongs to an account. It can work on every computer of yours where that account is signed in. Its name, model and strengths are set once and stay the same everywhere, whichever computer you change them on. Set it up once:
+An agent belongs to an account. It can work on every computer of yours where that account is signed in. Its name, model and strengths are set once and stay the same everywhere, whichever computer you change them on.
+
+**A computer that isn't connected yet needs one paste.** On "My agents", press "Add an agent", choose "A computer not listed here…" under "On which computer?", then "Add my other computer…". Give it a name and paste the text you get to Claude Code or Codex on that computer. It gets or updates the program and only asks how far it may go. This works on servers without a browser, and for computers you removed earlier.
+
+For a computer that is already in the team:
 
 1. Update both computers to 1.33.0 or later. On this computer's Teammates page, list the other one under your name.
 2. On the other computer's Teammates page, press "Let me call the agents here" and choose how far they may go. For a machine without a browser, the "My agents" page on this computer shows a line to paste to an agent there; it asks you before turning anything on.

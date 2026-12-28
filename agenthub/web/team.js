@@ -1,7 +1,7 @@
 // agent：加入、編輯、測試 agent；偵測這台電腦上有哪些 AI 可用；第一次使用的引導。
 import { h, fill, api, spaceApi, act, icon, avatar, effortName, modelName, button, ago, brand, dialog, confirmBox, menu, field, modelPicker, select, toggle, empty, toast, command, withHelp } from "./ui.js";
 import { S, active, agentOf, callName, catalog, homes, modelsOf, pcName, personOf, providerOf, refresh, rootOf, talkOf, trusted, go, languageRow } from "./app.js";
-import { joinDialog } from "./people.js";
+import { addMyComputer, joinDialog } from "./people.js";
 import { askIcon } from "./power.js";
 import { accountDialog, accountName, accountOf, accountPicker, accountRows, accountWho, loginCommand, loginOf, withAccount } from "./accounts.js";
 import { quotaGroups, quotaLine } from "./quota.js";
@@ -34,20 +34,29 @@ const redetect = (btn) => act(btn, async () => { await api("POST", "providers/de
 const tokens = (n) => (n >= 1000 ? Math.round(n / 1000) + "K" : String(n)), HEAVY = 60000;
 /** 使用者自己的其他電腦。還不能叫的，說明要先做什麼。 */
 const computers = () => api("GET", "live/computers").catch(() => []);
-const whichPc = (list, at, pick) => list.length > 0 && field(tr("在哪一台電腦？"), select([{ value: "", label: tr("這台電腦") }, ...list.map((c) => ({ value: c.id, label: c.name }))], at, pick));
+const whichPc = (list, at, pick) => S.me.host && field(tr("在哪一台電腦？"), select([{ value: "", label: tr("這台電腦") }, ...list.map((c) => ({ value: c.id, label: c.name })), { value: "+", label: tr("清單裡沒有的電腦…") }], at, pick));
+/** 清單裡沒有的電腦：還沒加入，或加入了但沒歸到使用者名下。picked：歸好之後接著看那一台。 */
+const newPc = (close, picked) => {
+  const loose = S.people.filter((p) => !p.host && p.agents && p.of !== "");
+  return h("div", { class: "stack" }, h("div", { class: "note" }, icon("info"), h("div", { class: "grow stack tight" }, h("span", {}, tr("要先把那台電腦加進來一次。之後它上面的 agent 和開過的對話，都能從這裡選。")),
+    h("div", {}, button(tr("加入我的另一台電腦…"), () => { close(); addMyComputer(); }, { class: "tiny primary", icon: "plus", size: 14 })))),
+    loose.map((p) => h("div", { class: "note" }, icon("people"), h("div", { class: "grow stack tight" }, h("span", {}, tr("「{0}」已經在團隊裡，但不是列在你的名字底下。它是你自己的電腦嗎？", p.name)),
+      h("div", {}, button(tr("是我的電腦"), async (e) => { if (await act(e.currentTarget, () => api("PATCH", "people/" + p.id, { same: "host" }))) { await refresh(); picked(p.id); } }, { class: "tiny" }))))));
+};
 const notYet = (c) => h("div", { class: "note warn" }, icon("info"), h("div", { class: "grow stack tight" }, c.why === "off" ? tr("「{0}」現在沒有連線。打開那台電腦上的 AgentHub 就會連回來。", c.name)
   : c.why === "old" ? tr("「{0}」上的 AgentHub 要先更新，才能從這裡叫它的 agent。", c.name)
   : [h("span", {}, tr("要先在「{0}」上同意：打開那台的 AgentHub，到「組員」頁按「讓我叫這裡的 agent」。", c.name)), c.cmd && [h("span", {}, tr("那台沒有瀏覽器的話，把這段話貼給上面的 agent：")), command(tr("請執行 {0} talks on，再照它說的問我。", c.cmd))]]));
 
 /** 從開過的對話裡挑一段，回傳那一段或 undefined。source 省略時兩家都列；at 是自己的另一台電腦。 */
 export async function talkPicker(source = "", at = "") {
-  const pcs = await computers();
+  let pcs = await computers();
   return dialog(tr("選一段對話"), (close) => {
     const list = h("div", { class: "talks" }, h("p", { class: "muted" }, tr("正在找…"))), find = h("input", { type: "search", placeholder: tr("找標題或資料夾"), "aria-label": tr("找標題或資料夾"), autofocus: true, oninput: () => draw() });
     let rows = null;
     const load = () => {
       const c = pcs.find((x) => x.id === at), mine = at;
-      rows = null; find.hidden = !!c?.why;
+      rows = null; find.hidden = !!c?.why || at === "+";
+      if (at === "+") return fill(list, newPc(close, moved));
       if (c?.why) return fill(list, notYet(c));
       fill(list, h("p", { class: "muted" }, tr("正在找…")));
       api("GET", "live/talks?source=" + source + "&at=" + at).then((r) => { if (mine === at) { rows = r; draw(); } }, (e) => mine === at && fill(list, h("p", { class: "note bad" }, icon("alert"), e.message)));
@@ -60,8 +69,10 @@ export async function talkPicker(source = "", at = "") {
         h("small", { class: "clip", title: r.folder }, [folder(r), ago(r.last), tr("約 {0} token", tokens(r.size)), r.account && accountName(r.source, r.account)].filter(Boolean).join("・")))),
         rows.some((r) => r.open) && h("p", { class: "note" }, icon("info"), tr("「正開著」的要先在原本的地方關掉才能選。不想關的話，到「我的 agent」頁最下面的「你自己開的對話」按「加入」。")));
     };
-    load();
-    return h("div", { class: "stack" }, whichPc(pcs, at, (v) => { at = v; load(); }), find, list, h("footer", {}, button(tr("取消"), () => close())));
+    const where = h("div"), top = () => fill(where, whichPc(pcs, at, (v) => { at = v; load(); }));
+    const moved = async (id) => { pcs = await computers(); at = id; top(); load(); };
+    top(); load();
+    return h("div", { class: "stack" }, where, find, list, h("footer", {}, button(tr("取消"), () => close())));
   });
 }
 
@@ -117,7 +128,7 @@ export function agentDialog(cur, preset, talk) {
       if (far() && most >= 0 && !perms.includes(c.permission)) c.permission = perms.at(-1);
       const key = apiKind && !far() && !["api-ollama", "api-lmstudio"].includes(p.id);
       const picker = p && !["demo", "custom", "live"].includes(p.id) ? modelPicker(p, c.model, c.effort, (v) => Object.assign(c, v), { hint: tr("之後隨時可以改：在這一頁按「編輯」，或在任務裡按輸入框右下角的模型。") }) : null;
-      fill(form,
+      fill(form, !cur && !from && whichPc(S.computers || [], "", (v) => { if (v) { close(); liveDialog(v); } }),
         field(tr("用哪家的 AI"), h("select", { disabled: !!cur, onchange: (e) => { setProvider(e.target.value); draw(); } }, !c.provider && h("option", { value: "" }, tr("請選擇…")), group(tr("這台電腦上的程式"), cli), group(tr("API 與本機模型"), apis), group(tr("其他"), rest)),
           p && (!S.me.host ? "" : p.id === "antigravity" ? tr("依官方文件實作，還沒有在真實帳號上測過。") : far() ? tr("使用那台電腦上登入的帳號與訂閱方案。") : apiKind ? tr("由 AgentHub 提供讀寫檔案與團隊溝通的工具，費用依該公司的 API 計價。") : p.id === "custom" ? tr("任何能從標準輸入讀提示、把答案印出來的指令。沒有對話記憶。") : p.id === "demo" ? tr("照固定劇本演出，不連網、不花額度。") : tr("使用你在這台電腦上登入的帳號與訂閱方案。"))),
         p && [
@@ -158,13 +169,15 @@ export function agentDialog(cur, preset, talk) {
 
 /** 把使用者自己開的對話加進來：關掉的從清單選；正開著的，複製一段話貼進去。at：對話在自己的另一台電腦上。 */
 export async function liveDialog(at = "") {
-  const pcs = await computers(), texts = {}, box = h("div", { class: "stack" });
+  let pcs = await computers();
+  const texts = {}, box = h("div", { class: "stack" });
   const draw = async (close) => {
-    const c = pcs.find((x) => x.id === at), mine = at;
-    if (!c?.why) texts[at] ||= (await act(null, () => api("GET", "live/invite?at=" + at)))?.text;
-    if (mine === at) fill(box, whichPc(pcs, at, (v) => { at = v; draw(close); }), c?.why ? notYet(c) : ways(close, c, texts[at] || ""), h("footer", {}, h("button", { type: "button", class: "btn primary", onclick: () => close() }, tr("完成"))));
+    const c = pcs.find((x) => x.id === at), mine = at, add = at === "+";
+    if (!c?.why && !add) texts[at] ||= (await act(null, () => api("GET", "live/invite?at=" + at)))?.text;
+    if (mine === at) fill(box, whichPc(pcs, at, (v) => { at = v; draw(close); }), add ? newPc(close, async (id) => { pcs = await computers(); at = id; draw(close); }) : c?.why ? notYet(c) : ways(close, c, texts[at] || ""), h("footer", {}, h("button", { type: "button", class: "btn primary", onclick: () => close() }, tr("完成"))));
   };
   const ways = (close, c, text) => [
+    c && h("p", { class: "note" }, icon("info"), tr("「{0}」上的 agent 已經列在「我的 agent」。要叫你在那台開過的對話，用下面的方法加入。", c.name)),
     h("h3", {}, tr("已經關掉的對話")), h("p", {}, tr("AgentHub 接著跑它，它記得原本的所有內容。")), h("div", {}, button(tr("選一段對話…"), async () => { const t = await talkPicker("", at); if (t) { close(); agentDialog(null, t.source, t); } }, { class: "primary", icon: "chat" })),
     h("h3", { style: { "margin-top": "8px" } }, tr("正開著的對話")), h("p", {}, c ? tr("複製下面這段話，貼到「{0}」上任何一個 Claude Code 或 Codex 對話，桌面版也可以。它會自己加入，出現在「我的 agent」。", c.name) : tr("複製下面這段話，貼到這台電腦上任何一個 Claude Code 或 Codex 對話，桌面版也可以。它會自己加入，出現在「我的 agent」。")), command(text),
     h("ul", {}, [c ? tr("你和其他 agent 可以在 AgentHub 裡找它做事。") : tr("你和其他 agent 可以在 AgentHub 裡找它做事，它也能請其他 agent 幫忙。"), tr("它在原本的對話裡工作，用原本的權限；AgentHub 管不到它的權限，也算不出它在某個任務花了多少。"), tr("它只能參加只有你看得到的任務，組員不能指揮它。"), tr("關掉那個對話，它就不在了；重新打開後說「繼續等 AgentHub 的工作」。"), pcs.length ? tr("這段話只在上面選的那台電腦有用。") : tr("這段話只在這台電腦有用。要叫自己另一台電腦上的對話，先到「組員」頁按「加入我的另一台電腦或手機」。")].map((x) => h("li", {}, x)))];

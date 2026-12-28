@@ -70,6 +70,26 @@ Use this when the user has no invite and just wants AgentHub on this computer.
 
 4. Give the user the web link it prints, unchanged. Opened in a browser on a phone or any computer, it shows the team's tasks, each agent's progress and the usage, and lets the user send messages. This computer doesn't need a browser.
 
+## Connect the user's own computer
+
+Use this when the message says this is the user's own computer. The user wants to call the agents and earlier conversations on this computer from their other one. Nothing is shared with teammates.
+
+1. Get or update the program as in step 1 of "Join a team". If AgentHub was already running on an older version, restart it with `AH stop` and `AH up`; ask first if agents are working.
+2. Run it once without a permission. It prints what to ask the user and does **not** join yet:
+
+   ```
+   AH join <invite code> --mine
+   ```
+
+3. Ask the user how far agents may go when called from the other computer: `read` (only read files), `edit` (also change files) or `auto` (also run programs). Never choose for them. Then run it with the answer:
+
+   ```
+   AH join <invite code> --mine --permission edit
+   ```
+
+4. Tell the user what it prints. To turn it off later, run `AH talks off`.
+5. If the user also wants to call **this** conversation while it stays open, go on with "Add this session itself" below.
+
 ## Common commands afterwards
 
 | What the user wants | Command |

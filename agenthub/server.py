@@ -155,10 +155,10 @@ class App:
         if method != "POST":
             raise LookupError
         if act == "here":
-            return h.here(str(body.get("name")), str(body.get("folder") or ""), str(body.get("kind") or ""))
+            return h.here(str(body.get("name")), str(body.get("folder") or ""), str(body.get("kind") or ""), str(body.get("sid") or ""))
         if act == "ask":
-            return h.ask(body.get("name"), str(body.get("to")), str(body.get("text")))
-        a, ad = h.live(body.get("name")), h.adapters["live"]
+            return h.ask(body.get("name"), str(body.get("to")), str(body.get("text")), str(body.get("sid") or ""))
+        a, ad = h.live(body.get("name"), str(body.get("sid") or "")), h.adapters["live"]
         if act == "wait":
             if a["away"]:
                 threading.Timer(0.5, self.events.publish, ("agents",)).start()        # 回來了，畫面上的狀態要跟著換
@@ -1071,6 +1071,7 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         if n > 32 * 1024 * 1024:
             return self._error(413, tr("內容太大"))
+        self._unread = 0             # 已經讀了；不清掉的話，結束時會再等一次同樣長的內容，同一條連線的下一個請求就卡住
         req = json.loads(self._all(n).decode("utf-8"))
         out = [r for r in (mcp.handle(self.app.hub, ctx, x) for x in (req if isinstance(req, list) else [req])) if r]
         if not out:

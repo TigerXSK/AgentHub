@@ -505,7 +505,7 @@ class Hub:
         if permission not in PERMISSIONS:
             raise HubError(tr("不認得的權限"))
         cfg = dict(cur["config"] if cur else {})
-        for k in ("path", "command", "base_url", "key_env", "folder", "kind"):
+        for k in ("path", "command", "base_url", "key_env", "folder", "kind", "sid"):
             if k in d.get("config", {}):
                 cfg[k] = str(d["config"][k]).strip()
         for k in ("user_mcp", "user_sandbox", "subagents"):
@@ -759,28 +759,55 @@ class Hub:
             self.db.update("members", {"mission_id": mid, "agent_id": a["id"]}, opened=1)
         return [a["id"] for a in new]
 
-    def here(self, name, folder, kind=""):
-        """一個對話來報到：同名的沿用，沒有就新增。"""
-        live, a = self.adapters["live"], next((x for x in self.agents() if x["name"].lower() == name.strip().lower()), None)
-        if a and (a["provider"] != "live" or a["owner"] or live.desk(a["id"]).waiting):
-            raise HubError(tr("已經有叫「%s」的 agent，請換一個名字") % name)
-        d = {"name": name, "provider": "live", "model": "live", "config": {"folder": folder, "kind": kind}}
-        a = self.save_agent(d, a["id"] if a else None)
+    def here(self, name, folder, kind="", sid=""):
+        """一個對話來報到。認得是哪一段對話的，名字用使用者取的標題，之後只有使用者能改；認不得的看名字。"""
+        live, cfg = self.adapters["live"], {"folder": folder, "kind": kind}
+        a = self._same_talk(sid)
+        if a:
+            a = self.save_agent({"config": cfg}, a["id"])
+        else:
+            called = talks.title(self, kind, sid)[:30] if sid else ""
+            a = next((x for n in (called, name) if n for x in self.agents() if x["name"].lower() == n.strip().lower() and not (sid and (x["provider"] != "live" or x["config"].get("sid")))), None)
+            if a and (a["provider"] != "live" or a["owner"] or live.desk(a["id"]).waiting and not sid):
+                raise HubError(tr("已經有叫「%s」的 agent，請換一個名字") % name)
+            if a:
+                a = self._bind(self.save_agent({"config": cfg}, a["id"]), sid)
+            else:
+                a = self.save_agent({"name": crew.free_name(self, called or name) if sid else name, "provider": "live", "model": "live", "config": dict(cfg, sid=sid)})
         live.desk(a["id"]).seen = now()
         self.db.run("UPDATE members SET session_id=NULL, rules_ack=0, brief=NULL WHERE agent_id=?", a["id"])       # 可能是新的對話，身分和規則重新交代
         self.teams.lend(a["id"])
         self.notify("agents")
         return self.agent(a["id"])
 
-    def live(self, name):
+    def _same_talk(self, sid):
+        return next((x for x in self.agents() if x["provider"] == "live" and not x["owner"] and x["config"].get("sid") == sid), None) if sid else None
+
+    def _bind(self, a, sid):
+        """以前加入的沒有記是哪一段對話：記下來。當時拿資料夾當名字的，換成使用者取的標題。"""
+        if not sid or a["config"].get("sid"):
+            return a
+        d, cfg = {"config": {"sid": sid}}, a["config"]
+        called = talks.title(self, cfg.get("kind") or "claude", sid)
+        if called and a["name"] == re.split(r"[\\/]", cfg.get("folder", "").rstrip("\\/"))[-1][:30]:
+            d["name"] = crew.free_name(self, called, a["id"])
+        a = self.save_agent(d, a["id"])
+        self.teams.push()
+        self.notify("agents")
+        return a
+
+    def live(self, name, sid=""):
+        a = self._same_talk(sid)
+        if a:
+            return a
         a = next((x for x in self.agents() if x["provider"] == "live" and not x["owner"] and x["name"].lower() == str(name).strip().lower()), None)
         if not a:
             raise HubError(tr("沒有叫「%s」的對話，請先用 here 加入") % name)
-        return a
+        return self._bind(a, sid)
 
-    def ask(self, name, to, text):
+    def ask(self, name, to, text, sid=""):
         """自己開的對話主動請別的 agent 幫忙；同一個對話都在同一個任務裡問。"""
-        me = self.live(name)
+        me = self.live(name, sid)
         other = next((x for x in self.agents() if not x["owner"] and x["id"] != me["id"] and x["name"].lower() == to.strip().lstrip("@").lower()), None)
         if not other:
             raise HubError(tr("沒有叫「%s」的 agent。可用：%s") % (to, listed(x["name"] for x in self.agents() if not x["owner"] and x["id"] != me["id"]) or tr("（沒有其他人）")))

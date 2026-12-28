@@ -226,22 +226,24 @@ export function teamView() {
       S.me.host && h("section", {}, h("h2", {}, tr("其他")), h("div", { class: "card provlist" }, S.providers.filter((p) => ["custom", "demo"].includes(p.id)).map(provRow), liveRow())));
   };
 
+  /** 用的是哪一家的帳號：使用者自己開的對話，看是在 Claude Code 還是 Codex 裡開的。 */
+  const madeBy = (a) => (a.provider === "live" && PRODUCTS[a.config?.kind] ? a.config.kind : a.provider);
   /** 照帳號分組。同一個帳號在幾台電腦上登入都是同一組，額度只列一次。 */
   function groups() {
     const out = new Map(), rest = { live: tr("我自己開的對話"), demo: tr("示範用的 agent"), custom: tr("自訂") }, limits = S.limits || [];
-    for (const a of active().filter((x) => rootOf(x.owner || "") === "")) {
-      const p = providerOf(a.provider), acc = a.account ?? a.config?.account ?? "", far = acc.startsWith("r:") ? acc.split(":")[1] : "", api = p?.api && tr("用 API key 或本機模型"), key = rest[a.provider] ? a.provider : api ? "api" : a.provider + "|" + acc;
+    for (const a of active().filter((x) => rootOf(x.owner || "") === "").sort((x, y) => (x.provider === "live") - (y.provider === "live"))) {
+      const by = madeBy(a), p = providerOf(by), acc = a.account ?? a.config?.account ?? "", far = acc.startsWith("r:") ? acc.split(":")[1] : "", api = p?.api && tr("用 API key 或本機模型"), key = rest[by] ? by : api ? "api" : by + "|" + acc;
       if (!out.has(key)) {
-        const own = !rest[a.provider] && !api;
-        out.set(key, { list: [], rank: rest[a.provider] ? 3 + Object.keys(rest).indexOf(a.provider) : api ? 2 : far ? 1 : 0, name: rest[a.provider] || api || (far ? PRODUCTS[a.provider] || p?.label : withAccount(PRODUCTS[a.provider] || p?.label, a.provider, acc)), color: own && brand(a.provider),
-          who: own && (far ? (a.remote?.same ? tr("登入在「{0}」", pcName(far)) : tr("登入在「{0}」，讀不到是哪個帳號", pcName(far))) : accountWho(a.provider, acc)), quota: own && quotaGroups(limits, !!far, S).find((g) => g.source === a.provider && g.account === acc) });
+        const own = !rest[by] && !api;
+        out.set(key, { list: [], rank: rest[by] ? 3 + Object.keys(rest).indexOf(by) : api ? 2 : far ? 1 : 0, name: rest[by] || api || (far ? PRODUCTS[by] || p?.label : withAccount(PRODUCTS[by] || p?.label, by, acc)), color: own && brand(by),
+          who: own && (far ? (a.remote?.same ? tr("登入在「{0}」", pcName(far)) : tr("登入在「{0}」，讀不到是哪個帳號", pcName(far))) : accountWho(by, acc)), quota: own && quotaGroups(limits, !!far, S).find((g) => g.source === by && g.account === acc) });
       }
       out.get(key).list.push(a);
     }
     for (const { t, r, pc } of away) for (const a of r.agents.filter((x) => !x.archived && !x.config?.only && (!x.owner || x.remote?.on) && (!x.main || x.main === x.id) && (r.people.find((p) => p.id === x.owner)?.of === "" || !x.owner) && !here(x, r) && x.provider !== "demo")) {
-      const acc = a.account ?? a.config?.account ?? "", q = r.quota?.find((x) => x.source === a.provider && x.account === acc), at = acc.startsWith("r:") ? acc.split(":")[1] : a.owner || "";
-      const who = q ? [q.plan, q.who].filter(Boolean).join("・") : tr("登入在「{0}」", pc(at)), same = q?.who && [...out.values()].find((g) => g.name.startsWith(PRODUCTS[a.provider]) && g.who?.includes(q.who)), key = same ? "" : t.id + a.provider + acc;
-      if (!same && !out.has(key)) out.set(key, { list: [], rank: 1, name: PRODUCTS[a.provider] || r.providers.find((p) => p.id === a.provider)?.label || a.provider, color: brand(a.provider), who, quota: quotaGroups(r.limits, !q, r).find((g) => g.source === a.provider && g.account === acc) });
+      const by = madeBy(a), acc = a.account ?? a.config?.account ?? "", q = r.quota?.find((x) => x.source === by && x.account === acc), at = acc.startsWith("r:") ? acc.split(":")[1] : a.owner || "";
+      const who = q ? [q.plan, q.who].filter(Boolean).join("・") : tr("登入在「{0}」", pc(at)), same = q?.who && [...out.values()].find((g) => g.name.startsWith(PRODUCTS[by]) && g.who?.includes(q.who)), key = same ? "" : t.id + by + acc;
+      if (!same && !out.has(key)) out.set(key, { list: [], rank: 1, name: PRODUCTS[by] || r.providers.find((p) => p.id === by)?.label || by, color: brand(by), who, quota: quotaGroups(r.limits, !q, r).find((g) => g.source === by && g.account === acc) });
       (same || out.get(key)).list.push({ ...a, from: { t, r, pc } });
     }
     return [...out.values()].sort((a, b) => a.rank - b.rank);
@@ -281,7 +283,7 @@ export function teamView() {
         { label: tr("移除"), icon: "trash", danger: true, onclick: async () => {
           if (await confirmBox(tr("移除 {0}？", callName(a)), (rowsAt(a).length > 1 ? tr("在「{0}」上都會移除。", rowsAt(a).map(pcName).join(tr("、"))) : "") + tr("他不會再出現在新任務裡。過去的對話、檔案與用量都會保留。"), tr("移除"), { danger: true })) act(null, async () => { await api("DELETE", "agents/" + a.id); await refresh(); draw(); }, tr("已移除"));
         } }]) }, icon("dots"))),
-      h("dl", {}, (pcs || more) && [h("dt", {}, tr("電腦")), h("dd", {}, pcs ? where(a) : more)], a.provider === "live" ? [h("dt", {}, tr("資料夾")), h("dd", {}, a.config.folder || "—")] : [a.config.talk && [h("dt", {}, tr("接著")), h("dd", {}, a.config.talk.title || tr("（沒有標題）"))], h("dt", {}, tr("模型")), h("dd", {}, modelName(p, a.model) + (a.effort ? tr("，思考強度{0}", effortName(a.effort)) : ""))], !["demo", "custom", "live"].includes(a.provider) && [h("dt", {}, tr("權限")), h("dd", {}, PERM[a.permission][0])], a.role && [h("dt", {}, tr("專長")), h("dd", {}, a.role)]),
+      h("dl", {}, (pcs || more) && [h("dt", {}, tr("電腦")), h("dd", {}, pcs ? where(a) : more)], a.provider === "live" ? [h("dt", {}, tr("資料夾")), h("dd", {}, a.config.folder || "—"), h("dt", {}, tr("模型")), h("dd", {}, tr("照那個對話原本的設定，權限也是"))] : [a.config.talk && [h("dt", {}, tr("接著")), h("dd", {}, a.config.talk.title || tr("（沒有標題）"))], h("dt", {}, tr("模型")), h("dd", {}, modelName(p, a.model) + (a.effort ? tr("，思考強度{0}", effortName(a.effort)) : ""))], !["demo", "custom", "live"].includes(a.provider) && [h("dt", {}, tr("權限")), h("dd", {}, PERM[a.permission][0])], a.role && [h("dt", {}, tr("專長")), h("dd", {}, a.role)]),
       bad ? h("p", { class: "status bad" }, icon("alert", 15), bad) : a.provider === "live" && h("p", { class: "status" }, icon("check", 15), tr("在等工作")), testBox(a),
       h("div", { class: "row" }, !S.me.host && button(tr("叫他工作"), () => { sessionStorage.callAgent = a.id; go("#/new"); }, { class: "tiny" }), button(tr("編輯"), () => agentDialog(a), { class: "tiny" }), S.me.host && !a.owner && button(testing ? tr("測試中…") : tr("測試連線"), () => runTest(a), { class: "tiny", disabled: testing, title: tr("送一句話給他，確認能用。會花一點點額度。") })));
   }

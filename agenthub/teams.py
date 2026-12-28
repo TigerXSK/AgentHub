@@ -25,7 +25,7 @@ from . import __version__, carry, files as filelib, link, quota, talks, tools
 from .adapters.base import Result, Turn
 from .db import now
 from .docs import DocError, disk_read, disk_write
-from .crew import free_name, lent, own_talk
+from .crew import free_name, lent, own_talk, source
 from .paths import WINDOWS, default_workspace, safe_filename, slug, write_private
 from .people import GIVE_UP, PERMISSIONS, POLL, allowed, clean, day_start, fill_paths, new_range
 from .i18n import lang, tr
@@ -232,7 +232,7 @@ class Team:
             out.append({"id": a["id"], "name": a["name"], "provider": a["provider"], "model": a["model"], "effort": a["effort"], "role": a["role"],
                         "permission": allowed(a["permission"], s.get("allow")), "account": acc, "account_name": h.accounts.name(acc), **{k: s.get(k) for k in ("cap", "tokens")}, "lines": quota.lines(s),
                         "meter": h.meter(a), "used_tokens": self.tokens_today(a["id"]),
-                        "same": next((quota.code(self.row["fp"], q["source"], q["who"]) for q in h.quotas() if (q["source"], q["account"]) == (ad.usage_source, acc)), ""),
+                        "same": next((quota.code(self.row["fp"], q["source"], q["who"]) for q in h.quotas() if (q["source"], q["account"]) == (ad.usage_source or source(a), acc)), ""),
                         "used": round(self.used_today(a["id"]), 6), "why": self._why(a), "efforts": list(ad.efforts),
                         **({"own": True} if own_talk(a) or a["id"] not in self.row["shares"] else {}), **({"most": self.ours()} if self.whole() else {}),
                         **({"most": self.ours(), **{k: a["config"][k] for k in ("talk", "folder", "kind") if a["config"].get(k)}} if own_talk(a) else {}),

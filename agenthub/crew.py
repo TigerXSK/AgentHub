@@ -37,6 +37,11 @@ def raw(a):
     return a["remote"].get("name") or a["name"] if a["owner"] else a["name"]
 
 
+def source(a):
+    """他用的是哪一家的帳號；使用者自己開的對話，看是在哪個程式裡開的。"""
+    return a["config"].get("kind") or "live" if a["provider"] == "live" else a["provider"]
+
+
 def _face(a):
     """比對設定用：換行和重複名字後面的號碼不算不同。"""
     return tuple(" ".join((re.sub(r" \d+$", "", raw(a)) if k == "name" else a[k] or "").split()) for k in SHARED)
@@ -62,14 +67,14 @@ def groups(hub):
     codes = {(p, acc): c for (p, c), acc in mine.items()}
     for a in sorted(rows, key=lambda a: (bool(links.get(a["id"])), bool(a["owner"]))):          # 自己說是同一個的排後面，那時對方已經在了
         to, alone = links.get(a["id"]), own_talk(a) or a["provider"] == "demo"
-        code = a["remote"].get("same", "") if a["owner"] else codes.get((a["provider"], a["config"].get("account", "")), "")
+        code = a["remote"].get("same", "") if a["owner"] else codes.get((source(a), a["config"].get("account", "")), "")
         auto = bool(code) and not alone and to != ""
         g = next((g for g in out if g["main"]["provider"] == a["provider"] and a["owner"] not in g["rows"] and
                   (any(x["id"] == to for x in g["rows"].values()) if to else auto and g["auto"] and g["key"] == (a["provider"], code) and raw(g["main"]).lower() == raw(a).lower())), None)
         if g:
             g["rows"][a["owner"]] = a
         else:
-            key = (a["provider"], code) if code else None
+            key = (source(a), code) if code else None
             out.append({"key": key, "account": mine.get(key, a["config"].get("account", "")), "main": a, "rows": {a["owner"]: a}, "auto": auto})
     for g in out:
         g["spots"] = [{"at": at, "id": g["rows"][at]["id"] if at in g["rows"] else "", "off": bool(at) and pcs[at]["why"] == "off"} for at in ["", *pcs]

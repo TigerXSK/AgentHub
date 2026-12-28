@@ -113,7 +113,7 @@ If the user is on several teams, add `--team NAME`.
 
 ## Add this session itself
 
-When the user wants this conversation to work with their other agents, run `AH here` in the project folder and follow what it prints. The session appears under "My agents", waits for work with `AH wait`, hands it in with `AH answer`, and can ask another agent with `AH ask`. `AH agents` lists who is there. It works with this session's own permissions, and only in tasks that only the user can see. When the user says "keep waiting for AgentHub work", run `AH here` again with the same `--name`, then wait.
+When the user wants this conversation to work with their other agents, run `AH here` in the project folder and follow what it prints. The session appears under "My agents", waits for work with `AH wait`, hands it in with `AH answer`, and can ask another agent with `AH ask`. `AH agents` lists who is there. It works with this session's own permissions, and only in tasks that only the user can see. When the user says "keep waiting for AgentHub work", run `AH here` again, then wait. The name comes from the title the user sees for this conversation. Never pick another name or rejoin under a different one; only the user renames it, in AgentHub.
 
 ## Open the full page on this computer
 

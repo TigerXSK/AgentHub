@@ -97,6 +97,20 @@ def opened(hub, source, account=""):
     return out
 
 
+def title(hub, source, sid):
+    """使用者看到的對話標題：自己取的優先，沒有就用自動產生的。"""
+    p = SID.fullmatch(sid or "") and source == "claude" and files(hub, source).get(sid)
+    mine = auto = ""
+    try:
+        for line in p.open("rb") if p else ():
+            if b'-title"' in line[:4000] or b'"customTitle"' in line[:4000]:
+                o = json.loads(line.decode("utf-8", "replace"))
+                mine, auto = o.get("customTitle") or mine, o.get("aiTitle") or auto
+    except (OSError, ValueError, AttributeError):
+        pass
+    return str(mine or auto or (hub.db.one("SELECT title FROM sessions WHERE source=? AND sid=?", source, sid) or {"title": ""})["title"] or "").strip()
+
+
 def busy(hub, agent):
     """這個 agent 接的對話現在不能動的原因；可以就回傳空字串。兩邊同時寫同一段，內容會缺漏。"""
     t = agent["config"].get("talk") if not agent["owner"] else None

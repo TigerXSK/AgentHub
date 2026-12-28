@@ -390,13 +390,18 @@ def live_text(cmd=""):
     return tr("請把這個對話加入我的 AgentHub，讓它能和我其他的 agent 一起工作。執行下面的指令，再照它印出來的說明做：\n%s here") % (cmd or me())
 
 
+def sid():
+    """現在是在哪一段對話裡執行的。"""
+    return os.environ.get("CLAUDE_CODE_SESSION_ID" if os.environ.get("CLAUDECODE") else "CODEX_THREAD_ID", "")
+
+
 def live(hub, a):
     """使用者自己開的對話用的指令。"""
     if a.cmd == "here":
         name = a.name or came_from().name or "agent"
         kind = "claude" if os.environ.get("CLAUDECODE") else "codex" if any(k.startswith("CODEX_") for k in os.environ) else ""
-        x = hub.call("POST", "/api/live/here", {"name": name, "folder": str(came_from()), "kind": kind})
-        print(tr("""這個對話已經加入 AgentHub，名字是「{0}」。使用者和其他 agent 可以在 AgentHub 裡找你做事。
+        x = hub.call("POST", "/api/live/here", {"name": name, "folder": str(came_from()), "kind": kind, "sid": sid()})
+        print(tr("""這個對話已經加入 AgentHub，名字是「{0}」。使用者和其他 agent 可以在 AgentHub 裡找你做事。名字用的是使用者看到的對話標題，只有他能改；不要自己換名字或換一個名字重新加入。
 
 等工作（一有工作就會印出來並結束）：
   {1} wait --name "{0}"
@@ -419,17 +424,17 @@ def live(hub, a):
                 print("- " + "  ".join(v for v in (x["name"], x["model"], x["role"][:80], x.get("away")) if v))
         return 0
     if a.cmd == "ask":
-        r = hub.call("POST", "/api/live/ask", {"name": a.name, "to": a.to, "text": words(a)})
+        r = hub.call("POST", "/api/live/ask", {"name": a.name, "to": a.to, "text": words(a), "sid": sid()})
         print(tr("已經問了，在任務「%s」裡。執行 wait 等回答。") % r["title"] + (tr("\n他現在不能開工：%s") % r["away"] if r["away"] else ""))
         return 0
     if a.cmd == "answer":
-        hub.call("POST", "/api/live/answer", {"name": a.name, "text": words(a)})
+        hub.call("POST", "/api/live/answer", {"name": a.name, "text": words(a), "sid": sid()})
         print(tr("已交回。接著執行 wait 等下一件。"))
         return 0
     end, lost = time.time() + a.minutes * 60, None
     while True:
         try:
-            r = hub.call("POST", "/api/live/wait", {"name": a.name, "seconds": max(1, min(25, end - time.time()))})
+            r = hub.call("POST", "/api/live/wait", {"name": a.name, "sid": sid(), "seconds": max(1, min(25, end - time.time()))})
             lost = None
         except Fail:
             hub.url, r = hub.find(), {}
